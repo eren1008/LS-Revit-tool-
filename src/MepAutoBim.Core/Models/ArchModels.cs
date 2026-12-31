@@ -1,0 +1,372 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+
+namespace MepAutoBim.Core.Models
+{
+    public enum RoomActivityKind
+    {
+        Office = 0,
+        Corridor = 1,
+        Lobby = 2,
+        Parking = 3,
+        Kitchen = 4,
+        Toilet = 5,
+        ElectricalOrMech = 6,
+        Storage = 7,
+        StairEnclosure = 8,
+        RetailOrHall = 9,
+        General = 10
+    }
+
+    public enum WallRoleKind
+    {
+        InteriorPartition = 0,
+        Exterior = 1,
+        CorridorWall = 2,
+        FireRated = 3
+    }
+
+    public enum ExitZoneKind
+    {
+        ProtectedStairEnclosure = 0,  // بئر سلم محمي (2-HR)
+        ExitPassageway = 1,           // ممر خروج محمي
+        ExitDischargeZone = 2,        // منطقة الخروج الخارجي (Exit Discharge)
+        ExteriorEscapeFacade = 3      // واجهة الهروب ومخارج الواجهة
+    }
+
+    public struct MepPt2D
+    {
+        public double X { get; set; }
+        public double Y { get; set; }
+
+        public MepPt2D(double x, double y) { X = x; Y = y; }
+
+        public double DistanceTo(MepPt2D other)
+        {
+            double dx = X - other.X;
+            double dy = Y - other.Y;
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
+    }
+
+    public struct MepPt3D
+    {
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double Z { get; set; }
+
+        public MepPt3D(double x, double y, double z = 0.0) { X = x; Y = y; Z = z; }
+        public MepPt2D To2D() => new MepPt2D(X, Y);
+
+        public double DistanceTo(MepPt3D other)
+        {
+            double dx = X - other.X;
+            double dy = Y - other.Y;
+            double dz = Z - other.Z;
+            return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+    }
+
+    public class MepPolygon2D
+    {
+        public List<MepPt2D> Points { get; set; } = new List<MepPt2D>();
+        public bool IsValid => Points != null && Points.Count >= 3;
+
+        public void GetBounds(out double minX, out double minY, out double maxX, out double maxY)
+        {
+            minX = double.MaxValue; minY = double.MaxValue;
+            maxX = double.MinValue; maxY = double.MinValue;
+            if (Points == null) return;
+            foreach (var p in Points)
+            {
+                if (p.X < minX) minX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y > maxY) maxY = p.Y;
+            }
+        }
+
+        public double ComputeAreaM2()
+        {
+            if (!IsValid) return 0.0;
+            double sum = 0.0;
+            int n = Points.Count;
+            for (int i = 0; i < n; i++)
+            {
+                var a = Points[i];
+                var b = Points[(i + 1) % n];
+                sum += (a.X * b.Y) - (b.X * a.Y);
+            }
+            return Math.Abs(sum) * 0.5 / 1_000_000.0;
+        }
+
+        public MepPt2D GetCentroid()
+        {
+            if (Points == null || Points.Count == 0) return new MepPt2D(0, 0);
+            return new MepPt2D(Points.Average(pt0 => pt0.X), Points.Average(pt0 => pt0.Y));
+        }
+
+        public bool ContainsPoint(MepPt2D pt)
+        {
+            if (!IsValid) return false;
+            bool inside = false;
+            int n = Points.Count;
+            for (int i = 0, j = n - 1; i < n; j = i++)
+            {
+                double xi = Points[i].X, yi = Points[i].Y;
+                double xj = Points[j].X, yj = Points[j].Y;
+                double denom = (yj - yi) == 0.0 ? 1e-9 : (yj - yi);
+                if (((yi > pt.Y) != (yj > pt.Y)) && (pt.X < (xj - xi) * (pt.Y - yi) / denom + xi))
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+        public double DistanceToEdgesMm(MepPt2D pt)
+        {
+            if (!IsValid) return double.MaxValue;
+            double minD = double.MaxValue;
+            int n = Points.Count;
+            for (int i = 0; i < n; i++)
+            {
+                double d = PtToSegDist(pt, Points[i], Points[(i + 1) % n]);
+                if (d < minD) minD = d;
+            }
+            return minD;
+        }
+
+        public double DetectDominantEdgeAngleRad()
+        {
+            if (!IsValid) return 0.0;
+            var binW = new Dictionary<int, double>();
+            var binSin = new Dictionary<int, double>();
+            var binCos = new Dictionary<int, double>();
+            int n = Points.Count;
+            double qPi = Math.PI * 0.25;
+            double hPi = Math.PI * 0.5;
+
+            for (int i = 0; i < n; i++)
+            {
+                var a = Points[i];
+                var b = Points[(i + 1) % n];
+                double dx = b.X - a.X, dy = b.Y - a.Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                if (len < 10.0) continue;
+
+                double ang = Math.Atan2(dy, dx);
+                while (ang >= qPi) ang -= hPi;
+                while (ang < -qPi) ang += hPi;
+
+                int bin = (int)Math.Round((ang * 180.0 / Math.PI) * 2.0);
+                if (!binW.ContainsKey(bin)) { binW[bin] = 0.0; binSin[bin] = 0.0; binCos[bin] = 0.0; }
+                binW[bin] += len;
+                binSin[bin] += len * Math.Sin(ang * 4.0);
+                binCos[bin] += len * Math.Cos(ang * 4.0);
+            }
+
+            if (binW.Count == 0) return 0.0;
+            int best = binW.OrderByDescending(kv => kv.Value).First().Key;
+            double avg = Math.Atan2(binSin[best], binCos[best]) * 0.25;
+            return Math.Abs(avg) < (0.6 * Math.PI / 180.0) ? 0.0 : avg;
+        }
+
+        private static double PtToSegDist(MepPt2D p, MepPt2D a, MepPt2D b)
+        {
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            double lsq = dx * dx + dy * dy;
+            if (lsq < 1e-9) return p.DistanceTo(a);
+            double t = Math.Max(0.0, Math.Min(1.0, ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / lsq));
+            return p.DistanceTo(new MepPt2D(a.X + t * dx, a.Y + t * dy));
+        }
+    }
+
+    /// <summary>
+    /// مسقط دور مسحوب تلقائياً من مشروع Revit (Floor Plan + Level) — يتيح التعليم الفوري بدون زر مسح
+    /// </summary>
+    public class MepFloorPlanItem : INotifyPropertyChanged
+    {
+        private bool _isSelected;
+        private int _roomsCount;
+        private int _corridorsCount;
+        private int _stairsCount;
+
+        public long LevelElementId { get; set; }
+        public long FloorPlanViewId { get; set; } = -1;
+        public string FloorPlanName { get; set; } = "";
+        public string LevelName { get; set; } = "";
+        public double ElevationM { get; set; }
+        public bool IsActivePlan { get; set; }
+
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (_isSelected == value) return;
+                _isSelected = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+            }
+        }
+
+        public int RoomsCount
+        {
+            get => _roomsCount;
+            set { _roomsCount = value; NotifySummary(); }
+        }
+
+        public int CorridorsCount
+        {
+            get => _corridorsCount;
+            set { _corridorsCount = value; NotifySummary(); }
+        }
+
+        public int StairsCount
+        {
+            get => _stairsCount;
+            set { _stairsCount = value; NotifySummary(); }
+        }
+
+        public string DisplayLabel =>
+            string.IsNullOrEmpty(FloorPlanName) || string.Equals(FloorPlanName, LevelName, StringComparison.OrdinalIgnoreCase)
+                ? $"{LevelName}  ({ElevationM:+0.00;-0.00;0.00} m)"
+                : $"{FloorPlanName}  [{LevelName} | {ElevationM:+0.00;-0.00;0.00} m]";
+
+        public string MiniBadge =>
+            RoomsCount > 0 || StairsCount > 0
+                ? $"R:{RoomsCount} | C:{CorridorsCount} | S:{StairsCount}"
+                : "";
+
+        private void NotifySummary()
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MiniBadge)));
+        }
+
+        public event PropertyChangedEventHandler PropertyChanged;
+    }
+
+    public class MepRoomModel
+    {
+        public long SourceElementId { get; set; }
+        public long LevelElementId { get; set; }
+        public string RoomNumber { get; set; } = "";
+        public string RoomName { get; set; } = "Room";
+        public RoomActivityKind Activity { get; set; } = RoomActivityKind.General;
+        public string LevelName { get; set; } = "";
+        public double LevelElevationMm { get; set; }
+        public double CeilingHeightMm { get; set; } = 3000.0;
+        public bool HasDetectedCeiling { get; set; }
+        public bool IsFromLink { get; set; }
+        public string LinkName { get; set; } = "";
+        public bool IsMepSpace { get; set; }
+
+        public MepPolygon2D OuterBoundary { get; set; } = new MepPolygon2D();
+        public List<MepPolygon2D> InnerLoops { get; set; } = new List<MepPolygon2D>();
+        public List<long> BoundingWallIds { get; set; } = new List<long>();
+
+        public double AreaM2 { get; set; }
+        public double SuggestedAch { get; set; } = 6.0;
+        public double CalculatedCfm => (AreaM2 * (CeilingHeightMm / 1000.0) * SuggestedAch / 3600.0) * 2118.88;
+        public string SuggestedDetectorCode { get; set; } = "SD";
+        public int OccupantLoadCount { get; set; } = 1;
+        public string DisplaySource => IsFromLink ? "Link" : (IsMepSpace ? "Space" : "Host");
+    }
+
+    public class MepWallModel
+    {
+        public long SourceElementId { get; set; }
+        public long LevelElementId { get; set; }
+        public string WallTypeName { get; set; } = "";
+        public WallRoleKind Role { get; set; } = WallRoleKind.InteriorPartition;
+        public double FireRatingHours { get; set; } = 0.0;
+        public double ThicknessMm { get; set; } = 200.0;
+        public MepPt2D StartMm { get; set; }
+        public MepPt2D EndMm { get; set; }
+        public double BaseElevationMm { get; set; }
+        public double TopElevationMm { get; set; }
+        public bool IsFromLink { get; set; }
+        public double LengthMm => StartMm.DistanceTo(EndMm);
+        public bool IsFireRated => FireRatingHours >= 0.5 || Role == WallRoleKind.FireRated;
+        public bool IsExterior => Role == WallRoleKind.Exterior;
+    }
+
+    public class MepDoorModel
+    {
+        public long SourceElementId { get; set; }
+        public long HostWallId { get; set; } = -1;
+        public long LevelElementId { get; set; }
+        public string LevelName { get; set; } = "";
+        public string Mark { get; set; } = "";
+        public string TypeName { get; set; } = "";
+        public MepPt3D LocationMm { get; set; }
+        public double WidthMm { get; set; } = 1000.0;
+        public bool IsExterior { get; set; }
+        public bool IsExitOrStairDoor { get; set; }
+        public bool IsFromLink { get; set; }
+    }
+
+    public class MepColumnModel
+    {
+        public long SourceElementId { get; set; }
+        public string TypeName { get; set; } = "";
+        public MepPolygon2D Footprint { get; set; } = new MepPolygon2D();
+        public double BaseElevationMm { get; set; }
+        public double TopElevationMm { get; set; }
+        public bool IsFromLink { get; set; }
+    }
+
+    public class MepStairModel
+    {
+        public long SourceElementId { get; set; }
+        public string LevelName { get; set; } = "";
+        public string Name { get; set; } = "Stair";
+        public MepPt3D CenterMm { get; set; }
+        public MepPolygon2D Footprint { get; set; } = new MepPolygon2D();
+        public bool IsFromLink { get; set; }
+    }
+
+    public class MepCeilingModel
+    {
+        public long SourceElementId { get; set; }
+        public MepPolygon2D Footprint { get; set; } = new MepPolygon2D();
+        public double BottomElevationMm { get; set; }
+        public bool IsFromLink { get; set; }
+    }
+
+    /// <summary>
+    /// منطقة خروج أو واجهة هروب مكتشفة تلقائياً لمخطط السلامة المعمارية (Exit Zone / Escape Facade)
+    /// </summary>
+    public class MepExitZoneModel
+    {
+        public string ZoneName { get; set; } = "";
+        public string LevelName { get; set; } = "";
+        public ExitZoneKind Kind { get; set; }
+        public MepPolygon2D ZoneBoundary { get; set; } = new MepPolygon2D();
+        public MepPt2D EscapeDirectionUnit { get; set; } = new MepPt2D(1, 0);
+        public double ClearExitWidthMm { get; set; }
+    }
+
+    public class ArchScanResult
+    {
+        public string ScannedFloorsSummary { get; set; } = "";
+        public List<long> ScannedLevelIds { get; } = new List<long>();
+        public int LinksScannedCount { get; set; }
+        public DateTime ScannedAt { get; set; } = DateTime.Now;
+
+        public List<MepRoomModel> Rooms { get; } = new List<MepRoomModel>();
+        public List<MepWallModel> Walls { get; } = new List<MepWallModel>();
+        public List<MepDoorModel> Doors { get; } = new List<MepDoorModel>();
+        public List<MepColumnModel> Columns { get; } = new List<MepColumnModel>();
+        public List<MepStairModel> Stairs { get; } = new List<MepStairModel>();
+        public List<MepCeilingModel> Ceilings { get; } = new List<MepCeilingModel>();
+        public List<MepExitZoneModel> ExitZones { get; } = new List<MepExitZoneModel>();
+
+        public double TotalAreaM2 => Rooms.Sum(r0 => r0.AreaM2);
+        public int CorridorCount => Rooms.Count(r0 => r0.Activity == RoomActivityKind.Corridor || r0.Activity == RoomActivityKind.Lobby);
+        public int FireRatedWallsCount => Walls.Count(w0 => w0.IsFireRated);
+        public int ExteriorFacadeWallsCount => Walls.Count(w0 => w0.IsExterior);
+        public int ExitDoorsCount => Doors.Count(d0 => d0.IsExitOrStairDoor);
+        public int EscapeFacadesCount => ExitZones.Count(z0 => z0.Kind == ExitZoneKind.ExteriorEscapeFacade || z0.Kind == ExitZoneKind.ExitDischargeZone);
+    }
+}

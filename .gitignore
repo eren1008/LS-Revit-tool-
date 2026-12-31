@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+Installer/Output/
+Installer/Stage/
+packages/
+Online_Revit_KeyGen_Script/

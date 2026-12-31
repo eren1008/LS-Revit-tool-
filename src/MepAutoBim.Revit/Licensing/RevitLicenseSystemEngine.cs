@@ -1,0 +1,813 @@
+﻿using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using MepAutoBim.Core.Licensing;
+using WpfBrushes = System.Windows.Media.Brushes;
+using WpfColor = System.Windows.Media.Color;
+using WpfSolidColorBrush = System.Windows.Media.SolidColorBrush;
+
+namespace MepAutoBim.Revit.Licensing
+{
+    public enum RevitLicenseTier
+    {
+        None = 0,
+        Trial = 1,
+        Pro = 2
+    }
+
+    public class ParsedRevitLicenseInfo
+    {
+        public string Version { get; set; }
+        public RevitLicenseTier Tier { get; set; }
+        public string MachineId { get; set; }
+        public string KeyId { get; set; }
+        public DateTime IssuedUtc { get; set; }
+        public DateTime ExpiresUtc { get; set; }
+        public int ValidDays { get; set; }
+        public string RawKeySn { get; set; }
+    }
+
+    public class RevitLocalLicenseProfile
+    {
+        public string Email { get; set; } = "";
+        public string ActivatedKeySn { get; set; } = "";
+        public bool TrialConsumed { get; set; }
+        public string TrialKeyId { get; set; } = "";
+        public long LastSeenUtcTicks { get; set; }
+    }
+
+    public class RevitLicenseStatusResult
+    {
+        public bool IsValid { get; set; }
+        public bool IsActivated { get; set; }
+        public bool IsExpired { get; set; }
+        public bool IsClockTampered { get; set; }
+        public bool TrialAlreadyConsumed { get; set; }
+        public RevitLicenseTier Tier { get; set; }
+        public string StatusMessage { get; set; } = "";
+        public TimeSpan Remaining { get; set; }
+        public ParsedRevitLicenseInfo License { get; set; }
+        public RevitLocalLicenseProfile Profile { get; set; }
+    }
+
+    /// <summary>
+    /// استخراج بصمة الجهاز الفريدة الخاصة بالريفت (RVT-XXXX-XXXX-XXXX-XXXX)
+    /// </summary>
+    public static class RevitHardwareIdProvider
+    {
+        private static string _cachedMachineId;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern bool GetVolumeInformation(
+            string rootPathName, StringBuilder volumeNameBuffer, int volumeNameSize,
+            out uint volumeSerialNumber, out uint maximumComponentLength, out uint fileSystemFlags,
+            StringBuilder fileSystemNameBuffer, int nFileSystemNameSize);
+
+        public static string GetMachineId()
+        {
+            if (!string.IsNullOrEmpty(_cachedMachineId)) return _cachedMachineId;
+            try
+            {
+                var sb = new StringBuilder();
+                sb.Append("RVT-MG:").Append(ReadReg64(RegistryHive.LocalMachine, @"SOFTWARE\Microsoft\Cryptography", "MachineGuid")).Append("|");
+                sb.Append("CPU:").Append(ReadReg64(RegistryHive.LocalMachine, @"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")).Append("|");
+                sb.Append("MB:").Append(ReadReg64(RegistryHive.LocalMachine, @"HARDWARE\DESCRIPTION\System\BIOS", "BaseBoardProduct")).Append("|");
+                sb.Append("SYS:").Append(ReadReg64(RegistryHive.LocalMachine, @"HARDWARE\DESCRIPTION\System\BIOS", "SystemProductName")).Append("|");
+                sb.Append("VOL:").Append(GetSystemVolumeSerial());
+
+                using (var sha = SHA256.Create())
+                {
+                    byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()));
+                    string hex = BitConverter.ToString(hash).Replace("-", "").Substring(0, 16);
+                    _cachedMachineId = $"RVT-{hex.Substring(0, 4)}-{hex.Substring(4, 4)}-{hex.Substring(8, 4)}-{hex.Substring(12, 4)}";
+                }
+            }
+            catch
+            {
+                _cachedMachineId = "RVT-0000-0000-0000-0000";
+            }
+            return _cachedMachineId;
+        }
+
+        private static string ReadReg64(RegistryHive hive, string subKey, string valueName)
+        {
+            try
+            {
+                using (var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64))
+                using (var k = baseKey.OpenSubKey(subKey))
+                {
+                    return k?.GetValue(valueName)?.ToString()?.Trim() ?? "";
+                }
+            }
+            catch { return ""; }
+        }
+
+        private static string GetSystemVolumeSerial()
+        {
+            try
+            {
+                string root = Path.GetPathRoot(Environment.SystemDirectory);
+                if (string.IsNullOrEmpty(root)) root = @"C:\";
+                var volName = new StringBuilder(261);
+                var fsName = new StringBuilder(261);
+                if (GetVolumeInformation(root, volName, volName.Capacity, out uint serial, out _, out _, fsName, fsName.Capacity))
+                    return serial.ToString("X8");
+            }
+            catch { }
+            return "00000000";
+        }
+    }
+
+    public static class RevitLicenseCryptoStore
+    {
+        private const string RegSubKey = @"Software\MepAutoBimRevit\State";
+        private static readonly string StoreFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MepAutoBimRevit");
+        private static readonly string StoreFile = Path.Combine(StoreFolder, "revit_auth_v1.dat");
+        private static readonly string BackupMarkerFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".mep_revit_sys_idx");
+
+        public static bool VerifyKeySn(
+            string keySn, string expectedMachineId, out ParsedRevitLicenseInfo parsed, out string errorMessage)
+        {
+            parsed = null;
+            errorMessage = "";
+
+            if (string.IsNullOrWhiteSpace(keySn))
+            {
+                errorMessage = "يرجى لصق كود التفعيل (Please paste your Activation KEY SN).";
+                return false;
+            }
+
+            string clean = keySn.Trim().Replace("\r", "").Replace("\n", "").Replace(" ", "");
+            if (!clean.StartsWith(LicenseConfig.KeyPrefixV2, StringComparison.OrdinalIgnoreCase))
+            {
+                errorMessage = $"صيغة المفتاح غير صحيحة — يجب أن يبدأ بـ '{LicenseConfig.KeyPrefixV2}'.";
+                return false;
+            }
+
+            string body = clean.Substring(LicenseConfig.KeyPrefixV2.Length);
+            string[] parts = body.Split('.');
+            if (parts.Length != 2)
+            {
+                errorMessage = "المفتاح غير مكتمل (Corrupted KEY SN).";
+                return false;
+            }
+
+            byte[] payloadBytes, sigBytes;
+            try
+            {
+                payloadBytes = FromBase64Url(parts[0]);
+                sigBytes = FromBase64Url(parts[1]);
+            }
+            catch
+            {
+                errorMessage = "خطأ في ترميز المفتاح (Invalid Base64Url).";
+                return false;
+            }
+
+            try
+            {
+                var pubParams = new RSAParameters
+                {
+                    Modulus = Convert.FromBase64String(LicenseConfig.PublicKeyModulusB64),
+                    Exponent = Convert.FromBase64String(LicenseConfig.PublicKeyExponentB64)
+                };
+
+                using (var rsa = new RSACryptoServiceProvider())
+                {
+                    rsa.ImportParameters(pubParams);
+                    bool validSig = rsa.VerifyData(payloadBytes, sigBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                    if (!validSig)
+                    {
+                        errorMessage = "توقيع المفتاح غير صحيح أو مزوّر (Invalid RSA Signature).";
+                        return false;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                errorMessage = $"خطأ التحقق من التوقيع: {ex.Message}";
+                return false;
+            }
+
+            string payloadStr = Encoding.UTF8.GetString(payloadBytes);
+            string[] fields = payloadStr.Split('|');
+            string currentMid = (expectedMachineId ?? RevitHardwareIdProvider.GetMachineId()).Trim().ToUpperInvariant();
+
+            if (fields.Length < 7 || (fields[0] != "RVT2" && fields[0] != "V2"))
+            {
+                errorMessage = "إصدار المفتاح غير مدعوم.";
+                return false;
+            }
+
+            string tierStr = fields[1].Trim().ToUpperInvariant();
+            RevitLicenseTier tier = tierStr == "PRO" ? RevitLicenseTier.Pro : RevitLicenseTier.Trial;
+            string keyMid = fields[2].Trim().ToUpperInvariant();
+
+            if (!DateTime.TryParseExact(fields[3], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime issuedUtc) ||
+                !DateTime.TryParseExact(fields[4], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime expDateUtc))
+            {
+                errorMessage = "تاريخ المفتاح غير صالح.";
+                return false;
+            }
+
+            DateTime expiresUtc = expDateUtc.Date.AddDays(1).AddSeconds(-1);
+            int days = int.TryParse(fields[5], out int dVal) ? dVal : 7;
+            string keyId = fields[6].Trim();
+
+            if (!string.Equals(keyMid, currentMid, StringComparison.OrdinalIgnoreCase))
+            {
+                errorMessage = $"هذا المفتاح مخصص لجهاز آخر فقط!\nKey PC: {keyMid}\nYour PC: {currentMid}";
+                return false;
+            }
+
+            parsed = new ParsedRevitLicenseInfo
+            {
+                Version = fields[0],
+                Tier = tier,
+                MachineId = keyMid,
+                KeyId = keyId,
+                IssuedUtc = issuedUtc,
+                ExpiresUtc = expiresUtc,
+                ValidDays = days,
+                RawKeySn = clean
+            };
+
+            if (DateTime.UtcNow > parsed.ExpiresUtc)
+            {
+                errorMessage = parsed.Tier == RevitLicenseTier.Trial
+                    ? $"انتهت فترة التجربة المجانية بتاريخ {parsed.ExpiresUtc:yyyy-MM-dd}. اطلب كود PRO للاستمرار."
+                    : $"انتهى الاشتراك بتاريخ {parsed.ExpiresUtc:yyyy-MM-dd}. يرجى التجديد.";
+                return false;
+            }
+
+            return true;
+        }
+
+        public static void ReadTrialConsumptionState(RevitLocalLicenseProfile profile, out bool trialConsumed, out string consumedKeyId)
+        {
+            trialConsumed = profile != null && profile.TrialConsumed;
+            consumedKeyId = profile?.TrialKeyId ?? "";
+
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(RegSubKey))
+                {
+                    if (key != null)
+                    {
+                        if (key.GetValue("TC") is int v && v == 1) trialConsumed = true;
+                        string tk = key.GetValue("TK") as string;
+                        if (!string.IsNullOrEmpty(tk)) consumedKeyId = tk;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (File.Exists(BackupMarkerFile))
+                {
+                    string plain = Encoding.UTF8.GetString(DecryptForThisMachine(File.ReadAllBytes(BackupMarkerFile)));
+                    if (plain.StartsWith("RVT_TRIAL_USED|", StringComparison.Ordinal))
+                    {
+                        trialConsumed = true;
+                        string[] sp = plain.Split('|');
+                        if (sp.Length >= 2 && !string.IsNullOrEmpty(sp[1])) consumedKeyId = sp[1];
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static void MarkTrialConsumedPermanently(string trialKeyId)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.CreateSubKey(RegSubKey))
+                {
+                    key?.SetValue("TC", 1, RegistryValueKind.DWord);
+                    key?.SetValue("TK", trialKeyId ?? "", RegistryValueKind.String);
+                }
+            }
+            catch { }
+
+            try
+            {
+                byte[] enc = EncryptForThisMachine(Encoding.UTF8.GetBytes($"RVT_TRIAL_USED|{trialKeyId ?? ""}|{DateTime.UtcNow:yyyyMMdd}"));
+                File.WriteAllBytes(BackupMarkerFile, enc);
+                File.SetAttributes(BackupMarkerFile, FileAttributes.Hidden);
+            }
+            catch { }
+        }
+
+        public static void SaveProfile(RevitLocalLicenseProfile profile)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"EMAIL={Escape(profile.Email)}");
+            sb.AppendLine($"KEY={Escape(profile.ActivatedKeySn)}");
+            sb.AppendLine($"TRIAL_USED={(profile.TrialConsumed ? "1" : "0")}");
+            sb.AppendLine($"TRIAL_KID={Escape(profile.TrialKeyId)}");
+            sb.AppendLine($"LAST_TICKS={profile.LastSeenUtcTicks}");
+
+            Directory.CreateDirectory(StoreFolder);
+            File.WriteAllBytes(StoreFile, EncryptForThisMachine(Encoding.UTF8.GetBytes(sb.ToString())));
+            SaveLastSeenToRegistry(profile.LastSeenUtcTicks);
+        }
+
+        public static RevitLocalLicenseProfile LoadProfile()
+        {
+            var p = new RevitLocalLicenseProfile();
+            try
+            {
+                if (!File.Exists(StoreFile)) return p;
+                string txt = Encoding.UTF8.GetString(DecryptForThisMachine(File.ReadAllBytes(StoreFile)));
+                foreach (string line in txt.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int idx = line.IndexOf('=');
+                    if (idx <= 0) continue;
+                    string k = line.Substring(0, idx).Trim();
+                    string v = Unescape(line.Substring(idx + 1));
+                    if (k == "EMAIL") p.Email = v;
+                    else if (k == "KEY") p.ActivatedKeySn = v;
+                    else if (k == "TRIAL_USED") p.TrialConsumed = (v == "1");
+                    else if (k == "TRIAL_KID") p.TrialKeyId = v;
+                    else if (k == "LAST_TICKS" && long.TryParse(v, out long t)) p.LastSeenUtcTicks = t;
+                }
+            }
+            catch { }
+            return p;
+        }
+
+        public static RevitLicenseStatusResult EvaluateCurrentStatus(bool updateClockIfValid)
+        {
+            var res = new RevitLicenseStatusResult();
+            var profile = LoadProfile();
+            res.Profile = profile;
+
+            ReadTrialConsumptionState(profile, out bool trialUsed, out string consumedKeyId);
+            res.TrialAlreadyConsumed = trialUsed;
+
+            if (string.IsNullOrWhiteSpace(profile.ActivatedKeySn))
+            {
+                res.IsActivated = false;
+                res.StatusMessage = trialUsed
+                    ? "تم استهلاك التجربة المجانية (7 أيام) على هذا الجهاز — يرجى الترقية إلى PRO."
+                    : "البرنامج غير مفعّل — اطلب كود تجربة مجانية (7 أيام) أو الصق كود التفعيل.";
+                return res;
+            }
+
+            res.IsActivated = true;
+            long regTicks = ReadLastSeenFromRegistry();
+            long maxSeenTicks = Math.Max(profile.LastSeenUtcTicks, regTicks);
+            if (maxSeenTicks > 0 && DateTime.UtcNow.Ticks < maxSeenTicks - TimeSpan.FromHours(12).Ticks)
+            {
+                res.IsClockTampered = true;
+                res.StatusMessage = "تم اكتشاف ترجيع ساعة النظام! يرجى تصحيح تاريخ الجهاز.";
+                return res;
+            }
+
+            if (!VerifyKeySn(profile.ActivatedKeySn, RevitHardwareIdProvider.GetMachineId(), out ParsedRevitLicenseInfo parsed, out string err))
+            {
+                res.IsValid = false;
+                res.IsExpired = err.Contains("انتهت") || err.Contains("انتهى");
+                res.StatusMessage = err;
+                return res;
+            }
+
+            if (parsed.Tier == RevitLicenseTier.Trial && trialUsed &&
+                !string.IsNullOrEmpty(consumedKeyId) &&
+                !string.Equals(consumedKeyId, parsed.KeyId, StringComparison.OrdinalIgnoreCase))
+            {
+                res.IsValid = false;
+                res.StatusMessage = "التجربة المجانية تعمل مرة واحدة فقط لهذا الجهاز — يرجى الترقية لـ PRO.";
+                return res;
+            }
+
+            res.IsValid = true;
+            res.Tier = parsed.Tier;
+            res.License = parsed;
+            res.Remaining = parsed.ExpiresUtc - DateTime.UtcNow;
+            int daysLeft = Math.Max(1, (int)Math.Ceiling(res.Remaining.TotalDays));
+            res.StatusMessage = parsed.Tier == RevitLicenseTier.Trial
+                ? $"مفعّل (تجربة 7 أيام) — متبقي {daysLeft} يوم (حتى {parsed.ExpiresUtc:yyyy-MM-dd})"
+                : $"مفعّل PRO — متبقي {daysLeft} يوم (حتى {parsed.ExpiresUtc:yyyy-MM-dd})";
+
+            if (updateClockIfValid)
+            {
+                profile.LastSeenUtcTicks = Math.Max(maxSeenTicks, DateTime.UtcNow.Ticks);
+                SaveProfile(profile);
+            }
+            return res;
+        }
+
+        private static void SaveLastSeenToRegistry(long ticks)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.CreateSubKey(RegSubKey))
+                    key?.SetValue("LS", ticks.ToString(CultureInfo.InvariantCulture), RegistryValueKind.String);
+            }
+            catch { }
+        }
+
+        private static long ReadLastSeenFromRegistry()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(RegSubKey))
+                {
+                    if (key?.GetValue("LS") is string s && long.TryParse(s, out long t)) return t;
+                }
+            }
+            catch { }
+            return 0;
+        }
+
+        private static byte[] DeriveAesKey()
+        {
+            using (var sha = SHA256.Create())
+                return sha.ComputeHash(Encoding.UTF8.GetBytes("MEPAUTOBIM_RVT_V1|" + RevitHardwareIdProvider.GetMachineId()));
+        }
+
+        private static byte[] EncryptForThisMachine(byte[] plain)
+        {
+            using (var aes = Aes.Create())
+            {
+                aes.Key = DeriveAesKey();
+                aes.GenerateIV();
+                using (var ms = new MemoryStream())
+                {
+                    ms.Write(aes.IV, 0, aes.IV.Length);
+                    using (var cs = new CryptoStream(ms, aes.CreateEncryptor(), CryptoStreamMode.Write))
+                    {
+                        cs.Write(plain, 0, plain.Length);
+                        cs.FlushFinalBlock();
+                    }
+                    return ms.ToArray();
+                }
+            }
+        }
+
+        private static byte[] DecryptForThisMachine(byte[] cipher)
+        {
+            using (var aes = Aes.Create())
+            {
+                aes.Key = DeriveAesKey();
+                byte[] iv = new byte[16];
+                Array.Copy(cipher, 0, iv, 0, 16);
+                aes.IV = iv;
+                using (var ms = new MemoryStream())
+                {
+                    using (var cs = new CryptoStream(ms, aes.CreateDecryptor(), CryptoStreamMode.Write))
+                    {
+                        cs.Write(cipher, 16, cipher.Length - 16);
+                        cs.FlushFinalBlock();
+                    }
+                    return ms.ToArray();
+                }
+            }
+        }
+
+        private static byte[] FromBase64Url(string s)
+        {
+            string b64 = s.Replace('-', '+').Replace('_', '/');
+            switch (b64.Length % 4)
+            {
+                case 2: b64 += "=="; break;
+                case 3: b64 += "="; break;
+            }
+            return Convert.FromBase64String(b64);
+        }
+
+        private static string Escape(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\r", "").Replace("\n", "\\n");
+        private static string Unescape(string s) => (s ?? "").Replace("\\n", "\n").Replace("\\\\", "\\");
+    }
+
+    public static class RevitOwnerNotificationService
+    {
+        public static async Task<(bool Sent, string Message)> SendKeyRequestAsync(
+            string requesterEmail, string machineId, bool isProUpgrade)
+        {
+            string webhook = (LicenseConfig.NotificationWebhookUrl ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(webhook))
+                return (false, "رابط Webhook غير مضبوط بعد — استخدم زر WhatsApp أو Email أدناه.");
+
+            string reqType = isProUpgrade
+                ? "REVIT PRO SUBSCRIPTION (اشتراك ريفت مدفوع)"
+                : "REVIT FREE 7-DAY TRIAL (تجربة ريفت مجانية 7 أيام)";
+
+            try
+            {
+#if NETFRAMEWORK
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+#endif
+                string json =
+                    "{" +
+                    $"\"email\":\"{JsonEsc(requesterEmail)}\"," +
+                    $"\"machineId\":\"{JsonEsc(machineId)}\"," +
+                    $"\"requestType\":\"{JsonEsc(reqType)}\"," +
+                    $"\"pcName\":\"{JsonEsc(Environment.MachineName)}\"," +
+                    $"\"product\":\"MEP AUTO BIM for Revit\"," +
+                    $"\"requestDateUtc\":\"{DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC\"," +
+                    $"\"ownerEmail\":\"{JsonEsc(LicenseConfig.OwnerEmail)}\"" +
+                    "}";
+
+                var handler = new HttpClientHandler { AllowAutoRedirect = true };
+                using (var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) })
+                {
+                    client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "MepAutoBimRevit/1.2");
+                    using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+                    {
+                        HttpResponseMessage resp = await client.PostAsync(webhook, content);
+                        string body = await resp.Content.ReadAsStringAsync();
+
+                        if (resp.IsSuccessStatusCode && body != null && body.Contains("\"ok\":true"))
+                            return (true, "✅ تم إرسال طلب كود التفعيل إلى م. أحمد رضا — سيصلك الكود على إيميلك قريباً.");
+
+                        return (false, $"تعذر الإرسال التلقائي (HTTP {(int)resp.StatusCode}) — استخدم زر WhatsApp أو Email أدناه.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                return (false, $"خطأ اتصال ({ex.Message}) — استخدم زر WhatsApp أو Email أدناه.");
+            }
+        }
+
+        public static void OpenWhatsAppRequest(string email, string machineId, bool isPro)
+        {
+            string kind = isPro ? "REVIT PRO SUBSCRIPTION" : "REVIT 7-DAY TRIAL";
+            string msg = $"=== MEP AUTO BIM (REVIT) — {kind} ===\r\nEmail: {email}\r\nMachine ID: {machineId}\r\nPC: {Environment.MachineName}";
+            OpenUrl($"https://wa.me/{LicenseConfig.OwnerWhatsAppDigits}?text={Uri.EscapeDataString(msg)}");
+        }
+
+        public static void OpenMailtoRequest(string email, string machineId, bool isPro)
+        {
+            string kind = isPro ? "Revit PRO Subscription" : "Revit 7-Day Trial";
+            string subject = $"MEP AUTO BIM (Revit) {kind} Request ({machineId})";
+            string body = $"Email: {email}\r\nMachine ID: {machineId}\r\nPC: {Environment.MachineName}";
+            OpenUrl($"mailto:{LicenseConfig.OwnerEmail}?subject={Uri.EscapeDataString(subject)}&body={Uri.EscapeDataString(body)}");
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        }
+
+        private static string JsonEsc(string s) =>
+            (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "\\n");
+    }
+
+    public static class RevitLicenseGuard
+    {
+        private static bool _isDialogOpen = false;
+
+        public static bool IsAuthorized()
+        {
+            return RevitLicenseCryptoStore.EvaluateCurrentStatus(updateClockIfValid: false).IsValid;
+        }
+
+        public static bool EnsureAuthorized(bool forceOpenDialog = false)
+        {
+            var status = RevitLicenseCryptoStore.EvaluateCurrentStatus(updateClockIfValid: true);
+            if (status.IsValid && !forceOpenDialog) return true;
+
+            if (_isDialogOpen) return status.IsValid;
+            _isDialogOpen = true;
+            try
+            {
+                var dlg = new RevitAuthAndLicenseDialog(status);
+                dlg.ShowDialog();
+            }
+            finally
+            {
+                _isDialogOpen = false;
+            }
+            return RevitLicenseCryptoStore.EvaluateCurrentStatus(updateClockIfValid: false).IsValid;
+        }
+    }
+
+    public class RevitAuthAndLicenseDialog : Window
+    {
+        private readonly string _machineId;
+        private readonly bool _trialConsumed;
+        private readonly TextBox _txtEmail;
+        private readonly TextBox _txtKeySn;
+        private readonly TextBlock _lblStatus;
+        private readonly Button _btnSendReq;
+
+        public RevitAuthAndLicenseDialog(RevitLicenseStatusResult status)
+        {
+            _machineId = RevitHardwareIdProvider.GetMachineId();
+            _trialConsumed = status != null && status.TrialAlreadyConsumed;
+
+            Title = "MEP AUTO BIM (Revit) — Activation & License";
+            Width = 540;
+            SizeToContent = SizeToContent.Height;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ResizeMode = ResizeMode.NoResize;
+            Background = new WpfSolidColorBrush(WpfColor.FromRgb(22, 26, 32));
+            Foreground = WpfBrushes.White;
+
+            var root = new StackPanel { Margin = new Thickness(18) };
+
+            root.Children.Add(new TextBlock
+            {
+                Text = "MEP AUTO BIM for Revit — Activation (تفعيل البرنامج)",
+                FontSize = 16, FontWeight = FontWeights.Bold,
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(105, 210, 255)),
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            root.Children.Add(new TextBlock
+            {
+                Text = $"{LicenseConfig.PreparedByCredit}  |  v{LicenseConfig.CurrentVersion}",
+                FontSize = 11.2, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 210, 110)),
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+
+            var midCard = new Border
+            {
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(30, 38, 48)),
+                BorderBrush = new WpfSolidColorBrush(WpfColor.FromRgb(65, 95, 130)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 10)
+            };
+            var midDock = new DockPanel();
+            var btnCopyMid = new Button
+            {
+                Content = "Copy ID", Width = 78, Height = 26,
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(42, 120, 195)),
+                Foreground = WpfBrushes.White, BorderThickness = new Thickness(0)
+            };
+            btnCopyMid.Click += (s, e) => { Clipboard.SetText(_machineId); btnCopyMid.Content = "Copied!"; };
+            DockPanel.SetDock(btnCopyMid, Dock.Right);
+            midDock.Children.Add(btnCopyMid);
+            midDock.Children.Add(new TextBlock
+            {
+                Text = $"Machine ID:  {_machineId}",
+                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+                FontSize = 13.5, FontWeight = FontWeights.Bold,
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(120, 240, 175)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            midCard.Child = midDock;
+            root.Children.Add(midCard);
+
+            root.Children.Add(new TextBlock { Text = "1. بريدك الإلكتروني لاستلام كود التفعيل (Your Email):", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 4) });
+            _txtEmail = new TextBox
+            {
+                Text = status?.Profile?.Email ?? "",
+                Height = 28, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 0, 8, 0),
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(38, 44, 54)), Foreground = WpfBrushes.White,
+                BorderBrush = new WpfSolidColorBrush(WpfColor.FromRgb(80, 95, 115)), Margin = new Thickness(0, 0, 0, 8)
+            };
+            root.Children.Add(_txtEmail);
+
+            var reqRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+            _btnSendReq = new Button
+            {
+                Content = _trialConsumed ? "📧 طلب كود اشتراك PRO (إرسال للمالك)" : "📧 طلب كود تجربة 7 أيام مجاناً (إرسال للمالك)",
+                Width = 285, Height = 34, Margin = new Thickness(0, 0, 8, 0),
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(32, 145, 115)),
+                Foreground = WpfBrushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0)
+            };
+            _btnSendReq.Click += OnSendRequestClick;
+
+            var btnWa = new Button
+            {
+                Content = "WhatsApp", Width = 95, Height = 34, Margin = new Thickness(0, 0, 8, 0),
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(37, 155, 85)),
+                Foreground = WpfBrushes.White, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0)
+            };
+            btnWa.Click += (s, e) => RevitOwnerNotificationService.OpenWhatsAppRequest(_txtEmail.Text.Trim(), _machineId, _trialConsumed);
+
+            var btnMail = new Button
+            {
+                Content = "Email", Width = 80, Height = 34,
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(70, 82, 100)),
+                Foreground = WpfBrushes.White, BorderThickness = new Thickness(0)
+            };
+            btnMail.Click += (s, e) => RevitOwnerNotificationService.OpenMailtoRequest(_txtEmail.Text.Trim(), _machineId, _trialConsumed);
+
+            reqRow.Children.Add(_btnSendReq);
+            reqRow.Children.Add(btnWa);
+            reqRow.Children.Add(btnMail);
+            root.Children.Add(reqRow);
+
+            root.Children.Add(new TextBlock { Text = $"2. الصق كود التفعيل هنا ({LicenseConfig.KeyPrefixV2}...):", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 4) });
+            _txtKeySn = new TextBox
+            {
+                Text = status?.Profile?.ActivatedKeySn ?? "",
+                Height = 64, TextWrapping = TextWrapping.Wrap, AcceptsReturn = false, Padding = new Thickness(8, 6, 8, 6),
+                FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 11.2,
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(38, 44, 54)), Foreground = WpfBrushes.White,
+                BorderBrush = new WpfSolidColorBrush(WpfColor.FromRgb(80, 95, 115)), Margin = new Thickness(0, 0, 0, 10)
+            };
+            root.Children.Add(_txtKeySn);
+
+            _lblStatus = new TextBlock
+            {
+                Text = status?.StatusMessage ?? "",
+                FontSize = 11.6, TextWrapping = TextWrapping.Wrap,
+                Foreground = new WpfSolidColorBrush(status != null && status.IsValid ? WpfColor.FromRgb(120, 240, 165) : WpfColor.FromRgb(255, 200, 100)),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            root.Children.Add(_lblStatus);
+
+            var bottomRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var btnActivate = new Button
+            {
+                Content = "Activate Now (تفعيل الآن)", Width = 190, Height = 36, Margin = new Thickness(0, 0, 10, 0),
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(30, 117, 184)),
+                Foreground = WpfBrushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0), IsDefault = true
+            };
+            btnActivate.Click += OnActivateClick;
+
+            var btnClose = new Button
+            {
+                Content = "Close", Width = 90, Height = 36,
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(75, 82, 94)),
+                Foreground = WpfBrushes.White, BorderThickness = new Thickness(0), IsCancel = true
+            };
+            btnClose.Click += (s, e) => Close();
+
+            bottomRow.Children.Add(btnActivate);
+            bottomRow.Children.Add(btnClose);
+            root.Children.Add(bottomRow);
+
+            Content = root;
+        }
+
+        private async void OnSendRequestClick(object sender, RoutedEventArgs e)
+        {
+            string email = _txtEmail.Text.Trim();
+            if (string.IsNullOrWhiteSpace(email) || !email.Contains("@"))
+            {
+                _lblStatus.Text = "⚠️ أدخل بريدك الإلكتروني الصحيح أولاً حتى يصلك كود التفعيل.";
+                _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 165, 90));
+                return;
+            }
+
+            _btnSendReq.IsEnabled = false;
+            _lblStatus.Text = "جاري إرسال طلب التفعيل وبصمة جهازك (Machine ID)...";
+            var res = await RevitOwnerNotificationService.SendKeyRequestAsync(email, _machineId, _trialConsumed);
+            _lblStatus.Text = res.Message;
+            _lblStatus.Foreground = new WpfSolidColorBrush(res.Sent ? WpfColor.FromRgb(120, 240, 165) : WpfColor.FromRgb(255, 175, 95));
+            _btnSendReq.IsEnabled = true;
+
+            var prof = RevitLicenseCryptoStore.LoadProfile();
+            prof.Email = email;
+            RevitLicenseCryptoStore.SaveProfile(prof);
+        }
+
+        private void OnActivateClick(object sender, RoutedEventArgs e)
+        {
+            string key = _txtKeySn.Text.Trim();
+            if (!RevitLicenseCryptoStore.VerifyKeySn(key, _machineId, out ParsedRevitLicenseInfo parsed, out string err))
+            {
+                _lblStatus.Text = "❌ " + err;
+                _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 125, 125));
+                return;
+            }
+
+            var prof = RevitLicenseCryptoStore.LoadProfile();
+            RevitLicenseCryptoStore.ReadTrialConsumptionState(prof, out bool trialUsed, out string consumedKid);
+            if (parsed.Tier == RevitLicenseTier.Trial && trialUsed &&
+                !string.IsNullOrEmpty(consumedKid) &&
+                !string.Equals(consumedKid, parsed.KeyId, StringComparison.OrdinalIgnoreCase))
+            {
+                _lblStatus.Text = "❌ تم استهلاك التجربة المجانية مسبقاً على هذا الجهاز — يرجى إدخال كود PRO.";
+                _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 125, 125));
+                return;
+            }
+
+            prof.Email = _txtEmail.Text.Trim();
+            prof.ActivatedKeySn = parsed.RawKeySn;
+            prof.LastSeenUtcTicks = DateTime.UtcNow.Ticks;
+            if (parsed.Tier == RevitLicenseTier.Trial)
+            {
+                prof.TrialConsumed = true;
+                prof.TrialKeyId = parsed.KeyId;
+                RevitLicenseCryptoStore.MarkTrialConsumedPermanently(parsed.KeyId);
+            }
+            RevitLicenseCryptoStore.SaveProfile(prof);
+
+            MessageBox.Show(
+                $"✅ تم تفعيل MEP AUTO BIM (Revit) بنجاح!\nالباقة: {parsed.Tier}\nصالح حتى: {parsed.ExpiresUtc:yyyy-MM-dd}",
+                "Activation Successful", MessageBoxButton.OK, MessageBoxImage.Information);
+            DialogResult = true;
+            Close();
+        }
+    }
+}

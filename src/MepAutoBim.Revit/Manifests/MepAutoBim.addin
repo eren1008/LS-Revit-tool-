@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>MEP AUTO BIM — Full Automatic 3D MEP Design</Name>
+    <Assembly>MepAutoBim\MepAutoBim.Revit.dll</Assembly>
+    <AddInId>D12E4F80-8B3C-4E19-A401-202700001001</AddInId>
+    <FullClassName>MepAutoBim.Revit.RevitPluginApp</FullClassName>
+    <VendorId>ARED</VendorId>
+    <VendorDescription>Prepared by eng.ahmed reda — Senior Mechanical Engineer</VendorDescription>
+  </AddIn>
+</RevitAddIns>
