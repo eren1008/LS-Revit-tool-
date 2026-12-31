@@ -96,7 +96,7 @@ namespace MepAutoBim.Revit.UI
             var footStack = new StackPanel();
             _lblStatus = new TextBlock
             {
-                Text = "جاهز — يتم سحب Floor Plans وفحص الدور المعلّم تلقائياً عند فتح المشروع.",
+                Text = !string.IsNullOrEmpty(RevitSilentAutoUpdater.LastAppliedVersionNotice) ? RevitSilentAutoUpdater.LastAppliedVersionNotice : "جاهز — التحديث التلقائي الصامت يعمل بالخلفية ويتم سحب Floor Plans تلقائياً.",
                 FontSize = 10.8, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(125, 235, 175))
             };
@@ -477,6 +477,7 @@ namespace MepAutoBim.Revit.UI
 
             sp.Children.Add(MakeBtn("⚙️ Family & Routing Preferences Setup", WpfColor.FromRgb(42, 120, 195), OpenMapperViaEvent));
             sp.Children.Add(MakeBtn("🔑 Activation & License (التفعيل والترخيص)", WpfColor.FromRgb(185, 115, 32), () => RevitLicenseGuard.EnsureAuthorized(forceOpenDialog: true)));
+            sp.Children.Add(MakeBtn("☁️ Silent Auto-Update Status (حالة التحديث الصامت)", WpfColor.FromRgb(45, 118, 155), () => new RevitSilentUpdateStatusDialog().ShowDialog()));
             sp.Children.Add(MakeBtn("🔄 Refresh Floor Plans from Revit", WpfColor.FromRgb(35, 145, 120), () =>
                 RevitExternalEventDispatcher.Enqueue("Refresh Floor Plans", (app, doc) => SyncFloorPlansFromDocument(doc))));
 
