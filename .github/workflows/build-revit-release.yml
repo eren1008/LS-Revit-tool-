@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release Version (e.g. 1.3.0)'
+        description: 'Release Version (e.g. 1.3.1)'
         required: true
-        default: '1.3.0'
+        default: '1.3.1'
       release_notes:
         description: 'Release Notes (ما الجديد في الإصدار)'
         required: false
-        default: 'MEP AUTO BIM for Revit 2020-2027 v1.3.0: Complete 5-System 3D Suite (Arch + Fire 3D + HVAC/Smoke 3D + Alarm/EL/EXIT + Life Safety PathOfTravel & Exit Zones) + Cloud Activation.'
+        default: 'MEP AUTO BIM for Revit 2020-2027: Silent Background Auto-Updater + Full 3D BIM Suite.'
 
 permissions:
   contents: write
@@ -56,12 +56,14 @@ jobs:
           $iss = $iss -replace '#define MyAppVersion "[^"]*"', "#define MyAppVersion `"$ver`""
           Set-Content $issPath $iss -Encoding UTF8
 
-      - name: Build All Revit Versions (2020-2027)
+      - name: Build All Revit Versions (2020-2027) & Package Silent Hot-Update ZIPs
         shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"
           $stageRoot = "Installer/Stage"
+          $hotDir = "Installer/Output/HotUpdates"
           New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
+          New-Item -ItemType Directory -Force -Path $hotDir | Out-Null
 
           $builtYears = @()
           foreach ($yr in @(2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027)) {
@@ -74,8 +76,14 @@ jobs:
               New-Item -ItemType Directory -Force -Path "$dstDir/MepAutoBim" | Out-Null
               Copy-Item "$outDir/*.dll" "$dstDir/MepAutoBim/" -Force
               Copy-Item "src/MepAutoBim.Revit/Manifests/MepAutoBim.addin" "$dstDir/MepAutoBim.addin" -Force
+
+              # Package tiny Hot-Update ZIP containing the compiled DLLs for silent zero-click updates
+              $zipPath = "$hotDir/MepAutoBim_Revit${yr}_HotUpdate.zip"
+              if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+              Compress-Archive -Path "$dstDir/MepAutoBim/*.dll" -DestinationPath $zipPath -CompressionLevel Optimal
+
               $builtYears += $yr
-              Write-Host "[OK] Revit $yr staged successfully."
+              Write-Host "[OK] Revit $yr staged + HotUpdate ZIP ready."
             } else {
               Write-Host "::error::Build failed for Revit $yr!"
               exit 1
@@ -110,13 +118,23 @@ jobs:
           REPO_SLUG: ${{ github.repository }}
         run: |
           $ver = $env:NEW_VER.TrimStart('v', 'V')
+          $baseUrl = "https://github.com/$($env:REPO_SLUG)/releases/latest/download"
           $manifest = [ordered]@{
             version      = $ver
             releaseDate  = (Get-Date).ToString("yyyy-MM-dd")
             notes        = $env:NOTES
-            installerUrl = "https://github.com/$($env:REPO_SLUG)/releases/latest/download/MepAutoBim_Revit_Setup_Latest.exe"
+            installerUrl = "$baseUrl/MepAutoBim_Revit_Setup_Latest.exe"
+            zip2020Url   = "$baseUrl/MepAutoBim_Revit2020_HotUpdate.zip"
+            zip2021Url   = "$baseUrl/MepAutoBim_Revit2021_HotUpdate.zip"
+            zip2022Url   = "$baseUrl/MepAutoBim_Revit2022_HotUpdate.zip"
+            zip2023Url   = "$baseUrl/MepAutoBim_Revit2023_HotUpdate.zip"
+            zip2024Url   = "$baseUrl/MepAutoBim_Revit2024_HotUpdate.zip"
+            zip2025Url   = "$baseUrl/MepAutoBim_Revit2025_HotUpdate.zip"
+            zip2026Url   = "$baseUrl/MepAutoBim_Revit2026_HotUpdate.zip"
+            zip2027Url   = "$baseUrl/MepAutoBim_Revit2027_HotUpdate.zip"
           }
           $manifest | ConvertTo-Json -Depth 3 | Set-Content "Installer/Output/version.json" -Encoding UTF8
+          Get-Content "Installer/Output/version.json"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -127,4 +145,5 @@ jobs:
           files: |
             Installer/Output/MepAutoBim_Revit_Setup_Latest.exe
             Installer/Output/MepAutoBim_Revit_Setup_v*.exe
+            Installer/Output/HotUpdates/MepAutoBim_Revit*_HotUpdate.zip
             Installer/Output/version.json
