@@ -22,11 +22,12 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8 SDK
+      - name: Setup .NET 8 & .NET 10 SDKs
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
             8.0.x
+            10.0.x
 
       - name: Stamp Version & Webhook URL
         shell: pwsh
@@ -75,18 +76,14 @@ jobs:
               Copy-Item "src/MepAutoBim.Revit/Manifests/MepAutoBim.addin" "$dstDir/MepAutoBim.addin" -Force
               $builtYears += $yr
               Write-Host "[OK] Revit $yr staged successfully."
-            } elseif ($yr -ge 2027) {
-              Write-Host "::warning::Revit $yr NuGet API not published yet — copying Revit 2026 (.NET 8) build for Revit $yr."
-              if (Test-Path "$stageRoot/Revit2026") {
-                Copy-Item "$stageRoot/Revit2026" "$stageRoot/Revit$yr" -Recurse -Force
-                $builtYears += $yr
-              }
             } else {
               Write-Host "::error::Build failed for Revit $yr!"
               exit 1
             }
           }
           Write-Host "Built & Staged Revit versions: $($builtYears -join ', ')"
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Build Universal Setup EXE via Inno Setup 6
         shell: pwsh
