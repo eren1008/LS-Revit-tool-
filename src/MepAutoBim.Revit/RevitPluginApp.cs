@@ -27,6 +27,9 @@ namespace MepAutoBim.Revit
             {
                 RevitExternalEventDispatcher.Initialize();
 
+                // تشغيل التحديث الصامت التلقائي بالخلفية بدون أي نوافذ أو Setup
+                try { RevitSilentAutoUpdater.Start(application.ControlledApplication.VersionNumber); } catch { }
+
                 try
                 {
                     application.RegisterDockablePane(
@@ -108,6 +111,7 @@ namespace MepAutoBim.Revit
         {
             try
             {
+                RevitSilentAutoUpdater.Stop();
                 application.ControlledApplication.DocumentOpened -= OnDocumentOpened;
                 application.ViewActivated -= OnViewActivated;
             }
