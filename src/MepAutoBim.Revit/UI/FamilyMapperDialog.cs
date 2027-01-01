@@ -50,6 +50,15 @@ namespace MepAutoBim.Revit.UI
             DockPanel.SetDock(footer, Dock.Bottom);
 
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var btnLoadBuiltIn = new Button
+            {
+                Content = "📦 Load Standard Families (توليد وتحميل المكتبة)",
+                Width = 280, Height = 36, Margin = new Thickness(0, 0, 10, 0),
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(36, 118, 195)),
+                Foreground = WpfBrushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0)
+            };
+            btnLoadBuiltIn.Click += OnLoadBuiltInFamiliesClick;
+
             var btnSave = new Button
             {
                 Content = "Save Family Mapping (حفظ الإعدادات)",
@@ -68,6 +77,7 @@ namespace MepAutoBim.Revit.UI
             };
             btnCancel.Click += (s, e) => { DialogResult = false; Close(); };
 
+            btnRow.Children.Add(btnLoadBuiltIn);
             btnRow.Children.Add(btnSave);
             btnRow.Children.Add(btnCancel);
             footer.Child = btnRow;
@@ -113,13 +123,13 @@ namespace MepAutoBim.Revit.UI
             var pipeAccList = RevitFamilyCatalogHelper.GetFamilySymbolNames(doc, BuiltInCategory.OST_PipeAccessory);
             var gFire = MakeGrid();
             r = 0;
-            _cmbSpkPend = MakeCombo(spkList, _profile.SprinklerPendentFamily, "pend", "pendant");
-            _cmbSpkUp = MakeCombo(spkList, _profile.SprinklerUprightFamily, "up", "upright");
-            _cmbFhc = MakeCombo(fireEqList, _profile.FireHoseCabinetFamily, "fhc", "hose", "cabinet", "fire");
-            _cmbZcv = MakeCombo(pipeAccList, _profile.ZoneControlValveFamily, "zcv", "zone", "control", "gate", "valve");
-            _cmbTdv = MakeCombo(pipeAccList, _profile.TestDrainValveFamily, "tdv", "test", "drain");
-            _cmbPrv = MakeCombo(pipeAccList, _profile.PressureReducingValveFamily, "prv", "reducing", "pressure");
-            _cmbBreeching = MakeCombo(fireEqList, _profile.BreechingInletFamily, "breech", "siamese", "fdc", "inlet");
+            _cmbSpkPend = MakeFamilyCombo(spkList, _profile.SprinklerPendentFamily, "pend", "pendant");
+            _cmbSpkUp = MakeFamilyCombo(spkList, _profile.SprinklerUprightFamily, "up", "upright");
+            _cmbFhc = MakeFamilyCombo(fireEqList, _profile.FireHoseCabinetFamily, "fhc", "hose", "cabinet", "fire");
+            _cmbZcv = MakeFamilyCombo(pipeAccList, _profile.ZoneControlValveFamily, "zcv", "zone", "control", "gate", "valve");
+            _cmbTdv = MakeFamilyCombo(pipeAccList, _profile.TestDrainValveFamily, "tdv", "test", "drain");
+            _cmbPrv = MakeFamilyCombo(pipeAccList, _profile.PressureReducingValveFamily, "prv", "reducing", "pressure");
+            _cmbBreeching = MakeFamilyCombo(fireEqList, _profile.BreechingInletFamily, "breech", "siamese", "fdc", "inlet");
             AddRow(gFire, r++, "Pendent Sprinkler (رشاش معلق):", _cmbSpkPend);
             AddRow(gFire, r++, "Upright Sprinkler (رشاش علوي):", _cmbSpkUp);
             AddRow(gFire, r++, "Fire Hose Cabinet (صندوق حريق FHC):", _cmbFhc);
@@ -135,11 +145,11 @@ namespace MepAutoBim.Revit.UI
             var fanList = RevitFamilyCatalogHelper.GetFamilySymbolNames(doc, BuiltInCategory.OST_MechanicalEquipment);
             var gHvac = MakeGrid();
             r = 0;
-            _cmbDiffuser = MakeCombo(termList, _profile.SupplyDiffuserFamily, "supply", "diffuser", "grille");
-            _cmbSmokeGrille = MakeCombo(termList, _profile.SmokeGrilleFamily, "exhaust", "smoke", "grille");
-            _cmbVcd = MakeCombo(ductAccList, _profile.VolumeDamperVcdFamily, "vcd", "volume", "balancing", "damper");
-            _cmbFsd = MakeCombo(ductAccList, _profile.FireSmokeDamperFsdFamily, "fsd", "fire", "smoke");
-            _cmbSefFan = MakeCombo(fanList, _profile.SmokeFanSefFamily, "fan", "sef", "exhaust", "ahu");
+            _cmbDiffuser = MakeFamilyCombo(termList, _profile.SupplyDiffuserFamily, "supply", "diffuser", "grille");
+            _cmbSmokeGrille = MakeFamilyCombo(termList, _profile.SmokeGrilleFamily, "exhaust", "smoke", "grille");
+            _cmbVcd = MakeFamilyCombo(ductAccList, _profile.VolumeDamperVcdFamily, "vcd", "volume", "balancing", "damper");
+            _cmbFsd = MakeFamilyCombo(ductAccList, _profile.FireSmokeDamperFsdFamily, "fsd", "fire", "smoke");
+            _cmbSefFan = MakeFamilyCombo(fanList, _profile.SmokeFanSefFamily, "sef", "smoke fan", "exhaust fan", "extract fan");
             AddRow(gHvac, r++, "Supply Diffuser (ديفيوزر التكييف):", _cmbDiffuser);
             AddRow(gHvac, r++, "Smoke / Exhaust Grille (جريلة سحب الدخان):", _cmbSmokeGrille);
             AddRow(gHvac, r++, "Volume Control Damper (VCD):", _cmbVcd);
@@ -152,14 +162,14 @@ namespace MepAutoBim.Revit.UI
             var lightList = RevitFamilyCatalogHelper.GetFamilySymbolNames(doc, BuiltInCategory.OST_LightingFixtures, BuiltInCategory.OST_FireAlarmDevices, BuiltInCategory.OST_GenericModel);
             var gFa = MakeGrid();
             r = 0;
-            _cmbSmokeDet = MakeCombo(faList, _profile.SmokeDetectorFamily, "smoke", "sd", "detector");
-            _cmbHeatDet = MakeCombo(faList, _profile.HeatDetectorFamily, "heat", "hd");
-            _cmbCoSensor = MakeCombo(faList, _profile.CoSensorFamily, "co", "gas", "carbon");
-            _cmbMcp = MakeCombo(faList, _profile.ManualCallPointFamily, "mcp", "pull", "manual", "break");
-            _cmbSiren = MakeCombo(faList, _profile.HornStrobeSirenFamily, "horn", "strobe", "siren", "bell");
-            _cmbEmLight = MakeCombo(lightList, _profile.EmergencyLightFamily, "emerg", "em", "bulkhead", "downlight", "light");
-            _cmbExitSign = MakeCombo(lightList, _profile.ExitSignFamily, "exit", "sign", "egress");
-            _cmbEscapeArrow = MakeCombo(lightList, _profile.EscapeDirectionSignFamily, "arrow", "direction", "escape", "exit");
+            _cmbSmokeDet = MakeFamilyCombo(faList, _profile.SmokeDetectorFamily, "smoke", "sd", "detector");
+            _cmbHeatDet = MakeFamilyCombo(faList, _profile.HeatDetectorFamily, "heat", "hd");
+            _cmbCoSensor = MakeFamilyCombo(faList, _profile.CoSensorFamily, "co", "gas", "carbon");
+            _cmbMcp = MakeFamilyCombo(faList, _profile.ManualCallPointFamily, "mcp", "pull", "manual", "break");
+            _cmbSiren = MakeFamilyCombo(faList, _profile.HornStrobeSirenFamily, "horn", "strobe", "siren", "bell");
+            _cmbEmLight = MakeFamilyCombo(lightList, _profile.EmergencyLightFamily, "emerg", "bulkhead", "emergency");
+            _cmbExitSign = MakeFamilyCombo(lightList, _profile.ExitSignFamily, "exit", "sign", "egress");
+            _cmbEscapeArrow = MakeFamilyCombo(lightList, _profile.EscapeDirectionSignFamily, "escape", "direction", "arrow");
             AddRow(gFa, r++, "Smoke Detector (SD):", _cmbSmokeDet);
             AddRow(gFa, r++, "Heat Detector (HD):", _cmbHeatDet);
             AddRow(gFa, r++, "CO Gas Sensor (حساس CO):", _cmbCoSensor);
@@ -175,7 +185,7 @@ namespace MepAutoBim.Revit.UI
             var regionList = RevitFamilyCatalogHelper.GetFilledRegionTypeNames(doc);
             var gLs = MakeGrid();
             r = 0;
-            _cmbPerson = MakeCombo(personList, _profile.StandingPersonFamily, "person", "man", "rpc", "human", "entourage");
+            _cmbPerson = MakeFamilyCombo(personList, _profile.StandingPersonFamily, "person", "man", "rpc", "human", "entourage");
             _cmbExitRegion = MakeCombo(regionList, _profile.ExitZoneFilledRegionType, "solid", "green", "exit", "diag");
             AddRow(gLs, r++, "Standing Person (شخص مخطط السلامة):", _cmbPerson);
             AddRow(gLs, r++, "Exit Zones / Facades Hatch (تهشير مناطق الخروج):", _cmbExitRegion);
@@ -261,16 +271,62 @@ namespace MepAutoBim.Revit.UI
 
         private static WpfComboBox MakeCombo(List<string> items, string saved, params string[] keywords)
         {
-            var cb = new WpfComboBox { Height = 24 };
-            if (items == null || items.Count == 0)
+            return MakeComboCore(items, saved, includeBuiltInStandard: false, keywords);
+        }
+
+        private static WpfComboBox MakeFamilyCombo(List<string> items, string saved, params string[] keywords)
+        {
+            return MakeComboCore(items, saved, includeBuiltInStandard: true, keywords);
+        }
+
+        private static WpfComboBox MakeComboCore(List<string> items, string saved, bool includeBuiltInStandard, params string[] keywords)
+        {
+            var cb = new WpfComboBox { Height = 25 };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cb);
+
+            var all = new List<string>();
+            if (includeBuiltInStandard)
+                all.Add(BuiltInStandardFamilyEngine.BuiltInOptionLabel);
+            if (items != null)
             {
-                cb.Items.Add("(غير محمّل في المشروع — Load Family)");
+                foreach (string it in items)
+                {
+                    if (!all.Contains(it)) all.Add(it);
+                }
+            }
+            if (all.Count == 0)
+            {
+                cb.Items.Add("(غير متوفر في المشروع)");
                 cb.SelectedIndex = 0;
                 return cb;
             }
-            foreach (string it in items) cb.Items.Add(it);
-            cb.SelectedItem = RevitFamilyCatalogHelper.PickBestMatch(items, saved, keywords);
+            foreach (string it in all) cb.Items.Add(it);
+            cb.SelectedItem = RevitFamilyCatalogHelper.PickBestMatch(all, saved, keywords);
             return cb;
+        }
+
+        private void OnLoadBuiltInFamiliesClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                int built = BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(_doc.Application);
+                int loaded = 0;
+                using (var tx = new Transaction(_doc, "MEP AUTO BIM — Load Built-in Standard Families"))
+                {
+                    tx.Start();
+                    loaded = BuiltInStandardFamilyEngine.LoadAllBuiltInFamiliesIntoDocument(_doc);
+                    tx.Commit();
+                }
+
+                string msg = loaded > 0
+                    ? $"✅ تم توليد وتحميل {loaded} فاميلي قياسية (.rfa) داخل مشروعك بنجاح! (الكاش: {built})"
+                    : "ℹ️ لا توجد قوالب .rft مثبّتة على هذا الجهاز — سيستخدم البرنامج تلقائياً المجسمات القياسية 3D + الرموز الهندسية 2D المدمجة (Built-in Standard) بدون الحاجة لأي فاميلي خارجية.";
+                MessageBox.Show(msg, "MEP AUTO BIM — Standard Families", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("❌ " + ex.Message, "Standard Families", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private static TextBlock MakeStatusText() => new TextBlock

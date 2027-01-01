@@ -48,7 +48,9 @@ namespace MepAutoBim.Revit.Engines
         public int PathsOfTravelCreated { get; set; }
         public int ExitZonesHatched { get; set; }
         public int EscapeFacadesDrawn { get; set; }
+        public string RunTag { get; set; } = "";
         public int FireWallsColored { get; set; }
+        public List<string> CreatedSheets { get; } = new List<string>();
         public List<FloorLifeSafetySummary> FloorSummaries { get; } = new List<FloorLifeSafetySummary>();
         public List<string> Notes { get; } = new List<string>();
 
@@ -70,6 +72,8 @@ namespace MepAutoBim.Revit.Engines
                     $"   TD = {fs.TravelDistanceM:0.1} m / {fs.MaxAllowedTravelM:0} m ({(fs.TravelPass ? "PASS ✅" : "FAIL ❌")})  |  " +
                     $"CP = {fs.CommonPathM:0.1} m / {fs.MaxAllowedCommonPathM:0} m ({(fs.CommonPathPass ? "PASS ✅" : "FAIL ❌")})");
             }
+            if (CreatedSheets.Count > 0)
+                lines.Add("\nالشيتات المستقلة المنشأة:\n  - " + string.Join("\n  - ", CreatedSheets));
             if (Notes.Count > 0)
                 lines.Add("\nملاحظات:\n- " + string.Join("\n- ", Notes.Take(5)));
             return string.Join("\n", lines);
@@ -89,9 +93,10 @@ namespace MepAutoBim.Revit.Engines
             Document doc,
             IList<MepFloorPlanItem> selectedFloors,
             ArchScanResult scan,
-            LifeSafetyOptions opts)
+            LifeSafetyOptions opts,
+            DedicatedRunSession runSession = null)
         {
-            var report = new LifeSafetyReport();
+            var report = new LifeSafetyReport { RunTag = runSession != null ? runSession.RunTag : "LS-DIRECT" };
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
                 report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
@@ -113,7 +118,7 @@ namespace MepAutoBim.Revit.Engines
             foreach (var fp in orderedFloors)
             {
                 Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
-                ViewPlan floorView = ResolveFloorPlanView(doc, fp);
+                ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, ResolveFloorPlanView(doc, fp)) : ResolveFloorPlanView(doc, fp);
                 if (lvl == null || floorView == null)
                 {
                     report.Notes.Add($"لم يتم العثور على Floor Plan View للدور {fp.LevelName}.");
@@ -165,27 +170,19 @@ namespace MepAutoBim.Revit.Engines
                     }
                 }
 
-                // وضع فاميلي الشخص الواقف (Standing Person) في أبعد نقطة
+                // وضع فاميلي الشخص الواقف (Standing Person) القياسية المدمجة في أبعد نقطة (300mm من الجدران)
                 if (opts.PlaceStandingPerson && remoteRoom != null)
                 {
                     XYZ personPt = new XYZ(RevitUnitHelper.MmToFeet(remotePtMm.X), RevitUnitHelper.MmToFeet(remotePtMm.Y), floorZFt);
-                    if (personSym != null)
+                    if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                        doc, floorView, StandardMepFamilyKind.StandingPerson, profile.StandingPersonFamily,
+                        personPt, lvl, 0.0, $"LS-PERSON-{fp.LevelName}",
+                        $"Most Remote Point (300mm offset) — {remoteRoom.RoomName}", report.RunTag) != null)
                     {
-                        if (!personSym.IsActive) personSym.Activate();
-                        try
-                        {
-                            FamilyInstance fi = doc.Create.NewFamilyInstance(personPt, personSym, lvl, StructuralType.NonStructural);
-                            Parameter pMark = fi.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
-                            if (pMark != null && !pMark.IsReadOnly) pMark.Set($"LS-PERSON-{fp.LevelName}");
-                            Parameter pCom = fi.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
-                            if (pCom != null && !pCom.IsReadOnly) pCom.Set($"Most Remote Point (300mm offset) — {remoteRoom.RoomName}");
-                            report.StandingPersonsPlaced++;
-                        }
-                        catch { }
+                        report.StandingPersonsPlaced++;
                     }
                     else
                     {
-                        // رسم دائرة مرجعية للشخص الواقف لو لم تكن فاميلي RPC/Person محمّلة
                         DrawPersonMarkerOnPlan(doc, floorView, personPt);
                         report.StandingPersonsPlaced++;
                     }
@@ -359,6 +356,8 @@ namespace MepAutoBim.Revit.Engines
                     UsedNativePathOfTravel = usedNativePot
                 };
                 report.FloorSummaries.Add(floorSum);
+                if (runSession != null && runSession.ByLevelId.TryGetValue(fp.LevelElementId, out DedicatedFloorOutput outSh) && !string.IsNullOrEmpty(outSh.SheetNumber))
+                    report.CreatedSheets.Add($"{outSh.SheetNumber} — {outSh.SheetName}");
 
                 if (textType != null && levelRooms.Count > 0)
                 {

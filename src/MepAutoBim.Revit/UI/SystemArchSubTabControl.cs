@@ -128,7 +128,7 @@ namespace MepAutoBim.Revit.UI
                 Child = _lblAutoScanStats
             });
 
-            // جدول الغرف والطرقات المستخرجة تلقائياً
+            // جدول الغرف والطرقات المستخرجة تلقائياً (بتنسيق Dark Mode واضح بدون نص أبيض على خلفية بيضاء)
             _dgRooms = new DataGrid
             {
                 ItemsSource = _rooms,
@@ -136,17 +136,15 @@ namespace MepAutoBim.Revit.UI
                 CanUserAddRows = false,
                 IsReadOnly = true,
                 Height = 200,
-                Background = new WpfSolidColorBrush(WpfColor.FromRgb(28, 33, 42)),
-                Foreground = WpfBrushes.White,
-                RowBackground = new WpfSolidColorBrush(WpfColor.FromRgb(32, 38, 48)),
-                AlternatingRowBackground = new WpfSolidColorBrush(WpfColor.FromRgb(38, 45, 56)),
                 GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
-                FontSize = 10.8
+                FontSize = 11.0
             };
-            _dgRooms.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 62 });
-            _dgRooms.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
-            _dgRooms.Columns.Add(new DataGridTextColumn { Header = "Area", Binding = new System.Windows.Data.Binding("AreaM2") { StringFormat = "0.0" }, Width = 46 });
-            _dgRooms.Columns.Add(new DataGridTextColumn { Header = "Type", Binding = new System.Windows.Data.Binding("Activity"), Width = 62 });
+            WpfDarkThemeHelper.ApplyDarkDataGridTheme(_dgRooms);
+            var txtStyle = WpfDarkThemeHelper.CreateDarkTextElementStyle();
+            _dgRooms.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 64, ElementStyle = txtStyle });
+            _dgRooms.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star), ElementStyle = txtStyle });
+            _dgRooms.Columns.Add(new DataGridTextColumn { Header = "Area m²", Binding = new System.Windows.Data.Binding("AreaM2") { StringFormat = "0.0" }, Width = 52, ElementStyle = txtStyle });
+            _dgRooms.Columns.Add(new DataGridTextColumn { Header = "Type", Binding = new System.Windows.Data.Binding("Activity"), Width = 64, ElementStyle = txtStyle });
             root.Children.Add(_dgRooms);
 
             scroll.Content = root;

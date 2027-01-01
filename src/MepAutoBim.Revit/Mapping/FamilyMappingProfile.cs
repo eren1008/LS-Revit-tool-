@@ -183,6 +183,10 @@ namespace MepAutoBim.Revit.Mapping
             return false;
         }
 
+        /// <summary>
+        /// يختار الفاميلي المطابقة هندسياً فقط؛ وإذا لم يجد مطابقة حقيقية يختار الفاميلي القياسية المدمجة في البرنامج
+        /// (يمنع تماماً سحب فاميليز خاطئة مثل Duplex Receptacle أو VAV Unit أو Brick Standard!)
+        /// </summary>
         public static string PickBestMatch(List<string> options, string savedValue, params string[] keywords)
         {
             if (options == null || options.Count == 0) return "";
@@ -190,10 +194,13 @@ namespace MepAutoBim.Revit.Mapping
                 return savedValue;
             foreach (string kw in keywords)
             {
-                string hit = options.FirstOrDefault(o0 => o0.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0);
+                string hit = options.FirstOrDefault(o0 =>
+                    !o0.StartsWith("[Built-in", StringComparison.OrdinalIgnoreCase) &&
+                    o0.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0);
                 if (!string.IsNullOrEmpty(hit)) return hit;
             }
-            return options[0];
+            string builtIn = options.FirstOrDefault(o0 => o0.StartsWith("[Built-in", StringComparison.OrdinalIgnoreCase));
+            return !string.IsNullOrEmpty(builtIn) ? builtIn : options[0];
         }
     }
 }
