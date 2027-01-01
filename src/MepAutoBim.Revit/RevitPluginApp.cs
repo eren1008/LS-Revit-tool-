@@ -13,8 +13,9 @@ using MepAutoBim.Revit.UI;
 namespace MepAutoBim.Revit
 {
     /// <summary>
-    /// نقطة الدخول الرسمية لإضافة MEP AUTO BIM على Revit 2020-2027:
-    /// تسجّل اللوحة الجانبية وتتابع فتح المشاريع وتغيير المساقط لسحب Floor Plans وفحصها تلقائياً بدون أي زر!
+    /// Official Entry Point for MEP AUTO BIM on Autodesk Revit (2020-2027) — v3.2.0:
+    /// All systems live directly in the Top Ribbon Tab ("MEP AUTO BIM") as dedicated standalone workspaces:
+    /// [Fire] [HVAC] [Fire Alarm] [Life Safety] | [Full Project] | [Arch Revit Create from CAD] | [Family Setup] [About & License]
     /// </summary>
     public class RevitPluginApp : IExternalApplication
     {
@@ -27,47 +28,48 @@ namespace MepAutoBim.Revit
             {
                 RevitExternalEventDispatcher.Initialize();
 
-                // تشغيل التحديث الصامت التلقائي بالخلفية بدون أي نوافذ أو Setup
+                // Always-On Silent Windows Auto-Updater in background
                 try { RevitSilentAutoUpdater.Start(application.ControlledApplication.VersionNumber); } catch { }
 
-                try
-                {
-                    application.RegisterDockablePane(
-                        MepSidePanelProvider.PaneId,
-                        "MEP Side Panel — Auto BIM",
-                        new MepSidePanelProvider());
-                }
-                catch { }
-
-                // ربط أحداث فتح المشروع وتفعيل المسقط لسحب Floor Plans تلقائياً بدون أي ضغطة زر
+                // Auto-sync Floor Plans whenever a project opens or switches
                 application.ControlledApplication.DocumentOpened += OnDocumentOpened;
                 application.ViewActivated += OnViewActivated;
 
                 try { application.CreateRibbonTab(TabName); } catch { }
                 string dllPath = Assembly.GetExecutingAssembly().Location;
 
-                // Panel 1: Main MEP Side Panel & Family Mapper
-                RibbonPanel mainPanel = application.CreateRibbonPanel(TabName, "MEP AUTO BIM");
-                mainPanel.AddItem(new PushButtonData(
-                    "BTN_MEP_SIDE_PANEL", "MEP Side\nPanel", dllPath, typeof(ToggleMepSidePanelCommand).FullName)
+                // Panel 1: Dedicated MEP Systems (Each opens its own focused Arch + Auto Design + Views 2D/3D window!)
+                RibbonPanel systemsPanel = application.CreateRibbonPanel(TabName, "MEP Systems");
+                systemsPanel.AddItem(new PushButtonData(
+                    "BTN_SYS_FIRE", "Fire\nFighting", dllPath, typeof(OpenFireModuleCommand).FullName)
                 {
-                    ToolTip = "Show or hide the MEP Side Panel (Fire, Other Sys, HVAC, Alarm, Life Safety)"
+                    ToolTip = "Open Fire Fighting & Gas Suppression workspace (Arch, Sprinklers/FHC/Extinguishers, CO2/FM-200/Novec, Views 2D/3D)"
                 });
-                mainPanel.AddItem(new PushButtonData(
-                    "BTN_FAMILY_SETUP", "Family &\nTypes Setup", dllPath, typeof(OpenFamilyMapperCommand).FullName)
+                systemsPanel.AddItem(new PushButtonData(
+                    "BTN_SYS_HVAC", "HVAC &\nSmoke", dllPath, typeof(OpenHvacModuleCommand).FullName)
                 {
-                    ToolTip = "Configure Revit Families, Pipe/Duct Types, and Routing Preferences"
+                    ToolTip = "Open HVAC & Smoke Extract workspace (Arch, Ducted Split / Central AHU / Wall Split / Smoke, Views 2D/3D)"
+                });
+                systemsPanel.AddItem(new PushButtonData(
+                    "BTN_SYS_ALARM", "Fire\nAlarm", dllPath, typeof(OpenAlarmModuleCommand).FullName)
+                {
+                    ToolTip = "Open Fire Alarm, Emergency Lighting & EXIT workspace (Arch, Auto Design, Views 2D/3D)"
+                });
+                systemsPanel.AddItem(new PushButtonData(
+                    "BTN_SYS_LIFESAFETY", "Life\nSafety", dllPath, typeof(OpenLifeSafetyModuleCommand).FullName)
+                {
+                    ToolTip = "Open Life Safety & Egress workspace (Arch, PathOfTravel, Exit Zones & Facades, Views 2D/3D)"
                 });
 
-                // Panel 2: Dedicated Top-Ribbon "Full Project" (HVAC Chiller/AHU/CHW-FCU/Ducted/Wall-Split + Full Building Fire!)
+                // Panel 2: Full Project Coordinated Suite
                 RibbonPanel fullProjPanel = application.CreateRibbonPanel(TabName, "Full Project");
                 fullProjPanel.AddItem(new PushButtonData(
                     "BTN_FULL_PROJECT", "Full Project\n(HVAC + Fire)", dllPath, typeof(OpenFullProjectCommand).FullName)
                 {
-                    ToolTip = "Open the Full Project Coordinated Designer: Roof Chillers, CHW FCUs, AHUs, Vertical Risers, Split ODUs & Multi-Floor Fire"
+                    ToolTip = "Open Full Project Coordinated Designer: Roof Chillers, CHW FCUs, AHUs, Vertical Risers, Split ODUs & Multi-Floor Fire"
                 });
 
-                // Panel 3: Dedicated Top-Ribbon "Arch Revit Create from CAD" right next to Full Project!
+                // Panel 3: Arch Revit Create from CAD
                 RibbonPanel cadArchPanel = application.CreateRibbonPanel(TabName, "Arch Revit Create from CAD");
                 cadArchPanel.AddItem(new PushButtonData(
                     "BTN_ARCH_FROM_CAD", "Arch Revit\nCreate from CAD", dllPath, typeof(OpenArchFromCadCommand).FullName)
@@ -75,17 +77,17 @@ namespace MepAutoBim.Revit
                     ToolTip = "Import CAD floors (.dwg/.dxf) floor-by-floor with mm/m units, F.F.L. heights, 25cm concrete slabs & CAD-named Revit Rooms"
                 });
 
-                // Panel 4: Settings & License
-                RibbonPanel infoPanel = application.CreateRibbonPanel(TabName, "License & Info");
-                infoPanel.AddItem(new PushButtonData(
-                    "BTN_UPDATE_LICENSE", "Update &\nLicense", dllPath, typeof(UpdateAndLicenseCommand).FullName)
+                // Panel 4: Settings, Family Setup & About
+                RibbonPanel settingsPanel = application.CreateRibbonPanel(TabName, "Settings & About");
+                settingsPanel.AddItem(new PushButtonData(
+                    "BTN_FAMILY_SETUP", "Family &\nTypes Setup", dllPath, typeof(OpenFamilyMapperCommand).FullName)
                 {
-                    ToolTip = "Check cloud updates and manage plugin license activation"
+                    ToolTip = "Configure Revit Families, Pipe/Duct Types, and Routing Preferences"
                 });
-                infoPanel.AddItem(new PushButtonData(
-                    "BTN_ABOUT_MEP", "About", dllPath, typeof(AboutMepAutoBimCommand).FullName)
+                settingsPanel.AddItem(new PushButtonData(
+                    "BTN_ABOUT_SETTINGS", "About &\nLicense", dllPath, typeof(OpenAboutModuleCommand).FullName)
                 {
-                    ToolTip = LicenseConfig.PreparedByCredit
+                    ToolTip = $"{LicenseConfig.PreparedByCredit} — Settings, License Activation & Auto-Update Status"
                 });
 
                 return Result.Succeeded;
@@ -103,7 +105,7 @@ namespace MepAutoBim.Revit
             {
                 if (e?.Document == null || e.Document.IsFamilyDocument) return;
                 _lastSyncedDocKey = e.Document.Title ?? "";
-                MepSidePanelProvider.PanelInstance?.SyncFloorPlansFromDocument(e.Document);
+                MepProjectStateManager.SyncFloorPlansFromDocument(e.Document);
             }
             catch { }
         }
@@ -118,7 +120,7 @@ namespace MepAutoBim.Revit
                 if (!string.Equals(key, _lastSyncedDocKey, StringComparison.OrdinalIgnoreCase))
                 {
                     _lastSyncedDocKey = key;
-                    MepSidePanelProvider.PanelInstance?.SyncFloorPlansFromDocument(doc);
+                    MepProjectStateManager.SyncFloorPlansFromDocument(doc);
                 }
             }
             catch { }
@@ -137,26 +139,20 @@ namespace MepAutoBim.Revit
         }
     }
 
-    [Transaction(TransactionMode.Manual)]
-    public class ToggleMepSidePanelCommand : IExternalCommand
+    internal static class ModuleLaunchHelper
     {
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        public static Result Launch(ExternalCommandData commandData, MepSystemModuleKind kind, ref string message)
         {
             try
             {
                 RevitExternalEventDispatcher.Initialize();
-                DockablePane pane = commandData.Application.GetDockablePane(MepSidePanelProvider.PaneId);
-                if (pane != null)
+                Document doc = commandData.Application.ActiveUIDocument?.Document;
+                if (kind != MepSystemModuleKind.About && (doc == null || doc.IsFamilyDocument))
                 {
-                    if (pane.IsShown()) pane.Hide();
-                    else
-                    {
-                        pane.Show();
-                        Document doc = commandData.Application.ActiveUIDocument?.Document;
-                        if (doc != null && !doc.IsFamilyDocument)
-                            MepSidePanelProvider.PanelInstance?.SyncFloorPlansFromDocument(doc);
-                    }
+                    TaskDialog.Show("MEP AUTO BIM", "Please open a Revit project first.");
+                    return Result.Cancelled;
                 }
+                MepSystemModuleWindow.ShowOrActivate(kind, doc);
                 return Result.Succeeded;
             }
             catch (Exception ex)
@@ -165,6 +161,41 @@ namespace MepAutoBim.Revit
                 return Result.Failed;
             }
         }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpenFireModuleCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            ModuleLaunchHelper.Launch(commandData, MepSystemModuleKind.Fire, ref message);
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpenHvacModuleCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            ModuleLaunchHelper.Launch(commandData, MepSystemModuleKind.Hvac, ref message);
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpenAlarmModuleCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            ModuleLaunchHelper.Launch(commandData, MepSystemModuleKind.FireAlarm, ref message);
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpenLifeSafetyModuleCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            ModuleLaunchHelper.Launch(commandData, MepSystemModuleKind.LifeSafety, ref message);
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpenAboutModuleCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            ModuleLaunchHelper.Launch(commandData, MepSystemModuleKind.About, ref message);
     }
 
     [Transaction(TransactionMode.Manual)]
@@ -181,8 +212,7 @@ namespace MepAutoBim.Revit
                     TaskDialog.Show("MEP AUTO BIM", "Please open a Revit project first to launch Full Project Designer.");
                     return Result.Cancelled;
                 }
-                if (MepSidePanelProvider.PanelInstance != null)
-                    MepSidePanelProvider.PanelInstance.SyncFloorPlansFromDocument(doc);
+                MepProjectStateManager.SyncFloorPlansFromDocument(doc);
                 FullProjectWorkspaceWindow.ShowOrActivate();
                 return Result.Succeeded;
             }
@@ -231,28 +261,6 @@ namespace MepAutoBim.Revit
                 return Result.Cancelled;
             }
             new FamilyMapperDialog(doc).ShowDialog();
-            return Result.Succeeded;
-        }
-    }
-
-    [Transaction(TransactionMode.Manual)]
-    public class UpdateAndLicenseCommand : IExternalCommand
-    {
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
-        {
-            RevitLicenseGuard.EnsureAuthorized(forceOpenDialog: true);
-            return Result.Succeeded;
-        }
-    }
-
-    [Transaction(TransactionMode.Manual)]
-    public class AboutMepAutoBimCommand : IExternalCommand
-    {
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
-        {
-            TaskDialog.Show(
-                "About — MEP AUTO BIM",
-                $"{LicenseConfig.PreparedByCredit}\n{LicenseConfig.DeveloperTitle}\n\nEmail: {LicenseConfig.OwnerEmail}\nVersion: v{LicenseConfig.CurrentVersion}");
             return Result.Succeeded;
         }
     }

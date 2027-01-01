@@ -82,9 +82,8 @@ namespace MepAutoBim.Revit.UI
             Background = new WpfSolidColorBrush(WpfColor.FromRgb(22, 26, 32));
             Foreground = WpfBrushes.White;
 
-            var side = MepSidePanelProvider.PanelInstance;
-            _floors = side != null ? side.FloorsCollection : new ObservableCollection<MepFloorPlanItem>();
-            _rooms = side != null ? side.RoomsCollection : new ObservableCollection<MepRoomModel>();
+            _floors = MepProjectStateManager.Floors;
+            _rooms = MepProjectStateManager.Rooms;
 
             var root = new DockPanel { LastChildFill = true };
 
@@ -118,7 +117,7 @@ namespace MepAutoBim.Revit.UI
             var topBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             topBtns.Children.Add(MakeSmallBtn("All Floors", WpfColor.FromRgb(48, 118, 178), () => SetAllFloors(true)));
             topBtns.Children.Add(MakeSmallBtn("None", WpfColor.FromRgb(80, 88, 102), () => SetAllFloors(false)));
-            topBtns.Children.Add(MakeSmallBtn("Create Spaces", WpfColor.FromRgb(38, 132, 104), () => MepSidePanelProvider.PanelInstance?.TriggerAutoCreateSpacesPublic()));
+            topBtns.Children.Add(MakeSmallBtn("Create Spaces", WpfColor.FromRgb(38, 132, 104), () => MepProjectStateManager.RunAutoCreateSpacesForCheckedFloors()));
             topBtns.Children.Add(MakeSmallBtn("🔄 Refresh Revit", WpfColor.FromRgb(56, 78, 110), RefreshFromRevit));
             WpfGrid.SetColumn(topBtns, 1);
             hGrid.Children.Add(topBtns);
@@ -185,8 +184,7 @@ namespace MepAutoBim.Revit.UI
                 "Sync Full Project Floors & Rooms",
                 (app, doc) =>
                 {
-                    if (MepSidePanelProvider.PanelInstance != null)
-                        MepSidePanelProvider.PanelInstance.SyncFloorPlansFromDocument(doc);
+                    MepProjectStateManager.SyncFloorPlansFromDocument(doc);
                     Dispatcher.Invoke(() =>
                     {
                         RebuildFloorStripAndRoofCombo();
@@ -204,7 +202,7 @@ namespace MepAutoBim.Revit.UI
         {
             foreach (var f in _floors) f.IsSelected = check;
             RebuildFloorStripAndRoofCombo();
-            MepSidePanelProvider.PanelInstance?.TriggerAutoScanPublic();
+            MepProjectStateManager.TriggerAutoScanForCheckedFloors();
         }
 
         private void RebuildFloorStripAndRoofCombo()
@@ -241,8 +239,8 @@ namespace MepAutoBim.Revit.UI
                         Margin = new Thickness(0, 2, 14, 2),
                         VerticalContentAlignment = VerticalAlignment.Center
                     };
-                    cb.Checked += (s, e) => { captured.IsSelected = true; MepSidePanelProvider.PanelInstance?.TriggerAutoScanPublic(); };
-                    cb.Unchecked += (s, e) => { captured.IsSelected = false; MepSidePanelProvider.PanelInstance?.TriggerAutoScanPublic(); };
+                    cb.Checked += (s, e) => { captured.IsSelected = true; MepProjectStateManager.TriggerAutoScanForCheckedFloors(); };
+                    cb.Unchecked += (s, e) => { captured.IsSelected = false; MepProjectStateManager.TriggerAutoScanForCheckedFloors(); };
                     _floorCheckWrap.Children.Add(cb);
                 }
             }

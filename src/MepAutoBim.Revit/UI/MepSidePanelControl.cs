@@ -25,85 +25,143 @@ using WpfTextBox = System.Windows.Controls.TextBox;
 
 namespace MepAutoBim.Revit.UI
 {
-    public class MepSidePanelProvider : IDockablePaneProvider
+    public enum MepSystemModuleKind
     {
-        public static readonly DockablePaneId PaneId =
-            new DockablePaneId(new Guid("E4A91B20-7C4D-4F88-9E12-202700001002"));
-
-        public static MepSidePanelControl PanelInstance { get; private set; }
-
-        public void SetupDockablePane(DockablePaneProviderData data)
-        {
-            PanelInstance = new MepSidePanelControl();
-            data.FrameworkElement = PanelInstance;
-            data.InitialState = new DockablePaneState
-            {
-                DockPosition = DockPosition.Left,
-                MinimumWidth = 345
-            };
-        }
+        Fire = 0,
+        Hvac = 1,
+        FireAlarm = 2,
+        LifeSafety = 3,
+        About = 4
     }
 
-    public class MepSidePanelControl : UserControl
+    /// <summary>
+    /// Dedicated Standalone Top-Ribbon Window per MEP System (v3.2.0):
+    /// Replaces the crowded all-in-one side panel — each Ribbon button (Fire, HVAC, Fire Alarm, Life Safety, About)
+    /// opens ONLY its own focused workspace with: [Arch] | [Auto Design] | [Views 2D/3D] (plus [Gas / CO2] inside Fire)!
+    /// </summary>
+    public class MepSystemModuleWindow : Window
     {
-        private readonly ObservableCollection<MepFloorPlanItem> _floors = new ObservableCollection<MepFloorPlanItem>();
-        private readonly ObservableCollection<MepRoomModel> _rooms = new ObservableCollection<MepRoomModel>();
+        private static readonly Dictionary<MepSystemModuleKind, MepSystemModuleWindow> _openWindows =
+            new Dictionary<MepSystemModuleKind, MepSystemModuleWindow>();
 
-        public ObservableCollection<MepFloorPlanItem> FloorsCollection => _floors;
-        public ObservableCollection<MepRoomModel> RoomsCollection => _rooms;
-        public void TriggerAutoScanPublic() => TriggerAutoScanForCheckedFloors();
-        public void TriggerAutoCreateSpacesPublic() => RunAutoCreateSpacesForCheckedFloors();
-        private readonly List<SystemArchSubTabControl> _archSubTabs = new List<SystemArchSubTabControl>();
-
+        private readonly MepSystemModuleKind _moduleKind;
+        private readonly ObservableCollection<MepFloorPlanItem> _floors;
+        private readonly ObservableCollection<MepRoomModel> _rooms;
+        private readonly SystemArchSubTabControl _archSubTab;
         private readonly TextBlock _lblStatus;
-        private readonly DataGrid _dgHvacAch;
-        private readonly DataGrid _dgCleanAgent;
 
-        public MepSidePanelControl()
+        public static void ShowOrActivate(MepSystemModuleKind kind, Document activeDoc = null)
         {
+            if (activeDoc != null && !activeDoc.IsFamilyDocument)
+                MepProjectStateManager.SyncFloorPlansFromDocument(activeDoc);
+
+            if (_openWindows.TryGetValue(kind, out MepSystemModuleWindow existing) && existing != null && existing.IsLoaded)
+            {
+                try
+                {
+                    existing.RefreshArchTab();
+                    if (existing.WindowState == WindowState.Minimized)
+                        existing.WindowState = WindowState.Normal;
+                    existing.Activate();
+                    return;
+                }
+                catch
+                {
+                    _openWindows.Remove(kind);
+                }
+            }
+
+            var win = new MepSystemModuleWindow(kind);
+            _openWindows[kind] = win;
+            win.Closed += (s, e) =>
+            {
+                if (_openWindows.TryGetValue(kind, out var cur) && cur == win)
+                    _openWindows.Remove(kind);
+            };
+            win.Show();
+        }
+
+        public MepSystemModuleWindow(MepSystemModuleKind kind)
+        {
+            _moduleKind = kind;
+            _floors = MepProjectStateManager.Floors;
+            _rooms = MepProjectStateManager.Rooms;
+
+            GetModuleHeaderMeta(kind, out string winTitle, out string bannerTitle, out string bannerSub, out WpfColor accentColor);
+
+            Title = $"MEP AUTO BIM — {winTitle} (v{LicenseConfig.CurrentVersion})";
+            Width = kind == MepSystemModuleKind.About ? 470 : 580;
+            Height = kind == MepSystemModuleKind.About ? 430 : 740;
+            MinWidth = 420;
+            MinHeight = 360;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = new WpfSolidColorBrush(WpfColor.FromRgb(22, 26, 32));
             Foreground = WpfBrushes.White;
 
             var dock = new DockPanel { LastChildFill = true };
 
+            // Top Banner
             var header = new Border
             {
-                Background = new WpfSolidColorBrush(WpfColor.FromRgb(16, 20, 26)),
-                BorderBrush = new WpfSolidColorBrush(WpfColor.FromRgb(55, 68, 86)),
-                BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(12, 8, 12, 8)
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(16, 20, 28)),
+                BorderBrush = new WpfSolidColorBrush(accentColor),
+                BorderThickness = new Thickness(0, 0, 0, 2),
+                Padding = new Thickness(14, 9, 14, 9)
             };
+            var hGrid = new WpfGrid();
+            hGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            hGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             var hdrStack = new StackPanel();
             hdrStack.Children.Add(new TextBlock
             {
-                Text = "MEP AUTO BIM — 3D Revit Suite",
+                Text = bannerTitle,
                 FontSize = 14.5, FontWeight = FontWeights.Bold,
-                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(105, 210, 255))
+                Foreground = new WpfSolidColorBrush(accentColor)
             });
             hdrStack.Children.Add(new TextBlock
             {
-                Text = $"Built-in Standard Families | Dedicated Sheets | v{LicenseConfig.CurrentVersion}",
-                FontSize = 10.2,
-                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(155, 175, 200))
+                Text = $"{bannerSub}  |  v{LicenseConfig.CurrentVersion}",
+                FontSize = 10.4,
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(170, 190, 214))
             });
-            header.Child = hdrStack;
+            WpfGrid.SetColumn(hdrStack, 0);
+            hGrid.Children.Add(hdrStack);
+
+            if (kind != MepSystemModuleKind.About)
+            {
+                var btnRefresh = new Button
+                {
+                    Content = "🔄 Refresh", Height = 26, Padding = new Thickness(10, 0, 10, 0),
+                    Background = new WpfSolidColorBrush(WpfColor.FromRgb(48, 66, 92)),
+                    Foreground = WpfBrushes.White, FontSize = 10.8, FontWeight = FontWeights.SemiBold,
+                    BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center,
+                    Cursor = System.Windows.Input.Cursors.Hand
+                };
+                btnRefresh.Click += (s, e) =>
+                    RevitExternalEventDispatcher.Enqueue("Refresh Floor Plans", (app, doc) => MepProjectStateManager.SyncFloorPlansFromDocument(doc));
+                WpfGrid.SetColumn(btnRefresh, 1);
+                hGrid.Children.Add(btnRefresh);
+            }
+            header.Child = hGrid;
             DockPanel.SetDock(header, Dock.Top);
             dock.Children.Add(header);
 
+            // Footer Status Bar
             var footer = new Border
             {
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(14, 18, 24)),
                 BorderBrush = new WpfSolidColorBrush(WpfColor.FromRgb(55, 68, 86)),
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(10, 6, 10, 6)
+                Padding = new Thickness(12, 6, 12, 6)
             };
             var footStack = new StackPanel();
             _lblStatus = new TextBlock
             {
                 Text = !string.IsNullOrEmpty(RevitSilentAutoUpdater.LastAppliedVersionNotice)
                     ? RevitSilentAutoUpdater.LastAppliedVersionNotice
-                    : "Ready — Silent Auto-Updater active. Dedicated 2D, 3D & Sheets created automatically.",
-                FontSize = 10.8, TextWrapping = TextWrapping.Wrap,
+                    : $"Ready — {winTitle} module active. Dedicated 2D, 3D & Sheets created automatically.",
+                FontSize = 10.9, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(125, 235, 175))
             };
             footStack.Children.Add(_lblStatus);
@@ -118,274 +176,170 @@ namespace MepAutoBim.Revit.UI
             DockPanel.SetDock(footer, Dock.Bottom);
             dock.Children.Add(footer);
 
-            _dgHvacAch = BuildHvacAchGrid();
-            _dgCleanAgent = BuildCleanAgentGrid();
-
-            var mainTabs = new TabControl
+            // Main Module Content
+            if (kind == MepSystemModuleKind.About)
             {
-                Background = new WpfSolidColorBrush(WpfColor.FromRgb(22, 26, 32)),
-                BorderThickness = new Thickness(0),
-                Margin = new Thickness(4, 5, 4, 4)
-            };
-
-            mainTabs.Items.Add(MakeTab("Fire", BuildSystemWithArchSubTab("Fire Fighting 3D", BuildFireDesignContent(), MepSystemSheetKind.FireFighting)));
-            mainTabs.Items.Add(MakeTab("Other Sys", BuildSystemWithArchSubTab("Gaseous Fire — CO2 / FM-200 / Novec 1230", BuildCleanAgentDesignContent(), MepSystemSheetKind.CleanAgentSuppression)));
-            mainTabs.Items.Add(MakeTab("HVAC", BuildSystemWithArchSubTab("HVAC & Smoke 3D", BuildHvacDesignContent(), MepSystemSheetKind.HvacSupply, MepSystemSheetKind.SmokeExtract)));
-            mainTabs.Items.Add(MakeTab("Alarm", BuildSystemWithArchSubTab("Fire Alarm, EL & EXIT", BuildAlarmDesignContent(), MepSystemSheetKind.FireAlarmAndLighting)));
-            mainTabs.Items.Add(MakeTab("Life Safety", BuildSystemWithArchSubTab("Life Safety BIM", BuildLifeSafetyDesignContent(), MepSystemSheetKind.LifeSafety)));
-            mainTabs.Items.Add(MakeTab("About", BuildAboutTab()));
-
-            dock.Children.Add(mainTabs);
-            Content = dock;
-        }
-
-        private UIElement BuildSystemWithArchSubTab(string sysTitle, UIElement designUi, params MepSystemSheetKind[] systemKinds)
-        {
-            var innerTabs = new TabControl
+                dock.Children.Add(BuildAboutContent());
+            }
+            else
             {
-                Background = new WpfSolidColorBrush(WpfColor.FromRgb(22, 26, 32)),
-                BorderThickness = new Thickness(0),
-                Margin = new Thickness(0, 4, 0, 0)
-            };
+                _archSubTab = new SystemArchSubTabControl(
+                    winTitle, _floors, _rooms,
+                    onSelectionChangedAutoScan: MepProjectStateManager.TriggerAutoScanForCheckedFloors,
+                    onAutoCreateSpaces: MepProjectStateManager.RunAutoCreateSpacesForCheckedFloors);
 
-            var archCtrl = new SystemArchSubTabControl(
-                sysTitle, _floors, _rooms,
-                onSelectionChangedAutoScan: TriggerAutoScanForCheckedFloors,
-                onAutoCreateSpaces: RunAutoCreateSpacesForCheckedFloors);
-            _archSubTabs.Add(archCtrl);
-
-            innerTabs.Items.Add(MakeTab("Arch", archCtrl));
-            innerTabs.Items.Add(MakeTab("Auto Design", designUi));
-            innerTabs.Items.Add(MakeTab("Views 2D/3D", BuildSystemViewsBrowserSubTab(sysTitle, systemKinds)));
-            return innerTabs;
-        }
-
-        private UIElement BuildSystemViewsBrowserSubTab(string sysTitle, MepSystemSheetKind[] systemKinds)
-        {
-            var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle($"Isolated System Views — {sysTitle}"));
-
-            // أزرار فتح فوري 2D / 3D لأول نظام (والثاني لو كان HVAC + Smoke)
-            foreach (var k in systemKinds)
-                sp.Children.Add(BuildQuickOpen2D3DBar(k));
-
-            var listStack = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
-            var lblHint = new TextBlock
-            {
-                Text = "Click 'Refresh Views' to list all isolated 2D Floor Plans, 3D Views, and Sheets for this system only:",
-                FontSize = 10.6, TextWrapping = TextWrapping.Wrap,
-                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(180, 200, 222)),
-                Margin = new Thickness(0, 4, 0, 6)
-            };
-
-            Action refreshList = () =>
-            {
-                RevitExternalEventDispatcher.Enqueue(
-                    $"List Views ({sysTitle})",
-                    (app, doc) =>
-                    {
-                        var found = AutoSheetAndViewManager.CollectSystemViewsForBrowser(doc, systemKinds);
-                        Dispatcher.Invoke(() =>
-                        {
-                            listStack.Children.Clear();
-                            if (found.Count == 0)
-                            {
-                                listStack.Children.Add(new TextBlock
-                                {
-                                    Text = "No views generated for this system yet — click Open View 2D / 3D or run Auto Design.",
-                                    FontSize = 10.8, TextWrapping = TextWrapping.Wrap,
-                                    Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 205, 115)),
-                                    Margin = new Thickness(4)
-                                });
-                                return;
-                            }
-
-                            foreach (var item in found)
-                            {
-                                long capturedId = item.ViewElementId;
-                                string capturedName = item.ViewName;
-                                WpfColor bg = item.KindTag == "3D View"
-                                    ? WpfColor.FromRgb(30, 108, 152)
-                                    : (item.KindTag == "2D Plan" ? WpfColor.FromRgb(36, 128, 92) : WpfColor.FromRgb(82, 74, 125));
-                                string icon = item.KindTag == "3D View" ? "🧊" : (item.KindTag == "2D Plan" ? "🗺️" : "📄");
-
-                                var btn = MakeBtn($"{icon} [{item.KindTag}]  {item.ViewName}", bg, () =>
-                                {
-                                    RevitExternalEventDispatcher.Enqueue(
-                                        $"Open View {capturedName}",
-                                        (uiApp, d) =>
-                                        {
-                                            if (d.GetElement(RevitUnitHelper.MakeId(capturedId)) is View v && uiApp.ActiveUIDocument != null)
-                                            {
-                                                try { uiApp.ActiveUIDocument.RequestViewChange(v); }
-                                                catch { try { uiApp.ActiveUIDocument.ActiveView = v; } catch { } }
-                                                SetStatus($"✅ Opened: {capturedName}");
-                                            }
-                                        },
-                                        wrapInTransaction: false);
-                                });
-                                btn.Height = 29;
-                                btn.HorizontalContentAlignment = HorizontalAlignment.Left;
-                                btn.Padding = new Thickness(10, 0, 8, 0);
-                                listStack.Children.Add(btn);
-                            }
-                        });
-                    },
-                    wrapInTransaction: false);
-            };
-
-            sp.Children.Add(MakeBtn("🔄 Refresh System Views List", WpfColor.FromRgb(58, 72, 92), refreshList));
-            sp.Children.Add(lblHint);
-            sp.Children.Add(WrapDarkCard(listStack));
-            return WrapScroll(sp);
-        }
-
-        private UIElement BuildQuickOpen2D3DBar(MepSystemSheetKind kind)
-        {
-            string sysShort = AutoSheetAndViewManager.GetSystemPrefix(kind);
-            var grid = new WpfGrid { Margin = new Thickness(0, 3, 0, 3) };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var btn2D = MakeBtn($"🗺️ Open View 2D ({sysShort})", WpfColor.FromRgb(32, 132, 96), () => OpenQuickSystemView(kind, open3D: false));
-            btn2D.Height = 31;
-            var btn3D = MakeBtn($"🧊 Open View 3D ({sysShort})", WpfColor.FromRgb(26, 114, 168), () => OpenQuickSystemView(kind, open3D: true));
-            btn3D.Height = 31;
-
-            WpfGrid.SetColumn(btn2D, 0);
-            WpfGrid.SetColumn(btn3D, 2);
-            grid.Children.Add(btn2D);
-            grid.Children.Add(btn3D);
-            return grid;
-        }
-
-        private void OpenQuickSystemView(MepSystemSheetKind kind, bool open3D)
-        {
-            var targetFloor = _floors.FirstOrDefault(f0 => f0.IsSelected) ?? _floors.FirstOrDefault();
-            var selectedSnap = _floors.Where(f0 => f0.IsSelected).ToList();
-            SetStatus($"Opening isolated {(open3D ? "3D" : "2D")} view for {AutoSheetAndViewManager.GetSystemTitle(kind)}...");
-
-            RevitExternalEventDispatcher.Enqueue(
-                $"Open {(open3D ? "3D" : "2D")} View ({kind})",
-                (app, doc) =>
+                var innerTabs = new TabControl
                 {
-                    var uidoc = app.ActiveUIDocument;
-                    if (uidoc == null) return;
-                    var scan = selectedSnap.Count > 0 ? RevitArchScanner.ScanSelectedLevels(doc, selectedSnap) : null;
-                    string msg;
-                    if (open3D)
-                        AutoSheetAndViewManager.OpenOrCreateIsolatedSystem3DView(uidoc, kind, targetFloor, scan, out msg);
-                    else
-                        AutoSheetAndViewManager.OpenOrCreateIsolatedSystem2DView(uidoc, kind, targetFloor, scan, out msg);
-                    SetStatus(msg);
-                },
-                wrapInTransaction: false,
-                onDone: null,
-                onError: ex => SetStatus("❌ " + ex.Message));
-        }
+                    Background = new WpfSolidColorBrush(WpfColor.FromRgb(22, 26, 32)),
+                    BorderThickness = new Thickness(0),
+                    Margin = new Thickness(6, 6, 6, 4)
+                };
 
-        public void SyncFloorPlansFromDocument(Document doc)
-        {
-            if (doc == null) return;
-            var collected = RevitArchScanner.CollectProjectFloorPlans(doc);
+                innerTabs.Items.Add(MakeTab("Arch", _archSubTab));
 
-            var prevSelected = new HashSet<long>(_floors.Where(f0 => f0.IsSelected).Select(f0 => f0.LevelElementId));
-            if (prevSelected.Count > 0)
-            {
-                foreach (var fp in collected)
-                    fp.IsSelected = prevSelected.Contains(fp.LevelElementId);
+                switch (kind)
+                {
+                    case MepSystemModuleKind.Fire:
+                        innerTabs.Items.Add(MakeTab("Auto Design", BuildFireDesignContent()));
+                        innerTabs.Items.Add(MakeTab("Gas (CO2 / FM-200 / Novec)", BuildCleanAgentDesignContent()));
+                        innerTabs.Items.Add(MakeTab("Views 2D/3D", BuildSystemViewsBrowserSubTab("Fire & Gas Systems", MepSystemSheetKind.FireFighting, MepSystemSheetKind.CleanAgentSuppression)));
+                        break;
+
+                    case MepSystemModuleKind.Hvac:
+                        innerTabs.Items.Add(MakeTab("Auto Design", BuildHvacDesignContent()));
+                        innerTabs.Items.Add(MakeTab("Views 2D/3D", BuildSystemViewsBrowserSubTab("HVAC & Smoke 3D", MepSystemSheetKind.HvacSupply, MepSystemSheetKind.SmokeExtract)));
+                        break;
+
+                    case MepSystemModuleKind.FireAlarm:
+                        innerTabs.Items.Add(MakeTab("Auto Design", BuildAlarmDesignContent()));
+                        innerTabs.Items.Add(MakeTab("Views 2D/3D", BuildSystemViewsBrowserSubTab("Fire Alarm & EL", MepSystemSheetKind.FireAlarmAndLighting)));
+                        break;
+
+                    case MepSystemModuleKind.LifeSafety:
+                        innerTabs.Items.Add(MakeTab("Auto Design", BuildLifeSafetyDesignContent()));
+                        innerTabs.Items.Add(MakeTab("Views 2D/3D", BuildSystemViewsBrowserSubTab("Life Safety BIM", MepSystemSheetKind.LifeSafety)));
+                        break;
+                }
+
+                // Default directly to Auto Design if floors are already scanned, else Arch!
+                innerTabs.SelectedIndex = _rooms.Count > 0 ? 1 : 0;
+                dock.Children.Add(innerTabs);
             }
 
-            var selectedNow = collected.Where(f0 => f0.IsSelected).ToList();
-            ArchScanResult scan = selectedNow.Count > 0
-                ? RevitArchScanner.ScanSelectedLevels(doc, selectedNow)
-                : null;
+            Content = dock;
 
+            MepProjectStateManager.StateUpdated += OnSharedStateUpdated;
+            MepProjectStateManager.StatusBroadcast += OnSharedStatusBroadcast;
+            Closed += (s, e) =>
+            {
+                MepProjectStateManager.StateUpdated -= OnSharedStateUpdated;
+                MepProjectStateManager.StatusBroadcast -= OnSharedStatusBroadcast;
+            };
+
+            RefreshArchTab();
+        }
+
+        private void OnSharedStateUpdated(ArchScanResult scan)
+        {
             Dispatcher.Invoke(() =>
             {
-                _floors.Clear();
-                foreach (var fp in collected) _floors.Add(fp);
-                ApplyScanResultToUi(scan);
-                FullProjectWorkspaceWindow.NotifyFloorsUpdated();
-                SetStatus($"Loaded {collected.Count} Floor Plan(s) and auto-scanned selected floors.");
+                if (_archSubTab != null)
+                {
+                    _archSubTab.RebuildFloorCheckboxes();
+                    _archSubTab.UpdateScanStats(scan);
+                }
             });
         }
 
-        private void TriggerAutoScanForCheckedFloors()
+        private void OnSharedStatusBroadcast(string msg)
         {
-            var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-            foreach (var sub in _archSubTabs) sub.RebuildFloorCheckboxes();
-
-            if (checkedFloors.Count == 0)
-            {
-                _rooms.Clear();
-                foreach (var sub in _archSubTabs) sub.UpdateScanStats(null);
-                SetStatus("Check at least one floor in the Arch tab to run auto-scan.");
-                return;
-            }
-
-            SetStatus($"Auto-scanning architectural model for {checkedFloors.Count} floor(s)...");
-            RevitExternalEventDispatcher.Enqueue(
-                $"Auto-Scan {checkedFloors.Count} Floor(s)",
-                (app, doc) =>
-                {
-                    var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-                    Dispatcher.Invoke(() =>
-                    {
-                        ApplyScanResultToUi(scan);
-                        SetStatus($"✅ Auto-Scan Complete: {scan.Rooms.Count} Rooms | {scan.CorridorCount} Corridors | {scan.Stairs.Count} Stairs.");
-                    });
-                },
-                wrapInTransaction: false,
-                onDone: null,
-                onError: ex => SetStatus("❌ Auto-Scan Error: " + ex.Message));
+            SetStatus(msg);
         }
 
-        private void RunAutoCreateSpacesForCheckedFloors()
+        public void RefreshArchTab()
         {
-            var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-            if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor first."); return; }
-
-            SetStatus("Creating MEP Spaces from enclosed architectural walls...");
-            RevitExternalEventDispatcher.Enqueue(
-                "Auto Create Spaces from Closed Walls",
-                (app, doc) =>
-                {
-                    int created = RevitArchScanner.AutoCreateSpacesForLevels(doc, checkedFloors);
-                    var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-                    Dispatcher.Invoke(() =>
-                    {
-                        ApplyScanResultToUi(scan);
-                        SetStatus($"✅ Created {created} new Space(s) and re-scanned automatically ({scan.Rooms.Count} rooms).");
-                    });
-                },
-                wrapInTransaction: false,
-                onDone: null,
-                onError: ex => SetStatus("❌ " + ex.Message));
-        }
-
-        private void ApplyScanResultToUi(ArchScanResult scan)
-        {
-            _rooms.Clear();
-            if (scan != null)
+            if (_archSubTab != null)
             {
-                foreach (var rm in scan.Rooms)
-                    _rooms.Add(rm);
-            }
-            foreach (var sub in _archSubTabs)
-            {
-                sub.RebuildFloorCheckboxes();
-                sub.UpdateScanStats(scan);
+                _archSubTab.RebuildFloorCheckboxes();
+                if (MepProjectStateManager.LatestScan != null)
+                    _archSubTab.UpdateScanStats(MepProjectStateManager.LatestScan);
             }
         }
 
+        private static void GetModuleHeaderMeta(
+            MepSystemModuleKind kind, out string shortTitle, out string bannerTitle, out string sub, out WpfColor accent)
+        {
+            switch (kind)
+            {
+                case MepSystemModuleKind.Fire:
+                    shortTitle = "Fire Fighting & Gas";
+                    bannerTitle = "FIRE FIGHTING & GASEOUS SUPPRESSION 3D";
+                    sub = "Sprinklers (NFPA 13) • Corridor FHC (30m) • Extinguishers (22m) • CO2 / FM-200 / Novec 1230";
+                    accent = WpfColor.FromRgb(235, 78, 78);
+                    break;
+                case MepSystemModuleKind.Hvac:
+                    shortTitle = "HVAC & Smoke Extract";
+                    bannerTitle = "HVAC & SMOKE EXTRACT 3D SUITE";
+                    sub = "Ducted Split • Central AHU • Wall Split • 45° Take-Offs • Linear Slot + Plenum • Smoke Extract";
+                    accent = WpfColor.FromRgb(72, 188, 255);
+                    break;
+                case MepSystemModuleKind.FireAlarm:
+                    shortTitle = "Fire Alarm & Emergency Lighting";
+                    bannerTitle = "FIRE ALARM, EMERGENCY LIGHTING & EXIT";
+                    sub = "NFPA 72 SD/HD/CO Loops • MCP & Horn/Strobe • BS 5266 Emergency Lights • EXIT Signs";
+                    accent = WpfColor.FromRgb(205, 115, 245);
+                    break;
+                case MepSystemModuleKind.LifeSafety:
+                    shortTitle = "Life Safety BIM";
+                    bannerTitle = "LIFE SAFETY & EGRESS COMPLIANCE (SBC 201 / NFPA 101)";
+                    sub = "Remote Standing Person • PathOfTravel (TD & CP) • Exit Zones • Escape Facades • Fire Walls";
+                    accent = WpfColor.FromRgb(78, 212, 138);
+                    break;
+                default:
+                    shortTitle = "About & Settings";
+                    bannerTitle = "MEP AUTO BIM — SETTINGS, LICENSE & ABOUT";
+                    sub = "Family Mapping • Activation • Always-On Silent Auto-Updater";
+                    accent = WpfColor.FromRgb(105, 210, 255);
+                    break;
+            }
+        }
+
+        // =====================================================================
+        // 1. FIRE FIGHTING AUTO DESIGN (Includes Per-Room Sprinklers / CO2 / FM-200 / Novec / None!)
+        // =====================================================================
         private UIElement BuildFireDesignContent()
         {
-            var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle("Fire Fighting 3D — Tree Network (6\" Main → Sub-Mains → L/R Branches)"));
+            var sp = new StackPanel { Margin = new Thickness(10) };
+            sp.Children.Add(MakeTitle("Fire Fighting 3D — Sprinklers, Corridor FHC (30m), Extinguishers (22m) & Room Protection"));
 
-            var cmbHazard = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 6) };
+            // Per-Room Protection Selector right inside Fire so user picks which rooms get Sprinklers vs CO2 / FM-200 / Novec / None!
+            var dgFireRooms = BuildFireRoomProtectionGrid();
+            sp.Children.Add(new TextBlock
+            {
+                Text = "Assign each room's protection below (Sprinklers / CO2 / FM200 / Novec1230 / None — Gas & None rooms are excluded from water sprinklers):",
+                FontSize = 10.6, TextWrapping = TextWrapping.Wrap,
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(220, 198, 198)),
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+
+            Action<RoomFireProtectionKind> setSelFire = kind =>
+            {
+                var targets = dgFireRooms.SelectedItems.Cast<MepRoomModel>().ToList();
+                if (targets.Count == 0) targets = _rooms.ToList();
+                foreach (var rm in targets) rm.RoomFireProtection = kind;
+                dgFireRooms.Items.Refresh();
+            };
+
+            var chipBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+            chipBar.Children.Add(MakeChipBtn("Sprinklers", WpfColor.FromRgb(185, 45, 45), () => setSelFire(RoomFireProtectionKind.Sprinklers)));
+            chipBar.Children.Add(MakeChipBtn("CO2", WpfColor.FromRgb(138, 46, 155), () => setSelFire(RoomFireProtectionKind.CO2)));
+            chipBar.Children.Add(MakeChipBtn("FM-200", WpfColor.FromRgb(118, 52, 165), () => setSelFire(RoomFireProtectionKind.FM200)));
+            chipBar.Children.Add(MakeChipBtn("Novec 1230", WpfColor.FromRgb(90, 68, 175), () => setSelFire(RoomFireProtectionKind.Novec1230)));
+            chipBar.Children.Add(MakeChipBtn("None", WpfColor.FromRgb(82, 88, 98), () => setSelFire(RoomFireProtectionKind.None)));
+            sp.Children.Add(chipBar);
+            sp.Children.Add(dgFireRooms);
+
+            var cmbHazard = new WpfComboBox { Height = 26, Margin = new Thickness(0, 2, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbHazard);
             cmbHazard.Items.Add("Light Hazard — 20.9 m² (4.6m × 4.5m)");
             cmbHazard.Items.Add("Ordinary Hazard — 12.1 m² (3.6m × 3.3m)");
@@ -393,14 +347,13 @@ namespace MepAutoBim.Revit.UI
             cmbHazard.SelectedIndex = 1;
             sp.Children.Add(cmbHazard);
 
-            var cmbPattern = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 6) };
+            var cmbPattern = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbPattern);
             cmbPattern.Items.Add("Tree: Feed Main (6\") → Sub-Mains (every X m) → L/R Branches");
             cmbPattern.Items.Add("Direct: Single Main → Branch Lines");
             cmbPattern.SelectedIndex = 0;
             sp.Children.Add(cmbPattern);
 
-            // إعدادات الأقطار والمسافات الصريحة مثل الأوتوكاد
             var pg = MakeParamGrid();
             var txtFeedDn = MakeParamBox("150");
             var txtSubSpace = MakeParamBox("20.0");
@@ -429,7 +382,7 @@ namespace MepAutoBim.Revit.UI
             var chkExt = MakeCheck("Auto-place Fire Extinguishers (22m corridors + rooms > 22m)", true);
             var chkZcv = MakeCheck("Place TDV at remote end + PRV for high-rise only", false);
             var chkSheet = MakeCheck("Export Dedicated Print Sheet per Floor (2D + 3D always created)", true);
-            var chkReplace = MakeCheck("Delete previous run before regenerating", false);
+            var chkReplace = MakeCheck("Delete previous Fire run before regenerating", false);
             sp.Children.Add(chkFhc);
             sp.Children.Add(chkExt);
             sp.Children.Add(chkZcv);
@@ -441,6 +394,10 @@ namespace MepAutoBim.Revit.UI
                 if (!RevitLicenseGuard.EnsureAuthorized()) return;
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
                 if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor in the Arch tab first."); return; }
+
+                var excludedIds = new HashSet<long>(_rooms
+                    .Where(r0 => r0.RoomFireProtection != RoomFireProtectionKind.Sprinklers)
+                    .Select(r0 => r0.SourceElementId));
 
                 var opts = new FireNetwork3DOptions
                 {
@@ -460,7 +417,7 @@ namespace MepAutoBim.Revit.UI
                     FhcCoverageSpacingM = 30.0,
                     ExtinguisherMaxTravelM = 22.0,
                     PlaceZcvTdvPrvBreeching = chkZcv.IsChecked == true,
-                    ExcludedCleanAgentRoomIds = new HashSet<long>(_rooms.Where(r0 => r0.IsCleanAgentRoom).Select(r0 => r0.SourceElementId))
+                    ExcludedCleanAgentRoomIds = excludedIds
                 };
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
@@ -473,7 +430,6 @@ namespace MepAutoBim.Revit.UI
                         var uidoc = app.ActiveUIDocument;
                         if (uidoc == null) return;
 
-                        // 1. بناء الفاميليز القياسية .rfa خارج الـ Transaction قبل البدء
                         BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
                             StandardMepFamilyKind.PendentSprinkler, StandardMepFamilyKind.FireHoseCabinet,
                             StandardMepFamilyKind.ZoneControlValve, StandardMepFamilyKind.TestDrainValve,
@@ -490,22 +446,14 @@ namespace MepAutoBim.Revit.UI
                             tx.Start();
                             MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireFighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld, MinTopClipOverrideMm = opts.OverrideMainPipeLevelM > 1.5 ? (opts.OverrideMainPipeLevelM * 1000.0 + 600.0) : 0.0 }, scan);
-
                             rep = AutoFireFighting3DEngine.BuildCompleteNetworkFromRiser(doc, riserPt, checkedFloors, scan, opts, session);
-
-                            if (session != null)
-                                AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-
+                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
                             tx.Commit();
                         }
 
-                        if (session != null)
-                            AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-
+                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
                         if (rep != null)
-                        {
                             SetStatus($"✅ Fire 3D ({rep.RunTag}): {rep.SubMainsCreated} Sub-Mains | {rep.SprinklersPlaced} Sprinklers | {rep.FhcPlaced} FHC | {rep.ExtinguishersPlaced} FE.");
-                        }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -517,19 +465,42 @@ namespace MepAutoBim.Revit.UI
             return WrapScroll(sp);
         }
 
+        private DataGrid BuildFireRoomProtectionGrid()
+        {
+            var dg = new DataGrid
+            {
+                ItemsSource = _rooms, AutoGenerateColumns = false, CanUserAddRows = false,
+                IsReadOnly = false, SelectionMode = DataGridSelectionMode.Extended,
+                Height = 145, GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
+                FontSize = 10.6, Margin = new Thickness(0, 0, 0, 5)
+            };
+            WpfDarkThemeHelper.ApplyDarkDataGridTheme(dg);
+            var txtStyle = WpfDarkThemeHelper.CreateDarkTextElementStyle();
+
+            dg.Columns.Add(new DataGridTextColumn { Header = "Flr", Binding = new System.Windows.Data.Binding("LevelName"), Width = 44, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star), IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "m²", Binding = new System.Windows.Data.Binding("AreaM2") { StringFormat = "0.0" }, Width = 44, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn { Header = "Protection", ItemsSource = Enum.GetValues(typeof(RoomFireProtectionKind)), SelectedItemBinding = new System.Windows.Data.Binding("RoomFireProtection") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 92 });
+            dg.Columns.Add(new DataGridTextColumn { Header = "System", Binding = new System.Windows.Data.Binding("FireProtectionDisplay"), Width = 112, IsReadOnly = true, ElementStyle = txtStyle });
+            return dg;
+        }
+
+        // =====================================================================
+        // 2. GAS / CLEAN AGENT SUPPRESSION (Inside Fire Window!)
+        // =====================================================================
         private UIElement BuildCleanAgentDesignContent()
         {
-            var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle("Other Fire Systems — CO2 / FM-200 / Novec 1230 (Auto 3D + Report)"));
+            var sp = new StackPanel { Margin = new Thickness(10) };
+            sp.Children.Add(MakeTitle("Gaseous Fire Suppression — CO2 / FM-200 / Novec 1230 (Auto 3D + Report)"));
             sp.Children.Add(new TextBlock
             {
-                Text = "Select rooms below and assign a gas system (edit Height if needed — Area is auto-calculated). Assigned rooms are automatically excluded from Water Sprinklers:",
+                Text = "Select rooms below and assign CO2, FM-200, or Novec 1230 (edit Height if needed). Cylinders & panels are placed outside the room door:",
                 FontSize = 10.6, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(185, 205, 225)),
                 Margin = new Thickness(0, 0, 0, 6)
             });
 
-            sp.Children.Add(_dgCleanAgent);
+            sp.Children.Add(BuildCleanAgentGrid());
 
             var cmbCo2Mode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbCo2Mode);
@@ -589,7 +560,6 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.HornStrobeSiren);
 
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-
                         DedicatedRunSession session = null;
                         CleanAgent3DReport rep = null;
 
@@ -606,22 +576,14 @@ namespace MepAutoBim.Revit.UI
                                 OpenEditablePlanFirst = true,
                                 DeletePreviousRunsOfSameSystem = replaceOld
                             }, scan);
-
                             rep = AutoCleanAgentSuppressionEngine.BuildCleanAgent3DSystems(doc, checkedFloors, editedSnap, scan, opts, session);
-
-                            if (session != null)
-                                AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-
+                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
                             tx.Commit();
                         }
 
-                        if (session != null)
-                            AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-
+                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
                         if (rep != null)
-                        {
                             SetStatus($"✅ Gas Systems ({rep.RunTag}): {rep.RoomsProtected} Rooms | {rep.CylindersPlaced} Cylinders | {rep.NozzlesPlaced} Nozzles | SD={rep.SmokeDetectorsPlaced}+HD={rep.HeatDetectorsPlaced}.");
-                        }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -656,40 +618,31 @@ namespace MepAutoBim.Revit.UI
         {
             var dg = new DataGrid
             {
-                ItemsSource = _rooms,
-                AutoGenerateColumns = false,
-                CanUserAddRows = false,
-                IsReadOnly = false,
-                Height = 205,
-                GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
-                FontSize = 10.8,
-                Margin = new Thickness(0, 0, 0, 6)
+                ItemsSource = _rooms, AutoGenerateColumns = false, CanUserAddRows = false,
+                IsReadOnly = false, Height = 195, GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
+                FontSize = 10.8, Margin = new Thickness(0, 0, 0, 6)
             };
             WpfDarkThemeHelper.ApplyDarkDataGridTheme(dg);
             var txtStyle = WpfDarkThemeHelper.CreateDarkTextElementStyle();
             var editStyle = WpfDarkThemeHelper.CreateDarkEditingTextBoxStyle();
 
-            dg.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 42, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 48, IsReadOnly = true, ElementStyle = txtStyle });
             dg.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star), IsReadOnly = true, ElementStyle = txtStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "m²", Binding = new System.Windows.Data.Binding("AreaM2") { StringFormat = "0.0" }, Width = 42, IsReadOnly = true, ElementStyle = txtStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "H(m)", Binding = new System.Windows.Data.Binding("CustomRoomHeightM") { StringFormat = "0.00", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 42, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "Vol", Binding = new System.Windows.Data.Binding("RoomVolumeM3") { StringFormat = "0.0" }, Width = 44, IsReadOnly = true, ElementStyle = txtStyle });
-            dg.Columns.Add(new DataGridComboBoxColumn
-            {
-                Header = "System",
-                ItemsSource = Enum.GetValues(typeof(SuppressionSystemKind)),
-                SelectedItemBinding = new System.Windows.Data.Binding("SuppressionAgent") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged },
-                Width = 92
-            });
+            dg.Columns.Add(new DataGridTextColumn { Header = "m²", Binding = new System.Windows.Data.Binding("AreaM2") { StringFormat = "0.0" }, Width = 48, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "H(m)", Binding = new System.Windows.Data.Binding("CustomRoomHeightM") { StringFormat = "0.00", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 48, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Vol", Binding = new System.Windows.Data.Binding("RoomVolumeM3") { StringFormat = "0.0" }, Width = 52, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn { Header = "System", ItemsSource = Enum.GetValues(typeof(SuppressionSystemKind)), SelectedItemBinding = new System.Windows.Data.Binding("SuppressionAgent") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 105 });
             return dg;
         }
 
+        // =====================================================================
+        // 3. HVAC & SMOKE AUTO DESIGN (100% English)
+        // =====================================================================
         private UIElement BuildHvacDesignContent()
         {
-            var sp = new StackPanel { Margin = new Thickness(8) };
+            var sp = new StackPanel { Margin = new Thickness(10) };
             sp.Children.Add(MakeTitle("HVAC & Smoke 3D — Ducted Split / Central AHU / Wall Split"));
 
-            // 1) System Type (100% English — Ducted Split default ready with TR x 400 + matched Supply/Return)
             var cmbSysArch = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbSysArch);
             cmbSysArch.Items.Add("System: Ducted Split Unit per Room (Auto Multi-Unit)");
@@ -698,7 +651,6 @@ namespace MepAutoBim.Revit.UI
             cmbSysArch.SelectedIndex = 0;
             sp.Children.Add(cmbSysArch);
 
-            // 2) Load Sizing Method (Default = TR x 400 CFM)
             var cmbSizingMode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbSizingMode);
             cmbSizingMode.Items.Add("Sizing: Auto Tonnage by Occupancy (+25% | TR x 400 CFM)");
@@ -707,7 +659,6 @@ namespace MepAutoBim.Revit.UI
             cmbSizingMode.SelectedIndex = 0;
             sp.Children.Add(cmbSizingMode);
 
-            // 3) Return Air Mode (Default = Return ON, automatically matches Supply diffuser style!)
             var cmbReturnMode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbReturnMode);
             cmbReturnMode.Items.Add("Return: Free Ceiling Return — Matches Supply (Default)");
@@ -733,15 +684,14 @@ namespace MepAutoBim.Revit.UI
             cmbSysArch.SelectionChanged += (s, e) =>
             {
                 if (cmbSysArch.SelectedIndex == 1 && cmbReturnMode.SelectedIndex == 0)
-                    cmbReturnMode.SelectedIndex = 1; // Central AHU defaults to Ducted Ceiling Return
+                    cmbReturnMode.SelectedIndex = 1;
                 else if (cmbSysArch.SelectedIndex == 0 && cmbReturnMode.SelectedIndex == 1)
-                    cmbReturnMode.SelectedIndex = 0; // Ducted Split defaults to Free Ceiling Return
+                    cmbReturnMode.SelectedIndex = 0;
                 syncRoomsSizingDisplay();
             };
 
-            sp.Children.Add(_dgHvacAch);
+            sp.Children.Add(BuildHvacAchGrid());
 
-            // 4) Diffuser Style & Multi-Size Selector (Applies automatically to BOTH Supply & Return!)
             var cmbDiffKind = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbDiffKind);
             cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — Auto (1.2/1.5/1.8/2.4m)");
@@ -873,22 +823,14 @@ namespace MepAutoBim.Revit.UI
                             tx.Start();
                             MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.HvacSupply, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
-
                             rep = AutoHvacAndSmoke3DEngine.BuildHvac3DNetwork(doc, ahuPt, checkedFloors, editedRoomsSnapshot, scan, opts, session);
-
-                            if (session != null)
-                                AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-
+                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
                             tx.Commit();
                         }
 
-                        if (session != null)
-                            AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-
+                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
                         if (rep != null)
-                        {
                             SetStatus($"✅ HVAC 3D ({rep.RunTag}): Supply={rep.TerminalsPlaced} | Return={rep.ReturnGrillesPlaced} | Ducted={rep.DuctedSplitUnitsPlaced} | Split={rep.WallSplitIndoorUnitsPlaced}+{rep.WallSplitOutdoorUnitsPlaced} ({rep.TotalCoolingTons:0.#} TR).");
-                        }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -938,22 +880,14 @@ namespace MepAutoBim.Revit.UI
                             tx.Start();
                             MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.SmokeExtract, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
-
                             rep = AutoHvacAndSmoke3DEngine.BuildSmokeExtract3DNetwork(doc, fanPt, checkedFloors, scan, opts, session);
-
-                            if (session != null)
-                                AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-
+                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
                             tx.Commit();
                         }
 
-                        if (session != null)
-                            AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-
+                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
                         if (rep != null)
-                        {
                             SetStatus($"✅ Smoke Extract 3D ({rep.RunTag}): {rep.TerminalsPlaced} SMG | ESP={rep.EstimatedEspPa:0} Pa.");
-                        }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -962,13 +896,37 @@ namespace MepAutoBim.Revit.UI
 
             sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.HvacSupply));
             sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.SmokeExtract));
-
             return WrapScroll(sp);
         }
 
+        private DataGrid BuildHvacAchGrid()
+        {
+            var dg = new DataGrid
+            {
+                ItemsSource = _rooms, AutoGenerateColumns = false, CanUserAddRows = false,
+                IsReadOnly = false, Height = 195, GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
+                FontSize = 11.0, Margin = new Thickness(0, 0, 0, 6)
+            };
+            WpfDarkThemeHelper.ApplyDarkDataGridTheme(dg);
+            var txtStyle = WpfDarkThemeHelper.CreateDarkTextElementStyle();
+            var editStyle = WpfDarkThemeHelper.CreateDarkEditingTextBoxStyle();
+
+            dg.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 48, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star), IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn { Header = "Occupancy", ItemsSource = Enum.GetValues(typeof(RoomActivityKind)), SelectedItemBinding = new System.Windows.Data.Binding("Activity") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 80 });
+            dg.Columns.Add(new DataGridTextColumn { Header = "TR", Binding = new System.Windows.Data.Binding("SuggestedTr") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 42, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Units", Binding = new System.Windows.Data.Binding("DuctedSplitUnitCount") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 44, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "ACH", Binding = new System.Windows.Data.Binding("SuggestedAch") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 42, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "CFM", Binding = new System.Windows.Data.Binding("CalculatedCfm") { StringFormat = "0" }, Width = 54, IsReadOnly = true, ElementStyle = txtStyle });
+            return dg;
+        }
+
+        // =====================================================================
+        // 4. FIRE ALARM, EMERGENCY LIGHTING & EXIT AUTO DESIGN
+        // =====================================================================
         private UIElement BuildAlarmDesignContent()
         {
-            var sp = new StackPanel { Margin = new Thickness(8) };
+            var sp = new StackPanel { Margin = new Thickness(10) };
             sp.Children.Add(MakeTitle("Fire Alarm (NFPA 72) + Emergency Lighting + EXIT & Escape Signs"));
 
             var chkDet = MakeCheck("Distribute Fire Detectors (SD @ 9m / HD @ 7m / CO) + 90° Loops", true);
@@ -1015,7 +973,6 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.ExitSign, StandardMepFamilyKind.EscapeDirectionSign);
 
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-
                         DedicatedRunSession session = null;
                         FireAlarmAndLightingReport rep = null;
 
@@ -1024,34 +981,30 @@ namespace MepAutoBim.Revit.UI
                             tx.Start();
                             MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireAlarmAndLighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
-
                             rep = AutoFireAlarmAndLighting3DEngine.BuildAlarmLightingAndExitSystem(doc, checkedFloors, scan, opts, session);
-
-                            if (session != null)
-                                AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-
+                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
                             tx.Commit();
                         }
 
-                        if (session != null)
-                            AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-
+                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
                         if (rep != null)
-                        {
                             SetStatus($"✅ Alarm & EL ({rep.RunTag}): {rep.SmokeDetectorsPlaced + rep.HeatOrMultiDetectorsPlaced} Detectors | {rep.EmergencyLightsPlaced} EM Lights | {rep.ExitSignsPlaced} EXIT.");
-                        }
                     },
                     wrapInTransaction: false,
                     onDone: null,
                     onError: ex => SetStatus("❌ " + ex.Message));
             }));
+
             sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.FireAlarmAndLighting));
             return WrapScroll(sp);
         }
 
+        // =====================================================================
+        // 5. LIFE SAFETY AUTO DESIGN
+        // =====================================================================
         private UIElement BuildLifeSafetyDesignContent()
         {
-            var sp = new StackPanel { Margin = new Thickness(8) };
+            var sp = new StackPanel { Margin = new Thickness(10) };
             sp.Children.Add(MakeTitle("Life Safety & Egress Plan (SBC 201 / NFPA 101)"));
 
             var chkSpk = MakeCheck("Building is Sprinklered (TD ≤ 91m, CP ≤ 30m, DE ≤ 15m)", true);
@@ -1100,56 +1053,179 @@ namespace MepAutoBim.Revit.UI
                             tx.Start();
                             MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.LifeSafety, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
-
                             rep = AutoLifeSafetyEngine.GenerateFullLifeSafetyPlan(doc, checkedFloors, scan, opts, session);
-
-                            if (session != null)
-                                AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-
+                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
                             tx.Commit();
                         }
 
-                        if (session != null)
-                            AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-
+                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
                         if (rep != null)
-                        {
                             SetStatus($"✅ Life Safety ({rep.RunTag}): {rep.StandingPersonsPlaced} Remote Point(s) | {rep.PathsOfTravelCreated} PathOfTravel.");
-                        }
                     },
                     wrapInTransaction: false,
                     onDone: null,
                     onError: ex => SetStatus("❌ " + ex.Message));
             }));
+
             sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.LifeSafety));
             return WrapScroll(sp);
         }
 
-        private UIElement BuildAboutTab()
+        // =====================================================================
+        // 6. ABOUT & SETTINGS WINDOW CONTENT (Clean, No Phone Number!)
+        // =====================================================================
+        private UIElement BuildAboutContent()
         {
-            var sp = new StackPanel { Margin = new Thickness(10) };
+            var sp = new StackPanel { Margin = new Thickness(12) };
             sp.Children.Add(MakeTitle("Settings, Licensing & Developer Information"));
 
             sp.Children.Add(MakeBtn("⚙️ Family & Routing Preferences Setup", WpfColor.FromRgb(42, 120, 195), OpenMapperViaEvent));
             sp.Children.Add(MakeBtn("🔑 Activation & License", WpfColor.FromRgb(185, 115, 32), () => RevitLicenseGuard.EnsureAuthorized(forceOpenDialog: true)));
             sp.Children.Add(MakeBtn("☁️ Silent Auto-Update Status", WpfColor.FromRgb(45, 118, 155), () => new RevitSilentUpdateStatusDialog().ShowDialog()));
             sp.Children.Add(MakeBtn("🔄 Refresh Floor Plans from Revit", WpfColor.FromRgb(35, 145, 120), () =>
-                RevitExternalEventDispatcher.Enqueue("Refresh Floor Plans", (app, doc) => SyncFloorPlansFromDocument(doc))));
+                RevitExternalEventDispatcher.Enqueue("Refresh Floor Plans", (app, doc) => MepProjectStateManager.SyncFloorPlansFromDocument(doc))));
 
             var card = new Border
             {
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(30, 36, 46)),
                 BorderBrush = new WpfSolidColorBrush(WpfColor.FromRgb(70, 88, 112)),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(12), Margin = new Thickness(0, 8, 0, 0)
+                Padding = new Thickness(14), Margin = new Thickness(0, 10, 0, 0)
             };
             var cStack = new StackPanel();
-            cStack.Children.Add(new TextBlock { Text = LicenseConfig.PreparedByCredit, FontSize = 14, FontWeight = FontWeights.Bold, Foreground = WpfBrushes.White });
-            cStack.Children.Add(new TextBlock { Text = LicenseConfig.DeveloperTitle, FontSize = 11.4, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(120, 200, 255)), Margin = new Thickness(0, 3, 0, 4) });
+            cStack.Children.Add(new TextBlock { Text = LicenseConfig.PreparedByCredit, FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = WpfBrushes.White });
+            cStack.Children.Add(new TextBlock { Text = LicenseConfig.DeveloperTitle, FontSize = 11.4, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(120, 200, 255)), Margin = new Thickness(0, 3, 0, 5) });
             cStack.Children.Add(new TextBlock { Text = $"Email: {LicenseConfig.OwnerEmail}\nVersion: v{LicenseConfig.CurrentVersion}", FontSize = 11.2, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(210, 220, 232)) });
             card.Child = cStack;
             sp.Children.Add(card);
             return WrapScroll(sp);
+        }
+
+        // =====================================================================
+        // ISOLATED 2D / 3D VIEWS BROWSER SUB-TAB
+        // =====================================================================
+        private UIElement BuildSystemViewsBrowserSubTab(string sysTitle, params MepSystemSheetKind[] systemKinds)
+        {
+            var sp = new StackPanel { Margin = new Thickness(10) };
+            sp.Children.Add(MakeTitle($"Isolated System Views — {sysTitle}"));
+
+            foreach (var k in systemKinds)
+                sp.Children.Add(BuildQuickOpen2D3DBar(k));
+
+            var listStack = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var lblHint = new TextBlock
+            {
+                Text = "Click 'Refresh System Views List' to list all isolated 2D Floor Plans, 3D Views, and Sheets for this system only:",
+                FontSize = 10.6, TextWrapping = TextWrapping.Wrap,
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(180, 200, 222)),
+                Margin = new Thickness(0, 4, 0, 6)
+            };
+
+            Action refreshList = () =>
+            {
+                RevitExternalEventDispatcher.Enqueue(
+                    $"List Views ({sysTitle})",
+                    (app, doc) =>
+                    {
+                        var found = AutoSheetAndViewManager.CollectSystemViewsForBrowser(doc, systemKinds);
+                        Dispatcher.Invoke(() =>
+                        {
+                            listStack.Children.Clear();
+                            if (found.Count == 0)
+                            {
+                                listStack.Children.Add(new TextBlock
+                                {
+                                    Text = "No views generated for this system yet — click Open View 2D / 3D or run Auto Design.",
+                                    FontSize = 10.8, TextWrapping = TextWrapping.Wrap,
+                                    Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 205, 115)),
+                                    Margin = new Thickness(4)
+                                });
+                                return;
+                            }
+
+                            foreach (var item in found)
+                            {
+                                long capturedId = item.ViewElementId;
+                                string capturedName = item.ViewName;
+                                WpfColor bg = item.KindTag == "3D View"
+                                    ? WpfColor.FromRgb(30, 108, 152)
+                                    : (item.KindTag == "2D Plan" ? WpfColor.FromRgb(36, 128, 92) : WpfColor.FromRgb(82, 74, 125));
+                                string icon = item.KindTag == "3D View" ? "🧊" : (item.KindTag == "2D Plan" ? "🗺️" : "📄");
+
+                                var btn = MakeBtn($"{icon} [{item.KindTag}]  {item.ViewName}", bg, () =>
+                                {
+                                    RevitExternalEventDispatcher.Enqueue(
+                                        $"Open View {capturedName}",
+                                        (uiApp, d) =>
+                                        {
+                                            if (d.GetElement(RevitUnitHelper.MakeId(capturedId)) is View v && uiApp.ActiveUIDocument != null)
+                                            {
+                                                try { uiApp.ActiveUIDocument.RequestViewChange(v); }
+                                                catch { try { uiApp.ActiveUIDocument.ActiveView = v; } catch { } }
+                                                SetStatus($"✅ Opened: {capturedName}");
+                                            }
+                                        },
+                                        wrapInTransaction: false);
+                                });
+                                btn.Height = 29;
+                                btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                                btn.Padding = new Thickness(10, 0, 8, 0);
+                                listStack.Children.Add(btn);
+                            }
+                        });
+                    },
+                    wrapInTransaction: false);
+            };
+
+            sp.Children.Add(MakeBtn("🔄 Refresh System Views List", WpfColor.FromRgb(58, 72, 92), refreshList));
+            sp.Children.Add(lblHint);
+            sp.Children.Add(WrapDarkCard(listStack));
+            return WrapScroll(sp);
+        }
+
+        private UIElement BuildQuickOpen2D3DBar(MepSystemSheetKind kind)
+        {
+            string sysShort = AutoSheetAndViewManager.GetSystemPrefix(kind);
+            var grid = new WpfGrid { Margin = new Thickness(0, 3, 0, 3) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var btn2D = MakeBtn($"🗺️ Open View 2D ({sysShort})", WpfColor.FromRgb(32, 132, 96), () => OpenQuickSystemView(kind, open3D: false));
+            btn2D.Height = 31;
+            var btn3D = MakeBtn($"🧊 Open View 3D ({sysShort})", WpfColor.FromRgb(26, 114, 168), () => OpenQuickSystemView(kind, open3D: true));
+            btn3D.Height = 31;
+
+            WpfGrid.SetColumn(btn2D, 0);
+            WpfGrid.SetColumn(btn3D, 2);
+            grid.Children.Add(btn2D);
+            grid.Children.Add(btn3D);
+            return grid;
+        }
+
+        private void OpenQuickSystemView(MepSystemSheetKind kind, bool open3D)
+        {
+            var targetFloor = _floors.FirstOrDefault(f0 => f0.IsSelected) ?? _floors.FirstOrDefault();
+            var selectedSnap = _floors.Where(f0 => f0.IsSelected).ToList();
+            SetStatus($"Opening isolated {(open3D ? "3D" : "2D")} view for {AutoSheetAndViewManager.GetSystemTitle(kind)}...");
+
+            RevitExternalEventDispatcher.Enqueue(
+                $"Open {(open3D ? "3D" : "2D")} View ({kind})",
+                (app, doc) =>
+                {
+                    var uidoc = app.ActiveUIDocument;
+                    if (uidoc == null) return;
+                    var scan = selectedSnap.Count > 0 ? RevitArchScanner.ScanSelectedLevels(doc, selectedSnap) : null;
+                    string msg;
+                    if (open3D)
+                        AutoSheetAndViewManager.OpenOrCreateIsolatedSystem3DView(uidoc, kind, targetFloor, scan, out msg);
+                    else
+                        AutoSheetAndViewManager.OpenOrCreateIsolatedSystem2DView(uidoc, kind, targetFloor, scan, out msg);
+                    SetStatus(msg);
+                },
+                wrapInTransaction: false,
+                onDone: null,
+                onError: ex => SetStatus("❌ " + ex.Message));
         }
 
         private void OpenMapperViaEvent()
@@ -1167,71 +1243,30 @@ namespace MepAutoBim.Revit.UI
                 onError: ex => SetStatus("❌ " + ex.Message));
         }
 
-        private DataGrid BuildHvacAchGrid()
-        {
-            var dg = new DataGrid
-            {
-                ItemsSource = _rooms,
-                AutoGenerateColumns = false,
-                CanUserAddRows = false,
-                IsReadOnly = false,
-                Height = 195,
-                GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
-                FontSize = 11.0,
-                Margin = new Thickness(0, 0, 0, 6)
-            };
-            WpfDarkThemeHelper.ApplyDarkDataGridTheme(dg);
-            var txtStyle = WpfDarkThemeHelper.CreateDarkTextElementStyle();
-            var editStyle = WpfDarkThemeHelper.CreateDarkEditingTextBoxStyle();
-
-            dg.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 44, IsReadOnly = true, ElementStyle = txtStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star), IsReadOnly = true, ElementStyle = txtStyle });
-            dg.Columns.Add(new DataGridComboBoxColumn
-            {
-                Header = "Occupancy",
-                ItemsSource = Enum.GetValues(typeof(RoomActivityKind)),
-                SelectedItemBinding = new System.Windows.Data.Binding("Activity") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged },
-                Width = 68
-            });
-            dg.Columns.Add(new DataGridTextColumn { Header = "TR", Binding = new System.Windows.Data.Binding("SuggestedTr") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 36, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "Units", Binding = new System.Windows.Data.Binding("DuctedSplitUnitCount") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 38, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "ACH", Binding = new System.Windows.Data.Binding("SuggestedAch") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 38, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "CFM", Binding = new System.Windows.Data.Binding("CalculatedCfm") { StringFormat = "0" }, Width = 48, IsReadOnly = true, ElementStyle = txtStyle });
-            return dg;
-        }
-
         public void SetStatus(string msg) => Dispatcher.Invoke(() => _lblStatus.Text = msg ?? "");
 
-        private static double ParsePosDouble(string s, double defVal)
-        {
-            return double.TryParse((s ?? "").Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double v) && v > 0.0 ? v : defVal;
-        }
+        private static double ParsePosDouble(string s, double defVal) =>
+            double.TryParse((s ?? "").Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double v) && v > 0.0 ? v : defVal;
 
-        private static double ParseNonNegDouble(string s, double defVal)
-        {
-            return double.TryParse((s ?? "").Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double v) && v >= 0.0 ? v : defVal;
-        }
+        private static double ParseNonNegDouble(string s, double defVal) =>
+            double.TryParse((s ?? "").Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double v) && v >= 0.0 ? v : defVal;
 
         private static WpfGrid MakeParamGrid()
         {
             var g = new WpfGrid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
             return g;
         }
 
         private static WpfTextBox MakeParamBox(string defaultVal) => new WpfTextBox
         {
-            Text = defaultVal,
-            Height = 23,
-            FlowDirection = FlowDirection.LeftToRight,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
+            Text = defaultVal, Height = 23, FlowDirection = FlowDirection.LeftToRight,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
             Background = new WpfSolidColorBrush(WpfColor.FromRgb(18, 25, 36)),
             Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(125, 240, 180)),
             BorderBrush = new WpfSolidColorBrush(WpfColor.FromRgb(75, 95, 120)),
-            FontSize = 11.2,
-            FontWeight = FontWeights.SemiBold
+            FontSize = 11.2, FontWeight = FontWeights.SemiBold
         };
 
         private static void AddParamRow(WpfGrid g, int r, string label, UIElement ctrl)
@@ -1254,7 +1289,8 @@ namespace MepAutoBim.Revit.UI
 
         private static TabItem MakeTab(string hdr, UIElement content) => new TabItem
         {
-            Header = hdr, Content = content, FontSize = 11.0, FontWeight = FontWeights.SemiBold
+            Header = new TextBlock { Text = hdr, FontSize = 11.4, FontWeight = FontWeights.SemiBold, Padding = new Thickness(4, 2, 4, 2) },
+            Content = content
         };
 
         private static ScrollViewer WrapScroll(UIElement el) => new ScrollViewer
@@ -1266,10 +1302,23 @@ namespace MepAutoBim.Revit.UI
 
         private static TextBlock MakeTitle(string txt) => new TextBlock
         {
-            Text = txt, FontSize = 11.4, FontWeight = FontWeights.Bold,
+            Text = txt, FontSize = 11.6, FontWeight = FontWeights.Bold,
             Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 210, 100)),
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6)
         };
+
+        private static Button MakeChipBtn(string text, WpfColor bg, Action onClick)
+        {
+            var b = new Button
+            {
+                Content = text, Height = 22, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 4, 3),
+                Background = new WpfSolidColorBrush(bg), Foreground = WpfBrushes.White,
+                FontSize = 10.2, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            b.Click += (s, e) => onClick?.Invoke();
+            return b;
+        }
 
         private static Button MakeBtn(string text, WpfColor bg, Action onClick)
         {

@@ -224,8 +224,7 @@ namespace MepAutoBim.Revit.UI
                         }
 
                         // Auto-refresh Side Panel & Full Project with all newly built Revit Floors & Rooms!
-                        if (MepSidePanelProvider.PanelInstance != null)
-                            MepSidePanelProvider.PanelInstance.SyncFloorPlansFromDocument(doc);
+                        MepProjectStateManager.SyncFloorPlansFromDocument(doc);
                         FullProjectWorkspaceWindow.NotifyFloorsUpdated();
 
                         if (rep != null)
