@@ -241,8 +241,6 @@ namespace MepAutoBim.Revit.Engines
 
                 foreach (var rm in levelRooms)
                 {
-                    dsRoomDone++;
-                    MepStatusStrip.ReportRange($"HVAC Ducted Split: {fp.LevelName} — {rm.RoomName} ({dsRoomDone}/{dsTotalRooms})", dsRoomDone, dsTotalRooms, 15, 92);
                     ApplyRoomOverrides(rm, roomOverrides);
                     if (rm.Activity == RoomActivityKind.StairEnclosure) continue;
 
@@ -515,6 +513,8 @@ namespace MepAutoBim.Revit.Engines
 
                 foreach (var rm in levelRooms)
                 {
+                    dsRoomDone++;
+                    MepStatusStrip.ReportRange($"HVAC Ducted Split: {fp.LevelName} — {rm.RoomName} ({dsRoomDone}/{dsTotalRooms})", dsRoomDone, dsTotalRooms, 15, 92);
                     ApplyRoomOverrides(rm, roomOverrides);
                     if (rm.Activity == RoomActivityKind.StairEnclosure || rm.Activity == RoomActivityKind.Toilet || rm.Activity == RoomActivityKind.Parking)
                         continue;
