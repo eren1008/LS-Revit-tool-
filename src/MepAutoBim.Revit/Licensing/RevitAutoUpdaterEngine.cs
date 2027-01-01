@@ -29,15 +29,14 @@ namespace MepAutoBim.Revit.Licensing
     }
 
     /// <summary>
-    /// محرك التحديث الصامت التلقائي بالكامل لإضافة Revit (Zero-Click / Zero-Popup / Zero-UAC):
-    /// • يعمل تلقائياً في الخلفية بعد 5 ثوانٍ من فتح Revit ثم كل 4 ساعات بدون أي تدخل أو نوافذ مزعجة
-    /// • يفحص version.json على GitHub Releases ويحمّل حزمة Hot-Update ZIP لكل إصدار Revit مثبّت (2020-2027)
-    /// • يتحقق من سلامة ملفي MepAutoBim.Revit.dll و MepAutoBim.Core.dll (الحجم + ترويسة PE 'MZ')
-    /// • يطلق مراقباً خفياً (0% CPU، بدون أي نافذة أو UAC) ينتظر إغلاق Revit.exe ويستبدل الملفات تلقائياً
-    /// • عند فتح Revit في المرة التالية يشتغل الإصدار الجديد مباشرةً!
+    /// محرك التحديث الصامت التلقائي بالكامل لإضافة Revit (Always-On Windows Agent + In-App Sync):
+    /// • يثبّت وكيل ويندوز خفياً (Scheduled Task كل 5 دقائق + عند تشغيل الويندوز) يعمل حتى لو كان الريفت مغلقاً تماماً!
+    /// • فور نشر أي إصدار جديد على GitHub يحمّله ويستبدل ملفات الـ DLL تلقائياً بدون فتح الريفت وبدون Check Update!
+    /// • ولو كان الريفت مفتوحاً: يفحص كل 5 دقائق بالخلفية ويحمّل النسخة ويطبّقها فور إغلاق الريفت.
     /// </summary>
     public static class RevitSilentAutoUpdater
     {
+        private const string WindowsTaskName = "MepAutoBimRevit_AlwaysOnUpdater";
         private static readonly object _syncLock = new object();
         private static bool _started = false;
         private static bool _checkRunning = false;
@@ -45,50 +44,50 @@ namespace MepAutoBim.Revit.Licensing
         private static string _currentRevitYear = "";
         private static Timer _periodicTimer;
 
-        private static string LocalDataDir => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "MepAutoBim");
+        private static string AddinsRootDir => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "Autodesk", "Revit", "Addins");
 
-        private static string UpdateLogPath => Path.Combine(LocalDataDir, "revit_autoupdate_log.txt");
-        private static string AppliedMarkerPath => Path.Combine(LocalDataDir, "revit_last_auto_update.txt");
+        private static string SharedUpdaterDir => Path.Combine(AddinsRootDir, "MepAutoBim_Updater");
+        private static string UpdateLogPath => Path.Combine(SharedUpdaterDir, "revit_autoupdate_log.txt");
+        private static string AppliedMarkerPath => Path.Combine(SharedUpdaterDir, "revit_last_auto_update.txt");
+        private static string ConfigJsonPath => Path.Combine(SharedUpdaterDir, "updater_config.json");
 
         public static string StagedVersion => _stagedVersion;
         public static string LastAppliedVersionNotice { get; private set; } = "";
 
         public static bool IsNewerVersion(string currentVer, string remoteVer)
         {
-            if (Version.TryParse(CleanVer(currentVer), out Version cur) &&
-                Version.TryParse(CleanVer(remoteVer), out Version rem))
-            {
-                return rem > cur;
-            }
-            return !string.IsNullOrWhiteSpace(remoteVer) &&
-                   !string.Equals(CleanVer(currentVer), CleanVer(remoteVer), StringComparison.OrdinalIgnoreCase);
+            Version cur = NormalizeVersion(currentVer);
+            Version rem = NormalizeVersion(remoteVer);
+            return rem > cur;
         }
 
-        private static string CleanVer(string v)
+        private static Version NormalizeVersion(string v)
         {
-            if (string.IsNullOrWhiteSpace(v)) return "0.0.0";
+            if (string.IsNullOrWhiteSpace(v)) return new Version(0, 0, 0, 0);
             string s = v.Trim().TrimStart('v', 'V');
-            string[] parts = s.Split('.');
-            if (parts.Length == 2) s += ".0";
-            return s;
+            string[] raw = s.Split('.');
+            int[] p = new int[4];
+            for (int i = 0; i < Math.Min(4, raw.Length); i++)
+            {
+                Match m = Regex.Match(raw[i], @"\d+");
+                if (m.Success) int.TryParse(m.Value, out p[i]);
+            }
+            return new Version(p[0], p[1], p[2], p[3]);
         }
 
         private static void WriteLog(string msg)
         {
             try
             {
-                Directory.CreateDirectory(LocalDataDir);
+                Directory.CreateDirectory(SharedUpdaterDir);
                 string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {msg}{Environment.NewLine}";
                 File.AppendAllText(UpdateLogPath, line, Encoding.UTF8);
             }
             catch { }
         }
 
-        /// <summary>
-        /// يبدأ التحديث التلقائي الصامت — يُستدعى تلقائياً من RevitPluginApp.OnStartup
-        /// </summary>
         public static void Start(string revitYearNumber)
         {
             lock (_syncLock)
@@ -106,12 +105,13 @@ namespace MepAutoBim.Revit.Licensing
                 return;
             }
 
-            // أول فحص صامت بعد 5 ثوانٍ من فتح الريفت ثم كل 4 ساعات تلقائياً
+            Task.Run(() => EnsureWindowsBackgroundAgentInstalled());
+
             _periodicTimer = new Timer(
                 _ => { var ignored = RunSilentBackgroundUpdateCycleAsync(); },
                 null,
-                TimeSpan.FromSeconds(5),
-                TimeSpan.FromHours(4));
+                TimeSpan.FromSeconds(3),
+                TimeSpan.FromMinutes(5));
         }
 
         public static void Stop()
@@ -122,6 +122,66 @@ namespace MepAutoBim.Revit.Licensing
                 _periodicTimer = null;
             }
             catch { }
+        }
+
+        public static void EnsureWindowsBackgroundAgentInstalled()
+        {
+            try
+            {
+                string dir = SharedUpdaterDir;
+                Directory.CreateDirectory(dir);
+
+                string cfgJson =
+                    "{\r\n" +
+                    $"  \"manifestUrl\": \"{JsonEsc(LicenseConfig.UpdateManifestUrl)}\",\r\n" +
+                    $"  \"installedVersion\": \"{JsonEsc(LicenseConfig.CurrentVersion)}\",\r\n" +
+                    $"  \"addinsRoot\": \"{JsonEsc(AddinsRootDir)}\"\r\n" +
+                    "}\r\n";
+                File.WriteAllText(ConfigJsonPath, cfgJson, new UTF8Encoding(false));
+
+                string agentPs1 = Path.Combine(dir, "MepRevitAutoUpdateAgent.ps1");
+                string vbsPath = Path.Combine(dir, "RunAgentHidden.vbs");
+                string regPs1 = Path.Combine(dir, "RegisterAgentTask.ps1");
+
+                File.WriteAllText(agentPs1, GetEmbeddedAgentScript(), new UTF8Encoding(false));
+
+                string vbsBody =
+                    "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
+                    "sh.Run \"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"\"" + agentPs1 + "\"\"\", 0, False\r\n";
+                File.WriteAllText(vbsPath, vbsBody, Encoding.ASCII);
+
+                string regScript =
+                    "$ErrorActionPreference = 'SilentlyContinue'\r\n" +
+                    $"$tn = '{WindowsTaskName}'\r\n" +
+                    $"$vbs = '{vbsPath.Replace("'", "''")}'\r\n" +
+                    "try {\r\n" +
+                    "  $act = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument \"//B //Nologo `\"$vbs`\"\"\r\n" +
+                    "  $t1 = New-ScheduledTaskTrigger -AtLogOn\r\n" +
+                    "  $t2 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650)\r\n" +
+                    "  $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 4)\r\n" +
+                    "  Register-ScheduledTask -TaskName $tn -Action $act -Trigger @($t1,$t2) -Settings $set -Force | Out-Null\r\n" +
+                    "} catch {\r\n" +
+                    "  & schtasks.exe /Create /F /SC MINUTE /MO 5 /TN $tn /TR \"wscript.exe //B //Nologo `\"$vbs`\"\" | Out-Null\r\n" +
+                    "}\r\n";
+                File.WriteAllText(regPs1, regScript, new UTF8Encoding(false));
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{regPs1}\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using (Process proc = Process.Start(psi))
+                {
+                    proc?.WaitForExit(8000);
+                }
+            }
+            catch (Exception ex)
+            {
+                WriteLog("Background agent setup warning: " + ex.Message);
+            }
         }
 
         private static void ConsumeAppliedMarkerIfAny()
@@ -167,7 +227,6 @@ namespace MepAutoBim.Revit.Licensing
                 if (string.Equals(_stagedVersion, m.Version, StringComparison.OrdinalIgnoreCase))
                     return true;
 
-                // تحديد كل مجلدات Revit المثبّت فيها MepAutoBim (بما فيها الإصدار المفتوح حالياً)
                 var installedTargets = DiscoverInstalledAddinFolders();
                 if (installedTargets.Count == 0)
                 {
@@ -176,11 +235,7 @@ namespace MepAutoBim.Revit.Licensing
                 }
 
                 string safeVer = Regex.Replace(m.Version ?? "latest", @"[^0-9A-Za-z._\-]", "");
-                string stageRoot = Path.Combine(LocalDataDir, "SilentStage", safeVer);
-                if (Directory.Exists(stageRoot))
-                {
-                    try { Directory.Delete(stageRoot, true); } catch { }
-                }
+                string stageRoot = Path.Combine(SharedUpdaterDir, "Stage", safeVer);
                 Directory.CreateDirectory(stageRoot);
 
                 var copyJobs = new List<(string SrcDir, string DstDir)>();
@@ -197,25 +252,23 @@ namespace MepAutoBim.Revit.Licensing
                     }
 
                     string yrStage = Path.Combine(stageRoot, "Revit" + yr);
-                    Directory.CreateDirectory(yrStage);
-                    string zipLocal = Path.Combine(stageRoot, $"HotUpdate_{yr}.zip");
+                    string revitDll = Path.Combine(yrStage, "MepAutoBim.Revit.dll");
+                    string coreDll = Path.Combine(yrStage, "MepAutoBim.Core.dll");
+                    bool alreadyValid = IsValidPeBinary(revitDll, 20480) && IsValidPeBinary(coreDll, 8192);
 
-                    bool ok = await DownloadExtractAndValidateZipAsync(zipUrl, zipLocal, yrStage).ConfigureAwait(false);
-                    if (ok)
+                    if (!alreadyValid)
                     {
-                        copyJobs.Add((yrStage, dstDir));
+                        if (Directory.Exists(yrStage)) { try { Directory.Delete(yrStage, true); } catch { } }
+                        Directory.CreateDirectory(yrStage);
+                        string zipLocal = Path.Combine(stageRoot, $"HotUpdate_{yr}.zip");
+                        alreadyValid = await DownloadExtractAndValidateZipAsync(zipUrl, zipLocal, yrStage).ConfigureAwait(false);
                     }
-                    else
-                    {
-                        WriteLog($"Download/validation failed for Revit {yr} ({zipUrl}).");
-                    }
+
+                    if (alreadyValid) copyJobs.Add((yrStage, dstDir));
+                    else WriteLog($"Download/validation failed for Revit {yr} ({zipUrl}).");
                 }
 
-                if (copyJobs.Count == 0)
-                {
-                    WriteLog($"New version v{m.Version} found, but no valid hot-update package was staged.");
-                    return false;
-                }
+                if (copyJobs.Count == 0) return false;
 
                 if (LaunchHiddenSwapWatcher(m.Version, stageRoot, copyJobs))
                 {
@@ -239,8 +292,6 @@ namespace MepAutoBim.Revit.Licensing
         private static Dictionary<string, string> DiscoverInstalledAddinFolders()
         {
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-            // 1. المجلد الذي تعمل منه الإضافة حالياً
             try
             {
                 string dllPath = Assembly.GetExecutingAssembly().Location;
@@ -259,16 +310,11 @@ namespace MepAutoBim.Revit.Licensing
             }
             catch { }
 
-            // 2. فحص جميع نسخ Revit المثبّتة في ProgramData\Autodesk\Revit\Addins\<Year>\MepAutoBim
-            string addinsRoot = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                "Autodesk", "Revit", "Addins");
-
             string[] supportedYears = { "2020", "2021", "2022", "2023", "2024", "2025", "2026", "2027" };
             foreach (string yr in supportedYears)
             {
                 if (map.ContainsKey(yr)) continue;
-                string folder = Path.Combine(addinsRoot, yr, "MepAutoBim");
+                string folder = Path.Combine(AddinsRootDir, yr, "MepAutoBim");
                 if (Directory.Exists(folder))
                     map[yr] = folder;
             }
@@ -307,7 +353,6 @@ namespace MepAutoBim.Revit.Licensing
                 ZipFile.ExtractToDirectory(localZipPath, extractDir);
                 try { File.Delete(localZipPath); } catch { }
 
-                // التحقق الصارم من وجود وسلامة ملفي الـ DLL الأساسيين (ترويسة MZ صالحة)
                 string revitDll = Path.Combine(extractDir, "MepAutoBim.Revit.dll");
                 string coreDll = Path.Combine(extractDir, "MepAutoBim.Core.dll");
                 return IsValidPeBinary(revitDll, 20480) && IsValidPeBinary(coreDll, 8192);
@@ -330,7 +375,7 @@ namespace MepAutoBim.Revit.Licensing
                 {
                     if (fs.Read(hdr, 0, 2) != 2) return false;
                 }
-                return hdr[0] == 0x4D && hdr[1] == 0x5A; // 'M' 'Z'
+                return hdr[0] == 0x4D && hdr[1] == 0x5A;
             }
             catch { return false; }
         }
@@ -342,9 +387,9 @@ namespace MepAutoBim.Revit.Licensing
         {
             try
             {
-                Directory.CreateDirectory(LocalDataDir);
+                Directory.CreateDirectory(SharedUpdaterDir);
                 int curPid = Process.GetCurrentProcess().Id;
-                string scriptPath = Path.Combine(LocalDataDir, "apply_revit_silent_update.ps1");
+                string scriptPath = Path.Combine(SharedUpdaterDir, "apply_revit_silent_update.ps1");
 
                 string PsEsc(string p) => (p ?? "").Replace("'", "''");
 
@@ -353,6 +398,7 @@ namespace MepAutoBim.Revit.Licensing
                 sb.AppendLine($"$revitPid = {curPid}");
                 sb.AppendLine($"$logFile = '{PsEsc(UpdateLogPath)}'");
                 sb.AppendLine($"$markerFile = '{PsEsc(AppliedMarkerPath)}'");
+                sb.AppendLine($"$cfgFile = '{PsEsc(ConfigJsonPath)}'");
                 sb.AppendLine($"$stageRoot = '{PsEsc(stageRoot)}'");
                 sb.AppendLine("function Log($m) { Add-Content -Path $logFile -Value \"[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] [SWAP] $m\" -Encoding UTF8 }");
                 sb.AppendLine("try { Wait-Process -Id $revitPid -ErrorAction SilentlyContinue } catch {}");
@@ -378,7 +424,12 @@ namespace MepAutoBim.Revit.Licensing
                     sb.AppendLine("}");
                 }
 
-                sb.AppendLine($"if ($allOk) {{ Set-Content -Path $markerFile -Value '{PsEsc(targetVersion)}' -Encoding UTF8; Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue; Log 'Revit silent update v{PsEsc(targetVersion)} applied cleanly.' }}");
+                sb.AppendLine("if ($allOk) {");
+                sb.AppendLine($"  if (Test-Path $cfgFile) {{ try {{ $c = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json; $c.installedVersion = '{PsEsc(targetVersion)}'; ($c | ConvertTo-Json -Depth 3) | Set-Content $cfgFile -Encoding UTF8 }} catch {{}} }}");
+                sb.AppendLine($"  Set-Content -Path $markerFile -Value '{PsEsc(targetVersion)}' -Encoding UTF8");
+                sb.AppendLine("  Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue");
+                sb.AppendLine($"  Log 'Revit silent update v{PsEsc(targetVersion)} applied cleanly.'");
+                sb.AppendLine("}");
 
                 File.WriteAllText(scriptPath, sb.ToString(), new UTF8Encoding(false));
 
@@ -472,11 +523,181 @@ namespace MepAutoBim.Revit.Licensing
                 .Replace("\\\"", "\"")
                 .Replace("\\\\", "\\");
         }
+
+        private static string JsonEsc(string s) =>
+            (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "");
+
+        private static string GetEmbeddedAgentScript()
+        {
+            return @"# MEP AUTO BIM (Revit) — Always-On Silent Windows Auto-Updater Agent (Runs every 5 min even when Revit is CLOSED)
+$ErrorActionPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$agentDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
+$cfgPath    = Join-Path $agentDir 'updater_config.json'
+$logPath    = Join-Path $agentDir 'revit_autoupdate_log.txt'
+$markerPath = Join-Path $agentDir 'revit_last_auto_update.txt'
+
+function Write-Log([string]$msg) {
+    try {
+        Add-Content -LiteralPath $logPath -Value ""[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] [AGENT] $msg"" -Encoding UTF8
+    } catch {}
+}
+
+function Parse-NormVer([string]$v) {
+    if ([string]::IsNullOrWhiteSpace($v)) { return [version]'0.0.0.0' }
+    $s = $v.Trim().TrimStart('v', 'V')
+    $raw = $s.Split('.')
+    $p = @(0, 0, 0, 0)
+    for ($i = 0; $i -lt [Math]::Min(4, $raw.Length); $i++) {
+        if ($raw[$i] -match '\d+') { $p[$i] = [int]$Matches[0] }
+    }
+    return [version]::new($p[0], $p[1], $p[2], $p[3])
+}
+
+function Test-ValidPeDll([string]$path, [long]$minBytes) {
+    try {
+        if (-not (Test-Path -LiteralPath $path)) { return $false }
+        $fi = Get-Item -LiteralPath $path
+        if ($fi.Length -lt $minBytes) { return $false }
+        $fs = [System.IO.File]::OpenRead($path)
+        try {
+            $b0 = $fs.ReadByte()
+            $b1 = $fs.ReadByte()
+            return ($b0 -eq 0x4D -and $b1 -eq 0x5A)
+        } finally { $fs.Dispose() }
+    } catch { return $false }
+}
+
+if (-not (Test-Path -LiteralPath $cfgPath)) { exit 0 }
+
+$mutexName = 'Global\MepAutoBimRevit_AlwaysOnUpdater_Mutex'
+$createdNew = $false
+$mutex = $null
+try {
+    $mutex = New-Object System.Threading.Mutex($true, $mutexName, [ref]$createdNew)
+    if (-not $createdNew) { exit 0 }
+} catch {}
+
+try {
+    $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $manifestUrl  = ($cfg.manifestUrl + '').Trim()
+    $installedVer = ($cfg.installedVersion + '').Trim()
+    $addinsRoot   = ($cfg.addinsRoot + '').Trim()
+
+    if ([string]::IsNullOrWhiteSpace($manifestUrl) -or [string]::IsNullOrWhiteSpace($addinsRoot)) { exit 0 }
+    if (-not (Test-Path -LiteralPath $addinsRoot)) { exit 0 }
+
+    $sep = if ($manifestUrl.Contains('?')) { '&' } else { '?' }
+    $freshUrl = ""$manifestUrl${sep}t=$([DateTime]::UtcNow.Ticks)""
+
+    $wc = New-Object System.Net.WebClient
+    $wc.Headers.Add('User-Agent', ""MepAutoBimRevit-Agent/$installedVer"")
+    $wc.Headers.Add('Cache-Control', 'no-cache')
+    $jsonText = $wc.DownloadString($freshUrl)
+    $wc.Dispose()
+
+    $remote = $jsonText | ConvertFrom-Json
+    $remoteVer = ($remote.version + '').Trim()
+    if ([string]::IsNullOrWhiteSpace($remoteVer)) { exit 0 }
+
+    $vCur = Parse-NormVer $installedVer
+    $vRem = Parse-NormVer $remoteVer
+    if ($vRem -le $vCur) { exit 0 }
+
+    $safeVer = ($remoteVer -replace '[^0-9A-Za-z._\-]', '')
+    $stageRoot = Join-Path $agentDir (""Stage\"" + $safeVer)
+    New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
+
+    $years = @('2020', '2021', '2022', '2023', '2024', '2025', '2026', '2027')
+    $copyJobs = @()
+
+    foreach ($yr in $years) {
+        $dstDir = Join-Path (Join-Path $addinsRoot $yr) 'MepAutoBim'
+        if (-not (Test-Path -LiteralPath $dstDir)) { continue }
+
+        $propName = ""zip${yr}Url""
+        $zipUrl = $remote.$propName
+        if ([string]::IsNullOrWhiteSpace($zipUrl)) { continue }
+
+        $yrStage = Join-Path $stageRoot (""Revit"" + $yr)
+        $revitDll = Join-Path $yrStage 'MepAutoBim.Revit.dll'
+        $coreDll  = Join-Path $yrStage 'MepAutoBim.Core.dll'
+
+        if (-not ((Test-ValidPeDll $revitDll 20480) -and (Test-ValidPeDll $coreDll 8192))) {
+            if (Test-Path -LiteralPath $yrStage) { Remove-Item -LiteralPath $yrStage -Recurse -Force -ErrorAction SilentlyContinue }
+            New-Item -ItemType Directory -Force -Path $yrStage | Out-Null
+            $zipLocal = Join-Path $stageRoot (""HotUpdate_${yr}.zip"")
+
+            $dSep = if ($zipUrl.Contains('?')) { '&' } else { '?' }
+            $dlUrl = ""$zipUrl${dSep}t=$([DateTime]::UtcNow.Ticks)""
+            $dwc = New-Object System.Net.WebClient
+            $dwc.Headers.Add('User-Agent', ""MepAutoBimRevit-Agent/$installedVer"")
+            $dwc.DownloadFile($dlUrl, $zipLocal)
+            $dwc.Dispose()
+
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zipLocal, $yrStage)
+            Remove-Item -LiteralPath $zipLocal -Force -ErrorAction SilentlyContinue
+        }
+
+        if ((Test-ValidPeDll $revitDll 20480) -and (Test-ValidPeDll $coreDll 8192)) {
+            $copyJobs += ,@($yrStage, $dstDir)
+        } else {
+            Write-Log ""Validation failed for Revit $yr ($remoteVer).""
+        }
     }
 
-    /// <summary>
-    /// نافذة حالة التحديث التلقائي الصامت (تفتح فقط عند طلب المستخدم يدوياً من تبويب About — ولا تظهر أبداً من تلقاء نفسها)
-    /// </summary>
+    if ($copyJobs.Count -eq 0) { exit 0 }
+
+    $revitProcs = Get-Process -Name 'Revit' -ErrorAction SilentlyContinue
+    if ($revitProcs) {
+        Write-Log ""v$remoteVer downloaded & verified in Stage — waiting for Revit to close.""
+        exit 0
+    }
+
+    $allOk = $true
+    foreach ($job in $copyJobs) {
+        $srcDir = $job[0]
+        $dstDir = $job[1]
+        $dlls = Get-ChildItem -LiteralPath $srcDir -Filter '*.dll'
+        foreach ($f in $dlls) {
+            $dstFile = Join-Path $dstDir $f.Name
+            $copied = $false
+            for ($try = 0; $try -lt 8; $try++) {
+                try {
+                    Copy-Item -LiteralPath $f.FullName -Destination $dstFile -Force -ErrorAction Stop
+                    $copied = $true
+                    break
+                } catch {
+                    Start-Sleep -Milliseconds 700
+                }
+            }
+            if (-not $copied) { $allOk = $false; Write-Log ""Locked/Failed: $dstFile"" }
+        }
+    }
+
+    if ($allOk) {
+        $cfg.installedVersion = $remoteVer
+        ($cfg | ConvertTo-Json -Depth 3) | Set-Content -LiteralPath $cfgPath -Encoding UTF8
+        Set-Content -LiteralPath $markerPath -Value $remoteVer -Encoding UTF8
+        Remove-Item -LiteralPath (Join-Path $agentDir 'Stage') -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Log ""SUCCESS: Updated Revit plugin to v$remoteVer automatically while Revit was closed!""
+    }
+}
+catch {
+    Write-Log ""Agent error: $($_.Exception.Message)""
+}
+finally {
+    if ($mutex) {
+        try { $mutex.ReleaseMutex() } catch {}
+        try { $mutex.Dispose() } catch {}
+    }
+}
+";
+        }
+    }
+
     public class RevitSilentUpdateStatusDialog : Window
     {
         private readonly TextBlock _lblVersions;
@@ -487,7 +708,7 @@ namespace MepAutoBim.Revit.Licensing
 
         public RevitSilentUpdateStatusDialog()
         {
-            Title = "MEP AUTO BIM (Revit) — Silent Auto-Update Status";
+            Title = "MEP AUTO BIM (Revit) — Always-On Silent Auto-Update Status";
             Width = 520;
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -498,22 +719,22 @@ namespace MepAutoBim.Revit.Licensing
             var root = new StackPanel { Margin = new Thickness(18) };
             root.Children.Add(new TextBlock
             {
-                Text = "MEP AUTO BIM — Automatic Silent Updater (Revit)",
+                Text = "MEP AUTO BIM — Always-On Silent Auto-Updater (Revit)",
                 FontSize = 15.5, FontWeight = FontWeights.Bold,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(105, 210, 255))
             });
 
             _lblVersions = new TextBlock
             {
-                Text = $"Installed: v{LicenseConfig.CurrentVersion}  |  Mode: Automatic Background Sync",
-                FontSize = 11.8, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(205, 222, 240)),
+                Text = $"Installed: v{LicenseConfig.CurrentVersion}  |  Windows Agent: Every 5 min (even when Revit is closed)",
+                FontSize = 11.4, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(205, 222, 240)),
                 Margin = new Thickness(0, 6, 0, 10)
             };
             root.Children.Add(_lblVersions);
 
             _lblStatus = new TextBlock
             {
-                Text = "جاري فحص ومزامنة التحديث التلقائي في الخلفية...",
+                Text = "جاري فحص ومزامنة التحديث التلقائي...",
                 FontSize = 12, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 215, 110))
             };
@@ -567,7 +788,9 @@ namespace MepAutoBim.Revit.Licensing
             _isBusy = true;
             _btnSync.IsEnabled = false;
             _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 215, 110));
-            _lblStatus.Text = "جاري فحص السحابة ومزامنة أحدث إصدار تلقائياً...";
+            _lblStatus.Text = "جاري فحص السحابة وتأكيد تفعيل وكيل الويندوز الصامت...";
+
+            var ignoreAgent = Task.Run(() => RevitSilentAutoUpdater.EnsureWindowsBackgroundAgentInstalled());
 
             var res = await RevitSilentAutoUpdater.FetchManifestAsync();
             if (!res.Ok || res.Manifest == null)
@@ -582,7 +805,7 @@ namespace MepAutoBim.Revit.Licensing
 
             var m = res.Manifest;
             _lblVersions.Text = $"Installed: v{LicenseConfig.CurrentVersion}   →   Latest on Cloud: v{m.Version} ({m.ReleaseDate})";
-            _txtNotes.Text = string.IsNullOrWhiteSpace(m.Notes) ? "Automatic background update ready." : m.Notes;
+            _txtNotes.Text = string.IsNullOrWhiteSpace(m.Notes) ? "Always-On Windows Auto-Updater is active." : m.Notes;
 
             if (RevitSilentAutoUpdater.IsNewerVersion(LicenseConfig.CurrentVersion, m.Version))
             {
@@ -590,7 +813,7 @@ namespace MepAutoBim.Revit.Licensing
                 if (staged)
                 {
                     _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(120, 240, 165));
-                    _lblStatus.Text = $"✅ تم تحميل الإصدار v{m.Version} تلقائياً بالخلفية — سيُطبّق فوراً عند إغلاق Revit بدون أي تثبيت يدوي!";
+                    _lblStatus.Text = $"✅ تم تحميل الإصدار v{m.Version} — سيُطبّق تلقائياً فور إغلاق Revit! (ووكيل الويندوز يحدّثه تلقائياً كل 5 دقائق حتى لو كان الريفت مغلقاً).";
                 }
                 else
                 {
@@ -601,7 +824,7 @@ namespace MepAutoBim.Revit.Licensing
             else
             {
                 _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(135, 210, 255));
-                _lblStatus.Text = $"✅ لديك أحدث إصدار (v{LicenseConfig.CurrentVersion}) — التحديث التلقائي الصامت يعمل بالخلفية.";
+                _lblStatus.Text = $"✅ لديك أحدث إصدار (v{LicenseConfig.CurrentVersion}) — وكيل الويندوز الصامت مفعّل ويعمل كل 5 دقائق تلقائياً حتى بدون فتح الريفت.";
             }
 
             _btnSync.IsEnabled = true;
