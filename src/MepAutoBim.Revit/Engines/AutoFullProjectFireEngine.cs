@@ -178,12 +178,14 @@ namespace MepAutoBim.Revit.Engines
                 ExcludedCleanAgentRoomIds = excludedFromSprinklers
             };
 
+            MepStatusStrip.Report("Full Fire: Generating Water Sprinklers, FHC & Extinguishers...", 15);
             report.WaterFireReport = AutoFireFighting3DEngine.BuildCompleteNetworkFromRiser(
                 doc, riserPt, selectedFloors, scan, waterOpts, fireSession);
 
             // 3) Build Clean Agent 3D Systems (CO2 / FM-200 / Novec 1230) for any gas-assigned rooms!
             if (opts.GenerateCleanAgentRooms && report.CleanAgentRoomsCount > 0)
             {
+                MepStatusStrip.Report("Full Fire: Generating Clean Agent (CO2 / FM-200 / Novec) rooms...", 88);
                 var gasOpts = new CleanAgentOptions
                 {
                     AmbientTempC = 22.0,

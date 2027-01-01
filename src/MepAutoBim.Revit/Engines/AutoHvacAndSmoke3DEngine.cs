@@ -210,12 +210,15 @@ namespace MepAutoBim.Revit.Engines
             var roomOverrides = BuildRoomOverrideLookup(editedRoomsFromGrid);
             double worstFloorEspPa = 0.0;
             var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
+            int ahuFlIdx = 0;
 
             foreach (var fp in orderedFloors)
             {
+                ahuFlIdx++;
                 Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
                 if (lvl == null) continue;
                 report.LevelsProcessed++;
+                MepStatusStrip.ReportRange($"HVAC AHU 3D: Floor {fp.LevelName} ({ahuFlIdx}/{orderedFloors.Count})...", ahuFlIdx - 1, orderedFloors.Count, 15, 90);
 
                 ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
                 OrthogonalRouterHelper.EnsureFineDetailOnProjectViews(doc, floorView);
@@ -238,6 +241,8 @@ namespace MepAutoBim.Revit.Engines
 
                 foreach (var rm in levelRooms)
                 {
+                    dsRoomDone++;
+                    MepStatusStrip.ReportRange($"HVAC Ducted Split: {fp.LevelName} — {rm.RoomName} ({dsRoomDone}/{dsTotalRooms})", dsRoomDone, dsTotalRooms, 15, 92);
                     ApplyRoomOverrides(rm, roomOverrides);
                     if (rm.Activity == RoomActivityKind.StairEnclosure) continue;
 
@@ -490,6 +495,8 @@ namespace MepAutoBim.Revit.Engines
                 ? profile.LinearSlotDiffuserFamily
                 : profile.SupplyDiffuserFamily;
             string supPrefix = opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum ? "LSD" : "SCD";
+            int dsTotalRooms = Math.Max(1, scan.Rooms.Count);
+            int dsRoomDone = 0;
 
             foreach (var fp in orderedFloors)
             {
@@ -1392,12 +1399,15 @@ namespace MepAutoBim.Revit.Engines
 
             var roomOverrides = BuildRoomOverrideLookup(editedRoomsFromGrid);
             var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
+            int wsFlIdx = 0;
 
             foreach (var fp in orderedFloors)
             {
+                wsFlIdx++;
                 Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
                 if (lvl == null) continue;
                 report.LevelsProcessed++;
+                MepStatusStrip.ReportRange($"Wall Split AC: Floor {fp.LevelName} ({wsFlIdx}/{orderedFloors.Count})...", wsFlIdx - 1, orderedFloors.Count, 15, 90);
 
                 ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
                 OrthogonalRouterHelper.EnsureFineDetailOnProjectViews(doc, floorView);
@@ -1607,12 +1617,15 @@ namespace MepAutoBim.Revit.Engines
 
             double worstFloorEspPa = 0.0;
             var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
+            int smFlIdx = 0;
 
             foreach (var fp in orderedFloors)
             {
+                smFlIdx++;
                 Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
                 if (lvl == null) continue;
                 report.LevelsProcessed++;
+                MepStatusStrip.ReportRange($"Smoke Extract 3D: Floor {fp.LevelName} ({smFlIdx}/{orderedFloors.Count})...", smFlIdx - 1, orderedFloors.Count, 16, 90);
 
                 ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
                 OrthogonalRouterHelper.EnsureFineDetailOnProjectViews(doc, floorView);

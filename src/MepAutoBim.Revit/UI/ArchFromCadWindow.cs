@@ -215,21 +215,28 @@ namespace MepAutoBim.Revit.UI
                     "Arch Revit Create from CAD",
                     (app, doc) =>
                     {
-                        ArchFromCadReport rep = null;
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Arch Revit Create from CAD"))
+                        bool runFailed = false;
+                        MepStatusStrip.Start($"Arch from CAD: Building {floorsSnap.Count} floor(s)...");
+                        try
                         {
-                            tx.Start();
-                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
-                            rep = AutoArchFromCadEngine.BuildRevitArchitectureFromCadFloors(doc, floorsSnap, opts);
-                            tx.Commit();
+                            ArchFromCadReport rep = null;
+                            using (var tx = new Transaction(doc, "MEP AUTO BIM — Arch Revit Create from CAD"))
+                            {
+                                tx.Start();
+                                MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+                                rep = AutoArchFromCadEngine.BuildRevitArchitectureFromCadFloors(doc, floorsSnap, opts);
+                                tx.Commit();
+                            }
+
+                            MepStatusStrip.Report("Arch from CAD: Syncing new floors & rooms...", 96);
+                            MepProjectStateManager.SyncFloorPlansFromDocument(doc);
+                            FullProjectWorkspaceWindow.NotifyFloorsUpdated();
+
+                            if (rep != null)
+                                SetStatus($"✅ Arch Created: {rep.FloorsCreated} Floor(s) | {rep.LevelsCreated} New Level(s) | {rep.WallsCreated} Walls | {rep.SlabsCreated} Concrete Slabs ({slabMm:0}mm) | {rep.DoorsPlaced} Doors | {rep.RoomsCreated} Rooms ({rep.RoomsNamedFromCad} named from CAD).");
                         }
-
-                        // Auto-refresh Side Panel & Full Project with all newly built Revit Floors & Rooms!
-                        MepProjectStateManager.SyncFloorPlansFromDocument(doc);
-                        FullProjectWorkspaceWindow.NotifyFloorsUpdated();
-
-                        if (rep != null)
-                            SetStatus($"✅ Arch Created: {rep.FloorsCreated} Floor(s) | {rep.LevelsCreated} New Level(s) | {rep.WallsCreated} Walls | {rep.SlabsCreated} Concrete Slabs ({slabMm:0}mm) | {rep.DoorsPlaced} Doors | {rep.RoomsCreated} Rooms ({rep.RoomsNamedFromCad} named from CAD).");
+                        catch { runFailed = true; throw; }
+                        finally { MepStatusStrip.Complete(runFailed ? "Arch from CAD failed" : "Arch from CAD Completed!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,

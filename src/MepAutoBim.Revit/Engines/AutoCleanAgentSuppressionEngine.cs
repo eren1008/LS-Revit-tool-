@@ -131,11 +131,14 @@ namespace MepAutoBim.Revit.Engines
 
             string runTag = report.RunTag;
             var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
+            int gasFloorIdx = 0;
 
             foreach (var fp in orderedFloors)
             {
+                gasFloorIdx++;
                 Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
                 if (lvl == null) continue;
+                MepStatusStrip.ReportRange($"Gas Suppression: Floor {fp.LevelName} ({gasFloorIdx}/{orderedFloors.Count})...", gasFloorIdx - 1, orderedFloors.Count, 18, 90);
 
                 ViewPlan floorView = runSession != null
                     ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan)

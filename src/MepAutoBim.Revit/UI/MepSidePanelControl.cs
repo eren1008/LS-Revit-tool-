@@ -441,24 +441,33 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.PressureReducingValve, StandardMepFamilyKind.FireExtinguisher);
 
                         XYZ riserPt = uidoc.Selection.PickPoint("Pick Fire Riser Location");
-                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-
-                        DedicatedRunSession session = null;
-                        FireNetwork3DReport rep = null;
-
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Fire Fighting 3D + Dedicated Sheet"))
+                        bool runFailed = false;
+                        MepStatusStrip.Start("Fire 3D: Scanning architectural floors...");
+                        try
                         {
-                            tx.Start();
-                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
-                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireFighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld, MinTopClipOverrideMm = opts.OverrideMainPipeLevelM > 1.5 ? (opts.OverrideMainPipeLevelM * 1000.0 + 600.0) : 0.0 }, scan);
-                            rep = AutoFireFighting3DEngine.BuildCompleteNetworkFromRiser(doc, riserPt, checkedFloors, scan, opts, session);
-                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-                            tx.Commit();
-                        }
+                            var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+                            MepStatusStrip.Report("Fire 3D: Preparing dedicated 2D/3D views & sheets...", 10);
 
-                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-                        if (rep != null)
-                            SetStatus($"✅ Fire 3D ({rep.RunTag}): {rep.SubMainsCreated} Sub-Mains | {rep.SprinklersPlaced} Sprinklers | {rep.FhcPlaced} FHC | {rep.ExtinguishersPlaced} FE.");
+                            DedicatedRunSession session = null;
+                            FireNetwork3DReport rep = null;
+
+                            using (var tx = new Transaction(doc, "MEP AUTO BIM — Fire Fighting 3D + Dedicated Sheet"))
+                            {
+                                tx.Start();
+                                MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireFighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld, MinTopClipOverrideMm = opts.OverrideMainPipeLevelM > 1.5 ? (opts.OverrideMainPipeLevelM * 1000.0 + 600.0) : 0.0 }, scan);
+                                rep = AutoFireFighting3DEngine.BuildCompleteNetworkFromRiser(doc, riserPt, checkedFloors, scan, opts, session);
+                                MepStatusStrip.Report("Fire 3D: Finalizing sheets & viewports...", 95);
+                                if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+                                tx.Commit();
+                            }
+
+                            if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
+                            if (rep != null)
+                                SetStatus($"✅ Fire 3D ({rep.RunTag}): {rep.SubMainsCreated} Sub-Mains | {rep.SprinklersPlaced} Sprinklers | {rep.FhcPlaced} FHC | {rep.ExtinguishersPlaced} FE.");
+                        }
+                        catch { runFailed = true; throw; }
+                        finally { MepStatusStrip.Complete(runFailed ? "Fire 3D failed" : "Fire 3D Completed!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -564,31 +573,40 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.SmokeDetector, StandardMepFamilyKind.HeatDetector,
                             StandardMepFamilyKind.HornStrobeSiren);
 
-                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-                        DedicatedRunSession session = null;
-                        CleanAgent3DReport rep = null;
-
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Clean Agent Suppression 3D + Sheet"))
+                        bool runFailed = false;
+                        MepStatusStrip.Start("Gas Suppression: Scanning floors & rooms...");
+                        try
                         {
-                            tx.Start();
-                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
-                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.CleanAgentSuppression, new DedicatedOutputOptions
-                            {
-                                CreateDedicatedFloorPlanAndTemplate = true,
-                                CreatePerFloor3DViews = true,
-                                CreatePrintSheet = createSheet,
-                                IsolateFromBaseArchPlan = true,
-                                OpenEditablePlanFirst = true,
-                                DeletePreviousRunsOfSameSystem = replaceOld
-                            }, scan);
-                            rep = AutoCleanAgentSuppressionEngine.BuildCleanAgent3DSystems(doc, checkedFloors, editedSnap, scan, opts, session);
-                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-                            tx.Commit();
-                        }
+                            var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+                            MepStatusStrip.Report("Gas Suppression: Preparing dedicated 2D/3D views...", 12);
+                            DedicatedRunSession session = null;
+                            CleanAgent3DReport rep = null;
 
-                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-                        if (rep != null)
-                            SetStatus($"✅ Gas Systems ({rep.RunTag}): {rep.RoomsProtected} Rooms | {rep.CylindersPlaced} Cylinders | {rep.NozzlesPlaced} Nozzles | SD={rep.SmokeDetectorsPlaced}+HD={rep.HeatDetectorsPlaced}.");
+                            using (var tx = new Transaction(doc, "MEP AUTO BIM — Clean Agent Suppression 3D + Sheet"))
+                            {
+                                tx.Start();
+                                MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.CleanAgentSuppression, new DedicatedOutputOptions
+                                {
+                                    CreateDedicatedFloorPlanAndTemplate = true,
+                                    CreatePerFloor3DViews = true,
+                                    CreatePrintSheet = createSheet,
+                                    IsolateFromBaseArchPlan = true,
+                                    OpenEditablePlanFirst = true,
+                                    DeletePreviousRunsOfSameSystem = replaceOld
+                                }, scan);
+                                rep = AutoCleanAgentSuppressionEngine.BuildCleanAgent3DSystems(doc, checkedFloors, editedSnap, scan, opts, session);
+                                MepStatusStrip.Report("Gas Suppression: Finalizing sheets & report...", 95);
+                                if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+                                tx.Commit();
+                            }
+
+                            if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
+                            if (rep != null)
+                                SetStatus($"✅ Gas Systems ({rep.RunTag}): {rep.RoomsProtected} Rooms | {rep.CylindersPlaced} Cylinders | {rep.NozzlesPlaced} Nozzles | SD={rep.SmokeDetectorsPlaced}+HD={rep.HeatDetectorsPlaced}.");
+                        }
+                        catch { runFailed = true; throw; }
+                        finally { MepStatusStrip.Complete(runFailed ? "Gas Suppression failed" : "Gas Suppression Completed!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -818,24 +836,33 @@ namespace MepAutoBim.Revit.UI
                         XYZ ahuPt = sysArch != HvacSystemArchitecture.CentralAhuDucted
                             ? XYZ.Zero
                             : uidoc.Selection.PickPoint("Pick Main Duct / AHU Shaft Location");
-                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-
-                        DedicatedRunSession session = null;
-                        Hvac3DReport rep = null;
-
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — HVAC 3D + Dedicated Sheet"))
+                        bool runFailed = false;
+                        MepStatusStrip.Start("HVAC 3D: Scanning architectural floors...");
+                        try
                         {
-                            tx.Start();
-                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
-                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.HvacSupply, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
-                            rep = AutoHvacAndSmoke3DEngine.BuildHvac3DNetwork(doc, ahuPt, checkedFloors, editedRoomsSnapshot, scan, opts, session);
-                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-                            tx.Commit();
-                        }
+                            var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+                            MepStatusStrip.Report("HVAC 3D: Preparing dedicated 2D/3D views & sheets...", 10);
 
-                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-                        if (rep != null)
-                            SetStatus($"✅ HVAC 3D ({rep.RunTag}): Supply={rep.TerminalsPlaced} | Return={rep.ReturnGrillesPlaced} | Ducted={rep.DuctedSplitUnitsPlaced} | Split={rep.WallSplitIndoorUnitsPlaced}+{rep.WallSplitOutdoorUnitsPlaced} ({rep.TotalCoolingTons:0.#} TR).");
+                            DedicatedRunSession session = null;
+                            Hvac3DReport rep = null;
+
+                            using (var tx = new Transaction(doc, "MEP AUTO BIM — HVAC 3D + Dedicated Sheet"))
+                            {
+                                tx.Start();
+                                MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.HvacSupply, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
+                                rep = AutoHvacAndSmoke3DEngine.BuildHvac3DNetwork(doc, ahuPt, checkedFloors, editedRoomsSnapshot, scan, opts, session);
+                                MepStatusStrip.Report("HVAC 3D: Finalizing sheets & viewports...", 95);
+                                if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+                                tx.Commit();
+                            }
+
+                            if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
+                            if (rep != null)
+                                SetStatus($"✅ HVAC 3D ({rep.RunTag}): Supply={rep.TerminalsPlaced} | Return={rep.ReturnGrillesPlaced} | Ducted={rep.DuctedSplitUnitsPlaced} | Split={rep.WallSplitIndoorUnitsPlaced}+{rep.WallSplitOutdoorUnitsPlaced} ({rep.TotalCoolingTons:0.#} TR).");
+                        }
+                        catch { runFailed = true; throw; }
+                        finally { MepStatusStrip.Complete(runFailed ? "HVAC 3D failed" : "HVAC 3D Completed!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -875,24 +902,33 @@ namespace MepAutoBim.Revit.UI
                         if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
                         XYZ fanPt = uidoc.Selection.PickPoint("Pick Smoke Extract Fan (SEF) Location");
-                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-
-                        DedicatedRunSession session = null;
-                        Hvac3DReport rep = null;
-
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Smoke Extract 3D + Dedicated Sheet"))
+                        bool runFailed = false;
+                        MepStatusStrip.Start("Smoke Extract 3D: Scanning floors...");
+                        try
                         {
-                            tx.Start();
-                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
-                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.SmokeExtract, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
-                            rep = AutoHvacAndSmoke3DEngine.BuildSmokeExtract3DNetwork(doc, fanPt, checkedFloors, scan, opts, session);
-                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-                            tx.Commit();
-                        }
+                            var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+                            MepStatusStrip.Report("Smoke Extract 3D: Preparing dedicated views...", 12);
 
-                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-                        if (rep != null)
-                            SetStatus($"✅ Smoke Extract 3D ({rep.RunTag}): {rep.TerminalsPlaced} SMG | ESP={rep.EstimatedEspPa:0} Pa.");
+                            DedicatedRunSession session = null;
+                            Hvac3DReport rep = null;
+
+                            using (var tx = new Transaction(doc, "MEP AUTO BIM — Smoke Extract 3D + Dedicated Sheet"))
+                            {
+                                tx.Start();
+                                MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.SmokeExtract, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
+                                rep = AutoHvacAndSmoke3DEngine.BuildSmokeExtract3DNetwork(doc, fanPt, checkedFloors, scan, opts, session);
+                                MepStatusStrip.Report("Smoke Extract 3D: Finalizing sheets...", 95);
+                                if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+                                tx.Commit();
+                            }
+
+                            if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
+                            if (rep != null)
+                                SetStatus($"✅ Smoke Extract 3D ({rep.RunTag}): {rep.TerminalsPlaced} SMG | ESP={rep.EstimatedEspPa:0} Pa.");
+                        }
+                        catch { runFailed = true; throw; }
+                        finally { MepStatusStrip.Complete(runFailed ? "Smoke Extract failed" : "Smoke Extract Completed!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -977,23 +1013,32 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.HornStrobeSiren, StandardMepFamilyKind.EmergencyLight,
                             StandardMepFamilyKind.ExitSign, StandardMepFamilyKind.EscapeDirectionSign);
 
-                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-                        DedicatedRunSession session = null;
-                        FireAlarmAndLightingReport rep = null;
-
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Fire Alarm & EL + Dedicated Sheet"))
+                        bool runFailed = false;
+                        MepStatusStrip.Start("Fire Alarm & EL: Scanning floors...");
+                        try
                         {
-                            tx.Start();
-                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
-                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireAlarmAndLighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
-                            rep = AutoFireAlarmAndLighting3DEngine.BuildAlarmLightingAndExitSystem(doc, checkedFloors, scan, opts, session);
-                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-                            tx.Commit();
-                        }
+                            var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+                            MepStatusStrip.Report("Fire Alarm & EL: Preparing dedicated views...", 12);
+                            DedicatedRunSession session = null;
+                            FireAlarmAndLightingReport rep = null;
 
-                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-                        if (rep != null)
-                            SetStatus($"✅ Alarm & EL ({rep.RunTag}): {rep.SmokeDetectorsPlaced + rep.HeatOrMultiDetectorsPlaced} Detectors | {rep.EmergencyLightsPlaced} EM Lights | {rep.ExitSignsPlaced} EXIT.");
+                            using (var tx = new Transaction(doc, "MEP AUTO BIM — Fire Alarm & EL + Dedicated Sheet"))
+                            {
+                                tx.Start();
+                                MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireAlarmAndLighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
+                                rep = AutoFireAlarmAndLighting3DEngine.BuildAlarmLightingAndExitSystem(doc, checkedFloors, scan, opts, session);
+                                MepStatusStrip.Report("Fire Alarm & EL: Finalizing sheets...", 95);
+                                if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+                                tx.Commit();
+                            }
+
+                            if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
+                            if (rep != null)
+                                SetStatus($"✅ Alarm & EL ({rep.RunTag}): {rep.SmokeDetectorsPlaced + rep.HeatOrMultiDetectorsPlaced} Detectors | {rep.EmergencyLightsPlaced} EM Lights | {rep.ExitSignsPlaced} EXIT.");
+                        }
+                        catch { runFailed = true; throw; }
+                        finally { MepStatusStrip.Complete(runFailed ? "Fire Alarm failed" : "Fire Alarm & EL Completed!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -1047,25 +1092,34 @@ namespace MepAutoBim.Revit.UI
                     (app, doc) =>
                     {
                         var uidoc = app.ActiveUIDocument;
-                        BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application, StandardMepFamilyKind.StandingPerson);
-                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-
-                        DedicatedRunSession session = null;
-                        LifeSafetyReport rep = null;
-
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Life Safety Plan + Dedicated Sheet"))
+                        bool runFailed = false;
+                        MepStatusStrip.Start("Life Safety: Preparing families & scanning floors...");
+                        try
                         {
-                            tx.Start();
-                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
-                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.LifeSafety, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
-                            rep = AutoLifeSafetyEngine.GenerateFullLifeSafetyPlan(doc, checkedFloors, scan, opts, session);
-                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-                            tx.Commit();
-                        }
+                            BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application, StandardMepFamilyKind.StandingPerson);
+                            var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+                            MepStatusStrip.Report("Life Safety: Preparing dedicated views & sheets...", 14);
 
-                        if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-                        if (rep != null)
-                            SetStatus($"✅ Life Safety ({rep.RunTag}): {rep.StandingPersonsPlaced} Remote Point(s) | {rep.PathsOfTravelCreated} PathOfTravel.");
+                            DedicatedRunSession session = null;
+                            LifeSafetyReport rep = null;
+
+                            using (var tx = new Transaction(doc, "MEP AUTO BIM — Life Safety Plan + Dedicated Sheet"))
+                            {
+                                tx.Start();
+                                MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.LifeSafety, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
+                                rep = AutoLifeSafetyEngine.GenerateFullLifeSafetyPlan(doc, checkedFloors, scan, opts, session);
+                                MepStatusStrip.Report("Life Safety: Finalizing sheets...", 95);
+                                if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+                                tx.Commit();
+                            }
+
+                            if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
+                            if (rep != null)
+                                SetStatus($"✅ Life Safety ({rep.RunTag}): {rep.StandingPersonsPlaced} Remote Point(s) | {rep.PathsOfTravelCreated} PathOfTravel.");
+                        }
+                        catch { runFailed = true; throw; }
+                        finally { MepStatusStrip.Complete(runFailed ? "Life Safety failed" : "Life Safety Plan Completed!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,

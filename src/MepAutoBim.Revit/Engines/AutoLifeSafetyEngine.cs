@@ -114,9 +114,12 @@ namespace MepAutoBim.Revit.Engines
             TextNoteType textType = new FilteredElementCollector(doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>().FirstOrDefault();
 
             var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
+            int lsFlIdx = 0;
 
             foreach (var fp in orderedFloors)
             {
+                lsFlIdx++;
+                MepStatusStrip.ReportRange($"Life Safety: Floor {fp.LevelName} ({lsFlIdx}/{orderedFloors.Count})...", lsFlIdx - 1, orderedFloors.Count, 18, 90);
                 Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
                 ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, ResolveFloorPlanView(doc, fp)) : ResolveFloorPlanView(doc, fp);
                 if (lvl == null || floorView == null)

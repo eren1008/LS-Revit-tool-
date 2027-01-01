@@ -408,40 +408,49 @@ namespace MepAutoBim.Revit.UI
                         BuiltInStandardFamilyEngine.PrebuildBeveled45TakeoffVariants(app.Application);
                         if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
-                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-                        DedicatedRunSession session = null;
-                        FullProjectHvacReport rep = null;
-
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Full Project HVAC"))
+                        bool runFailed = false;
+                        MepStatusStrip.Start("Full Project HVAC: Scanning all building floors...");
+                        try
                         {
-                            tx.Start();
-                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+                            var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+                            MepStatusStrip.Report("Full Project HVAC: Preparing per-floor 2D/3D views & sheets...", 8);
+                            DedicatedRunSession session = null;
+                            FullProjectHvacReport rep = null;
 
-                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(
-                                doc, checkedFloors, MepSystemSheetKind.FullBuildingHvac,
-                                new DedicatedOutputOptions
-                                {
-                                    CreateDedicatedFloorPlanAndTemplate = true,
-                                    CreatePerFloor3DViews = true,
-                                    CreatePrintSheet = createSheet,
-                                    IsolateFromBaseArchPlan = true,
-                                    OpenEditablePlanFirst = false,
-                                    DeletePreviousRunsOfSameSystem = replaceOld
-                                }, scan);
+                            using (var tx = new Transaction(doc, "MEP AUTO BIM — Full Project HVAC"))
+                            {
+                                tx.Start();
+                                MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
 
-                            rep = AutoFullProjectHvacEngine.BuildFullBuildingCoordinatedHvac(doc, checkedFloors, editedRoomsSnap, scan, opts, session);
-                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-                            tx.Commit();
+                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(
+                                    doc, checkedFloors, MepSystemSheetKind.FullBuildingHvac,
+                                    new DedicatedOutputOptions
+                                    {
+                                        CreateDedicatedFloorPlanAndTemplate = true,
+                                        CreatePerFloor3DViews = true,
+                                        CreatePrintSheet = createSheet,
+                                        IsolateFromBaseArchPlan = true,
+                                        OpenEditablePlanFirst = false,
+                                        DeletePreviousRunsOfSameSystem = replaceOld
+                                    }, scan);
+
+                                rep = AutoFullProjectHvacEngine.BuildFullBuildingCoordinatedHvac(doc, checkedFloors, editedRoomsSnap, scan, opts, session);
+                                MepStatusStrip.Report("Full Project HVAC: Finalizing sheets & viewports...", 96);
+                                if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+                                tx.Commit();
+                            }
+
+                            if (session != null)
+                            {
+                                View tv = (View)session.CombinedMultiFloor3DView ?? (View)session.FirstDedicated3D ?? (View)session.FirstDedicatedPlan;
+                                if (tv != null) { try { uidoc.RequestViewChange(tv); } catch { } }
+                            }
+
+                            if (rep != null)
+                                SetStatus($"✅ Full HVAC ({rep.RunTag}): {rep.ActiveChillersCount}+{rep.StandbyChillersCount} Chillers ({rep.TonsPerChiller:0}TR) | {rep.RoofAhusPlaced} AHUs | {rep.ChwFcuUnitsPlaced} CHW FCUs | {rep.RoofOutdoorUnitsPlaced} Roof ODUs | {rep.TotalBuildingTons:0.#} TR.");
                         }
-
-                        if (session != null)
-                        {
-                            View tv = (View)session.CombinedMultiFloor3DView ?? (View)session.FirstDedicated3D ?? (View)session.FirstDedicatedPlan;
-                            if (tv != null) { try { uidoc.RequestViewChange(tv); } catch { } }
-                        }
-
-                        if (rep != null)
-                            SetStatus($"✅ Full HVAC ({rep.RunTag}): {rep.ActiveChillersCount}+{rep.StandbyChillersCount} Chillers ({rep.TonsPerChiller:0}TR) | {rep.RoofAhusPlaced} AHUs | {rep.ChwFcuUnitsPlaced} CHW FCUs | {rep.RoofOutdoorUnitsPlaced} Roof ODUs | {rep.TotalBuildingTons:0.#} TR.");
+                        catch { runFailed = true; throw; }
+                        finally { MepStatusStrip.Complete(runFailed ? "Full Project HVAC failed" : "Full Project HVAC Completed!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,
@@ -605,49 +614,58 @@ namespace MepAutoBim.Revit.UI
                             ? null
                             : uidoc.Selection.PickPoint("Pick Aligned Multi-Floor Fire Riser Location");
 
-                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
-                        DedicatedRunSession session = null;
-                        FullProjectFireReport rep = null;
-
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Full Building Fire Protection"))
+                        bool runFailed = false;
+                        MepStatusStrip.Start("Full Building Fire: Scanning all floors...");
+                        try
                         {
-                            tx.Start();
-                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+                            var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+                            MepStatusStrip.Report("Full Building Fire: Preparing dedicated 2D/3D views...", 10);
+                            DedicatedRunSession session = null;
+                            FullProjectFireReport rep = null;
 
-                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(
-                                doc, checkedFloors, MepSystemSheetKind.FireFighting,
-                                new DedicatedOutputOptions
-                                {
-                                    CreateDedicatedFloorPlanAndTemplate = true,
-                                    CreatePerFloor3DViews = true,
-                                    CreatePrintSheet = createSheet,
-                                    IsolateFromBaseArchPlan = true,
-                                    OpenEditablePlanFirst = false,
-                                    DeletePreviousRunsOfSameSystem = replaceOld,
-                                    MinTopClipOverrideMm = opts.OverrideMainPipeLevelM > 1.5 ? (opts.OverrideMainPipeLevelM * 1000.0 + 600.0) : 0.0
-                                }, scan);
+                            using (var tx = new Transaction(doc, "MEP AUTO BIM — Full Building Fire Protection"))
+                            {
+                                tx.Start();
+                                MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
 
-                            rep = AutoFullProjectFireEngine.BuildFullBuildingFireProtection(
-                                doc, pickedRiser, checkedFloors, editedRoomsSnap, scan, opts, session);
+                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(
+                                    doc, checkedFloors, MepSystemSheetKind.FireFighting,
+                                    new DedicatedOutputOptions
+                                    {
+                                        CreateDedicatedFloorPlanAndTemplate = true,
+                                        CreatePerFloor3DViews = true,
+                                        CreatePrintSheet = createSheet,
+                                        IsolateFromBaseArchPlan = true,
+                                        OpenEditablePlanFirst = false,
+                                        DeletePreviousRunsOfSameSystem = replaceOld,
+                                        MinTopClipOverrideMm = opts.OverrideMainPipeLevelM > 1.5 ? (opts.OverrideMainPipeLevelM * 1000.0 + 600.0) : 0.0
+                                    }, scan);
 
-                            if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
-                            tx.Commit();
+                                rep = AutoFullProjectFireEngine.BuildFullBuildingFireProtection(
+                                    doc, pickedRiser, checkedFloors, editedRoomsSnap, scan, opts, session);
+
+                                MepStatusStrip.Report("Full Building Fire: Finalizing sheets & viewports...", 96);
+                                if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+                                tx.Commit();
+                            }
+
+                            if (session != null)
+                            {
+                                View tv = (View)session.CombinedMultiFloor3DView ?? (View)session.FirstDedicated3D ?? (View)session.FirstDedicatedPlan;
+                                if (tv != null) { try { uidoc.RequestViewChange(tv); } catch { } }
+                            }
+
+                            if (rep != null)
+                            {
+                                int spk = rep.WaterFireReport?.SprinklersPlaced ?? 0;
+                                int fhc = rep.WaterFireReport?.FhcPlaced ?? 0;
+                                int fe = rep.WaterFireReport?.ExtinguishersPlaced ?? 0;
+                                int cyl = rep.CleanAgentReport?.CylindersPlaced ?? 0;
+                                SetStatus($"✅ Full Fire ({rep.RunTag}): {spk} Sprinklers | {fhc} Corridor FHC | {fe} Extinguishers | {cyl} Gas Cylinders ({rep.RiserModeLabel}).");
+                            }
                         }
-
-                        if (session != null)
-                        {
-                            View tv = (View)session.CombinedMultiFloor3DView ?? (View)session.FirstDedicated3D ?? (View)session.FirstDedicatedPlan;
-                            if (tv != null) { try { uidoc.RequestViewChange(tv); } catch { } }
-                        }
-
-                        if (rep != null)
-                        {
-                            int spk = rep.WaterFireReport?.SprinklersPlaced ?? 0;
-                            int fhc = rep.WaterFireReport?.FhcPlaced ?? 0;
-                            int fe = rep.WaterFireReport?.ExtinguishersPlaced ?? 0;
-                            int cyl = rep.CleanAgentReport?.CylindersPlaced ?? 0;
-                            SetStatus($"✅ Full Fire ({rep.RunTag}): {spk} Sprinklers | {fhc} Corridor FHC | {fe} Extinguishers | {cyl} Gas Cylinders ({rep.RiserModeLabel}).");
-                        }
+                        catch { runFailed = true; throw; }
+                        finally { MepStatusStrip.Complete(runFailed ? "Full Building Fire failed" : "Full Building Fire Completed!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,

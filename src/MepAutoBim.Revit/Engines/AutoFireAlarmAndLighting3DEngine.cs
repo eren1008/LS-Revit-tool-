@@ -93,12 +93,15 @@ namespace MepAutoBim.Revit.Engines
             int addrInCurLoop = 1;
             int maxPerLoop = Math.Max(20, opts.MaxDevicesPerLoopWith20PctSpare);
             var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
+            int faFlIdx = 0;
 
             foreach (var fp in orderedFloors)
             {
+                faFlIdx++;
                 Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
                 if (lvl == null) continue;
                 report.LevelsProcessed++;
+                MepStatusStrip.ReportRange($"Fire Alarm & EL: Floor {fp.LevelName} ({faFlIdx}/{orderedFloors.Count})...", faFlIdx - 1, orderedFloors.Count, 18, 90);
 
                 ViewPlan floorView = runSession != null
                     ? runSession.GetViewForLevel(fp.LevelElementId, ResolveFloorPlanView(doc, fp))

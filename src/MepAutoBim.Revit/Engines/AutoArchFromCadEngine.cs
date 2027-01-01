@@ -96,6 +96,7 @@ namespace MepAutoBim.Revit.Engines
             for (int f = 0; f < floorSpecs.Count; f++)
             {
                 var spec = floorSpecs[f];
+                MepStatusStrip.ReportRange($"Arch from CAD: Building {(spec != null ? spec.LevelName : "Floor")} ({f + 1}/{floorSpecs.Count})...", f, floorSpecs.Count, 8, 86);
                 if (spec == null || string.IsNullOrWhiteSpace(spec.CadFilePath) || !File.Exists(spec.CadFilePath))
                 {
                     report.Notes.Add($"Skipped floor #{f + 1}: CAD file not found.");
@@ -277,6 +278,7 @@ namespace MepAutoBim.Revit.Engines
             }
 
             // 10) Create Top Roof Level + 250 mm (25 cm) Concrete Roof Slab!
+            MepStatusStrip.Report("Arch from CAD: Creating Roof Level & 25cm Concrete Roof Slab...", 90);
             if (opts.CreateRoofLevelAndSlab && report.FloorsCreated > 0)
             {
                 double roofElevFt = RevitUnitHelper.MmToFeet(curElevM * 1000.0);

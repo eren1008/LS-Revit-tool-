@@ -307,8 +307,11 @@ namespace MepAutoBim.Revit.Engines
             double roofDuctZMm = roofElevMm + 1150.0;
             double roofDuctZFt = RevitUnitHelper.MmToFeet(roofDuctZMm);
 
+            int ahuDoneIdx = 0;
             foreach (var ahu in ahuPlans)
             {
+                ahuDoneIdx++;
+                MepStatusStrip.ReportRange($"Full HVAC: {ahu.AhuTag} Risers & Floors ({ahuDoneIdx}/{Math.Max(1, ahuPlans.Count)})...", ahuDoneIdx - 1, Math.Max(1, ahuPlans.Count), 14, 48);
                 var servedFloors = conditionedFloors
                     .Where(f0 => ahu.Rooms.Any(r0 => r0.LevelElementId == f0.LevelElementId))
                     .OrderBy(f0 => f0.ElevationM)
@@ -580,8 +583,12 @@ namespace MepAutoBim.Revit.Engines
             // 4B) PROCESS ALL CHILLED WATER FCU ROOMS (WATER-COOLED FCUs FED BY CHWS/CHWR RISERS FROM ROOF CHILLER!)
             // =====================================================================
             var placedChwFcus = new List<PlacedChwFcuNode>();
+            int fcuFlIdx = 0;
             foreach (var fp in conditionedFloors)
             {
+                fcuFlIdx++;
+                if (chwFcuRooms.Count > 0)
+                    MepStatusStrip.ReportRange($"Full HVAC: CHW FCUs & Risers — {fp.LevelName} ({fcuFlIdx}/{conditionedFloors.Count})...", fcuFlIdx - 1, conditionedFloors.Count, 50, 64);
                 if (!levelById.TryGetValue(fp.LevelElementId, out Level lvl)) continue;
                 ViewPlan flView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
                 var levelCols = scan.Columns.Select(c0 => c0.Footprint).ToList();
@@ -728,8 +735,12 @@ namespace MepAutoBim.Revit.Engines
             // =====================================================================
             // 5) PROCESS ALL DUCTED SPLIT ROOMS ACROSS ALL FLOORS (+ REGISTER ROOF ODUs!)
             // =====================================================================
+            int dsFlIdx = 0;
             foreach (var fp in conditionedFloors)
             {
+                dsFlIdx++;
+                if (ductedSplitRooms.Count > 0)
+                    MepStatusStrip.ReportRange($"Full HVAC: Ducted Splits — {fp.LevelName} ({dsFlIdx}/{conditionedFloors.Count})...", dsFlIdx - 1, conditionedFloors.Count, 65, 76);
                 if (!levelById.TryGetValue(fp.LevelElementId, out Level lvl)) continue;
                 ViewPlan flView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
                 var levelCols = scan.Columns.Select(c0 => c0.Footprint).ToList();
@@ -846,8 +857,12 @@ namespace MepAutoBim.Revit.Engines
             // =====================================================================
             // 6) PROCESS ALL WALL-MOUNTED SPLIT AC ROOMS (MAX 3.0 TR/UNIT + ROOF ODUs!)
             // =====================================================================
+            int wsFlIdx = 0;
             foreach (var fp in conditionedFloors)
             {
+                wsFlIdx++;
+                if (wallSplitRooms.Count > 0)
+                    MepStatusStrip.ReportRange($"Full HVAC: Wall Splits — {fp.LevelName} ({wsFlIdx}/{conditionedFloors.Count})...", wsFlIdx - 1, conditionedFloors.Count, 77, 83);
                 if (!levelById.TryGetValue(fp.LevelElementId, out Level lvl)) continue;
                 ViewPlan flView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
                 var levelDoors = scan.Doors.Where(d0 => d0.LevelElementId == fp.LevelElementId).ToList();
@@ -928,6 +943,7 @@ namespace MepAutoBim.Revit.Engines
 
             if (roofHostLevel != null)
             {
+                MepStatusStrip.Report("Full HVAC: Building Roof Chillers, Pumps, CHW Piping, AHUs & ODU Farm...", 85);
                 BuildCoordinatedRoofPlant(
                     doc, roofView, roofHostLevel, roofElevMm,
                     ductType, supSys, retSys, chwPipeType, chwsSys, chwrSys,

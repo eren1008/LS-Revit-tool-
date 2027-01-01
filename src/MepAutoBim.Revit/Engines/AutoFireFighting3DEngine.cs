@@ -177,6 +177,7 @@ namespace MepAutoBim.Revit.Engines
                 var fp = orderedFloors[fIdx];
                 Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
                 if (lvl == null) continue;
+                MepStatusStrip.ReportRange($"Fire 3D: Floor {fp.LevelName} ({fIdx + 1}/{orderedFloors.Count}) — Sprinklers & Piping...", fIdx, orderedFloors.Count, 15, 86);
                 report.LevelsProcessed++;
 
                 ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
@@ -288,6 +289,7 @@ namespace MepAutoBim.Revit.Engines
                 var levelDoors = scan.Doors.Where(d0 => d0.LevelElementId == fp.LevelElementId).ToList();
                 var mainCorridors = DiscoverMainCorridors(levelRooms, levelWalls);
 
+                MepStatusStrip.ReportRange($"Fire 3D: Floor {fp.LevelName} — Corridor FHCs & Extinguishers...", fIdx * 2 + 1, orderedFloors.Count * 2, 15, 90);
                 if (opts.GenerateFhcNetwork && levelRooms.Count > 0)
                 {
                     var fhcLocs = ComputeOptimalCorridorLocationsByWorstCaseReach(
