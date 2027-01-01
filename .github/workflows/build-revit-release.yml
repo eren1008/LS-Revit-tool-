@@ -56,7 +56,6 @@ jobs:
           $issPath = "Installer/MepRevitInstaller.iss"
           $iss = Get-Content $issPath -Raw -Encoding UTF8
           $iss = $iss -replace '#define MyAppVersion "[^"]*"', "#define MyAppVersion `"$ver`""
-          $iss = $iss -replace '#define MyManifestUrl "[^"]*"', "#define MyManifestUrl `"$manifestUrl`""
           Set-Content $issPath $iss -Encoding UTF8
 
       - name: Build All Revit Versions (2020-2027) & Package Silent Hot-Update ZIPs
