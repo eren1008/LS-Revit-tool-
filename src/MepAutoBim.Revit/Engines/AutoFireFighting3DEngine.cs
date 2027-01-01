@@ -503,26 +503,17 @@ namespace MepAutoBim.Revit.Engines
             double firstAutoDn = EngineeringCodeCore.GetFirePipeDnMm(Math.Max(1, totalSubHeads));
             double maxSubDn = opts.SubMainDnMm > 20.0 ? Math.Max(opts.SubMainDnMm, Math.Min(opts.FeedMainDnMm, firstAutoDn)) : firstAutoDn;
 
-            // إزاحة ديناميكية حسب قطر الـ Sub-Main (4" = 340mm، 6" = 510mm) حتى لا يتصادم أي Tee يمين مع Tee شمال!
-            double staggerFt = RevitUnitHelper.MmToFeet(Math.Max(340.0, maxSubDn * 3.4));
             double startTrimFt = RevitUnitHelper.MmToFeet(Math.Max(100.0, maxSubDn * 0.9));
 
-            // 1) حساب نقاط التقاطع وتقسيم الـ Sub-Main إلى نطاقات قطر متدرجة وفق NFPA 13 (4" → 3" → 2.5" → 2")
-            var rowYList = new List<(double RightYFt, double LeftYFt, double MaxYFt, int HeadCount)>();
+            // 1) توحيد محور Y لكل صف (بدون أي Stagger أو لف ودوران بكوعين!) لتركيب 4-Way Cross (4y) في الوسط و Bullhead Tee في آخر صف!
+            var rowYList = new List<(double RowYFt, int HeadCount)>();
             foreach (var row in dirRows)
             {
-                var rH = row.Where(h0 => h0.PtMm.X >= subMainXMm - 30.0).ToList();
-                var lH = row.Where(h0 => h0.PtMm.X < subMainXMm - 30.0).ToList();
-                double rY = rH.Count > 0 ? rH.Average(p0 => p0.TopConnectXyz.Y) : row.Average(p0 => p0.TopConnectXyz.Y);
-                double lHeadY = lH.Count > 0 ? lH.Average(p0 => p0.TopConnectXyz.Y) : rY;
-                double lTeeY = (rH.Count > 0 && lH.Count > 0 && Math.Abs(lHeadY - rY) < staggerFt * 0.92)
-                    ? (rY + signY * staggerFt)
-                    : lHeadY;
-                double farY = signY > 0 ? Math.Max(rY, lTeeY) : Math.Min(rY, lTeeY);
-                rowYList.Add((rY, lTeeY, farY, row.Count));
+                double unifiedYFt = row.Average(p0 => p0.TopConnectXyz.Y);
+                rowYList.Add((unifiedYFt, row.Count));
             }
 
-            // تجميع الصفوف في نطاقات قطر متدرجة للـ Sub-Main
+            // تجميع الصفوف في نطاقات قطر متدرجة للـ Sub-Main وفق NFPA 13 (4" → 3" → 2.5" → 2")
             var subZones = new List<(double DnMm, int StartRow, int EndRow)>();
             int remHeads = totalSubHeads;
             int zStart = 0;
@@ -542,10 +533,10 @@ namespace MepAutoBim.Revit.Engines
             }
             subZones.Add((zDn, zStart, dirRows.Count - 1));
 
-            // إنشاء مقاطع الـ Sub-Main لكل نطاق قطر وربطها بـ Reducer أصلي بين الصفوف!
+            // إنشاء مقاطع الـ Sub-Main لكل نطاق قطر وربطها بـ Reducer أصلي بين الصفوف
             var subMainSegments = new List<Pipe>();
             double cursorYFt = startNode.Y + signY * startTrimFt;
-            if (signY * (rowYList[rowYList.Count - 1].MaxYFt - cursorYFt) < RevitUnitHelper.MmToFeet(140.0))
+            if (signY * (rowYList[rowYList.Count - 1].RowYFt - cursorYFt) < RevitUnitHelper.MmToFeet(140.0))
                 cursorYFt = startNode.Y;
 
             Pipe prevSubZone = null;
@@ -556,18 +547,16 @@ namespace MepAutoBim.Revit.Engines
             {
                 var zn = subZones[z];
                 bool isLastZ = (z == subZones.Count - 1);
-                double zoneFarYFt = rowYList[zn.EndRow].MaxYFt;
+                double zoneFarYFt = rowYList[zn.EndRow].RowYFt;
                 double segEndYFt = zoneFarYFt;
 
                 if (!isLastZ)
                 {
-                    double nextRowNearYFt = signY > 0
-                        ? Math.Min(rowYList[zn.EndRow + 1].RightYFt, rowYList[zn.EndRow + 1].LeftYFt)
-                        : Math.Max(rowYList[zn.EndRow + 1].RightYFt, rowYList[zn.EndRow + 1].LeftYFt);
-                    double gapRows = Math.Abs(nextRowNearYFt - zoneFarYFt);
+                    double nextRowYFt = rowYList[zn.EndRow + 1].RowYFt;
+                    double gapRows = Math.Abs(nextRowYFt - zoneFarYFt);
                     segEndYFt = gapRows > RevitUnitHelper.MmToFeet(700.0)
                         ? (zoneFarYFt + signY * subTransPadFt)
-                        : ((zoneFarYFt + nextRowNearYFt) * 0.5);
+                        : ((zoneFarYFt + nextRowYFt) * 0.5);
                 }
 
                 double segStartYFt = cursorYFt;
@@ -598,7 +587,9 @@ namespace MepAutoBim.Revit.Engines
             if (subMainSegments.Count == 0) return null;
             doc.Regenerate();
 
-            // 2) لكل صف: بناء فرع اليمين وفرع الشمال وربط كل منهما بـ Tee حقيقي مضمون عبر BreakPipeAndConnectTeeInList!
+            // 2) لكل صف:
+            //    • يمين + شمال معاً -> 4-Way Cross (4y) حقيقي في الصفوف الوسطى، أو Bullhead Tee نظيف في آخر صف (بدون أي كيعان أو لف ودوران!)
+            //    • جهة واحدة فقط -> Tee نظيف في الصفوف الوسطى، أو Elbow 90° في آخر صف!
             for (int r = 0; r < dirRows.Count; r++)
             {
                 var row = dirRows[r];
@@ -607,38 +598,82 @@ namespace MepAutoBim.Revit.Engines
 
                 bool hasR = rightHeads.Count > 0;
                 bool hasL = leftHeads.Count > 0;
+                double rowYFt = rowYList[r].RowYFt;
+                XYZ jNode = new XYZ(subXFt, rowYFt, netZFt);
 
-                double rightYFt = rowYList[r].RightYFt;
-                double leftTeeYFt = rowYList[r].LeftYFt;
-                double leftHeadsYFt = hasL ? leftHeads.Average(p0 => p0.TopConnectXyz.Y) : rightYFt;
-
-                if (hasR)
+                if (hasR && hasL)
                 {
-                    XYZ rNode = new XYZ(subXFt, rightYFt, netZFt);
+                    // بناء فرع اليمين (مرة واحدة) وفرع الشمال (مرة واحدة) على نفس الخط المستقيم rowYFt تماماً!
                     Pipe rightBr = BuildConnectedBranchSide(
-                        doc, lvl, sysTypeId, pipeTypeId, rNode, rightYFt, +1.0, rightHeads, maxBranchDn, runTag, report, ref farthestPt);
-                    if (rightBr != null)
+                        doc, lvl, sysTypeId, pipeTypeId, jNode, rowYFt, +1.0, rightHeads, maxBranchDn, runTag, report, ref farthestPt);
+                    Pipe leftBr = BuildConnectedBranchSide(
+                        doc, lvl, sysTypeId, pipeTypeId, jNode, rowYFt, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt);
+
+                    if (rightBr != null && leftBr != null)
                     {
                         doc.Regenerate();
-                        if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, subMainSegments, rightBr, rNode, out bool asElbow))
+                        if (OrthogonalRouterHelper.BreakPipeAndConnectCrossInList(doc, subMainSegments, rightBr, leftBr, jNode, out bool asBullheadTee))
                         {
-                            if (asElbow) report.ElbowsCreated++;
+                            if (asBullheadTee) report.TeesCreated++;
+                            else report.CrossesCreated++;
+                        }
+                        else
+                        {
+                            // خطة أمان لو رفضت فاميلي المشروع Cross لأقطار غير متساوية: نربط اليمين بـ Tee والشمال بـ Tap نظيف بدون رسم أي مواسير مكررة!
+                            if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, subMainSegments, rightBr, jNode, out bool asElbR))
+                            {
+                                if (asElbR) report.ElbowsCreated++;
+                                else report.TeesCreated++;
+                            }
+                            doc.Regenerate();
+                            Pipe nearHost = OrthogonalRouterHelper.FindSegmentContainingPoint(subMainSegments, jNode, out _);
+                            if (nearHost != null && MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, nearHost, leftBr, jNode))
+                                report.TeesCreated++;
+                        }
+                    }
+                    else if (rightBr != null)
+                    {
+                        doc.Regenerate();
+                        if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, subMainSegments, rightBr, jNode, out bool asElb))
+                        {
+                            if (asElb) report.ElbowsCreated++;
+                            else report.TeesCreated++;
+                        }
+                    }
+                    else if (leftBr != null)
+                    {
+                        doc.Regenerate();
+                        if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, subMainSegments, leftBr, jNode, out bool asElb))
+                        {
+                            if (asElb) report.ElbowsCreated++;
                             else report.TeesCreated++;
                         }
                     }
                 }
-
-                if (hasL)
+                else if (hasR)
                 {
-                    XYZ lNode = new XYZ(subXFt, leftTeeYFt, netZFt);
+                    Pipe rightBr = BuildConnectedBranchSide(
+                        doc, lvl, sysTypeId, pipeTypeId, jNode, rowYFt, +1.0, rightHeads, maxBranchDn, runTag, report, ref farthestPt);
+                    if (rightBr != null)
+                    {
+                        doc.Regenerate();
+                        if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, subMainSegments, rightBr, jNode, out bool asElb))
+                        {
+                            if (asElb) report.ElbowsCreated++;
+                            else report.TeesCreated++;
+                        }
+                    }
+                }
+                else if (hasL)
+                {
                     Pipe leftBr = BuildConnectedBranchSide(
-                        doc, lvl, sysTypeId, pipeTypeId, lNode, leftHeadsYFt, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt);
+                        doc, lvl, sysTypeId, pipeTypeId, jNode, rowYFt, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt);
                     if (leftBr != null)
                     {
                         doc.Regenerate();
-                        if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, subMainSegments, leftBr, lNode, out bool asElbow))
+                        if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, subMainSegments, leftBr, jNode, out bool asElb))
                         {
-                            if (asElbow) report.ElbowsCreated++;
+                            if (asElb) report.ElbowsCreated++;
                             else report.TeesCreated++;
                         }
                     }

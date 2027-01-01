@@ -1806,6 +1806,155 @@ namespace MepAutoBim.Revit.Mapping
             catch { }
         }
 
+        public const string BuiltInPipeCrossFamilyName = "MepAutoBim_Pipe_Cross_v8";
+
+        public static string GetBuiltInPipeCrossRfaPath() =>
+            Path.Combine(FamiliesCacheFolder, BuiltInPipeCrossFamilyName + ".rfa");
+
+        /// <summary>
+        /// Prebuilds a native Revit Pipe Fitting 4-Way Cross family (MepAutoBim_Pipe_Cross_v8.rfa)
+        /// with BuiltInCategory.OST_PipeFitting, PartType.Cross, and 4 real Pipe Connectors (+Y, -Y, +X, -X)
+        /// so 4-Way Cross fittings work 100% reliably even on Revit templates without a Cross family!
+        /// </summary>
+        public static void PrebuildPipeCrossFittingRfa(RevitAppServices app)
+        {
+            if (app == null) return;
+            try
+            {
+                Directory.CreateDirectory(FamiliesCacheFolder);
+                string outPath = GetBuiltInPipeCrossRfaPath();
+                if (File.Exists(outPath) && new FileInfo(outPath).Length > 10000) return;
+
+                string baseRft = LocateBestFamilyTemplate(app);
+                if (string.IsNullOrEmpty(baseRft)) return;
+
+                Document famDoc = null;
+                try
+                {
+                    famDoc = app.NewFamilyDocument(baseRft);
+                    if (famDoc == null) return;
+
+                    using (var tx = new Transaction(famDoc, "Build Native 4-Way Pipe Cross Fitting"))
+                    {
+                        tx.Start();
+                        try
+                        {
+                            Category cat = famDoc.Settings.Categories.get_Item(BuiltInCategory.OST_PipeFitting);
+                            if (cat != null) famDoc.OwnerFamily.FamilyCategory = cat;
+                        }
+                        catch { }
+
+                        try
+                        {
+                            Parameter ptParam = famDoc.OwnerFamily.get_Parameter(BuiltInParameter.FAMILY_CONTENT_PART_TYPE);
+                            if (ptParam != null && !ptParam.IsReadOnly)
+                                ptParam.Set((int)PartType.Cross);
+                        }
+                        catch { }
+
+                        // Build symmetric 4-way cross body: Main barrel along Y (-65..+65mm), Branch barrel along X (-65..+65mm)
+                        double halfLenFt = RevitUnitHelper.MmToFeet(65.0);
+                        double mainRadFt = RevitUnitHelper.MmToFeet(32.0);
+                        double brRadFt = RevitUnitHelper.MmToFeet(20.0);
+
+                        // Main cylinder along Y (-halfLenFt .. +halfLenFt)
+                        Extrusion mainCyl = CreateAxisCylinder(famDoc, XYZ.BasisY, new XYZ(0, -halfLenFt, 0), mainRadFt, halfLenFt * 2.0);
+                        // Branch cylinder along X (-halfLenFt .. +halfLenFt)
+                        Extrusion brCyl = CreateAxisCylinder(famDoc, XYZ.BasisX, new XYZ(-halfLenFt, 0, 0), brRadFt, halfLenFt * 2.0);
+
+                        try
+                        {
+                            famDoc.Regenerate();
+                            Reference rMainNegY = FindPlanarFaceRef(mainCyl, -XYZ.BasisY);
+                            Reference rMainPosY = FindPlanarFaceRef(mainCyl, XYZ.BasisY);
+                            Reference rBrPosX = FindPlanarFaceRef(brCyl, XYZ.BasisX);
+                            Reference rBrNegX = FindPlanarFaceRef(brCyl, -XYZ.BasisX);
+
+                            ConnectorElement c1 = rMainNegY != null ? ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.Fitting, rMainNegY) : null;
+                            ConnectorElement c2 = rMainPosY != null ? ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.Fitting, rMainPosY) : null;
+                            ConnectorElement c3 = rBrPosX != null ? ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.Fitting, rBrPosX) : null;
+                            ConnectorElement c4 = rBrNegX != null ? ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.Fitting, rBrNegX) : null;
+
+                            // Bind parametric Nominal Radius parameters across Revit 2020-2027 via reflection-safe FamilyManager
+                            FamilyParameter fpMainR = TryAddLengthFamilyParam(famDoc, "Nominal Radius Main", mainRadFt);
+                            FamilyParameter fpBrR = TryAddLengthFamilyParam(famDoc, "Nominal Radius Branch", brRadFt);
+
+                            if (c1 != null)
+                            {
+                                c1.AssignAsPrimary();
+                                SetAndAssociateRadius(famDoc, c1, mainRadFt, fpMainR);
+                            }
+                            if (c2 != null) SetAndAssociateRadius(famDoc, c2, mainRadFt, fpMainR);
+                            if (c3 != null) SetAndAssociateRadius(famDoc, c3, brRadFt, fpBrR);
+                            if (c4 != null) SetAndAssociateRadius(famDoc, c4, brRadFt, fpBrR);
+
+                            try { if (c1 != null && c2 != null) c1.SetLinkedConnectorElement(c2); } catch { }
+                            try { if (c3 != null && c4 != null) c3.SetLinkedConnectorElement(c4); } catch { }
+                        }
+                        catch { }
+
+                        tx.Commit();
+                    }
+
+                    famDoc.SaveAs(outPath, new SaveAsOptions { OverwriteExistingFile = true });
+                    famDoc.Close(false);
+                    famDoc = null;
+                }
+                catch
+                {
+                    try { famDoc?.Close(false); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static Extrusion CreateAxisCylinder(Document famDoc, XYZ axisNormal, XYZ originPt, double radFt, double lenFt)
+        {
+            Plane pl = Plane.CreateByNormalAndOrigin(axisNormal, originPt);
+            SketchPlane sp = SketchPlane.Create(famDoc, pl);
+            XYZ u = pl.XVec.Normalize();
+            XYZ v = pl.YVec.Normalize();
+            XYZ p0 = originPt + u * radFt;
+            XYZ p1 = originPt - u * radFt;
+            XYZ pTop = originPt + v * radFt;
+            XYZ pBot = originPt - v * radFt;
+            var arr = new CurveArray();
+            arr.Append(Arc.Create(p0, p1, pTop));
+            arr.Append(Arc.Create(p1, p0, pBot));
+            var loops = new CurveArrArray();
+            loops.Append(arr);
+            return famDoc.FamilyCreate.NewExtrusion(true, loops, sp, Math.Max(0.01, lenFt));
+        }
+
+        private static FamilyParameter TryAddLengthFamilyParam(Document famDoc, string name, double defaultValFt)
+        {
+            try
+            {
+                FamilyManager fm = famDoc.FamilyManager;
+                FamilyParameter fp = null;
+#if REVIT2022_OR_GREATER
+                fp = fm.AddParameter(name, GroupTypeId.Geometry, SpecTypeId.Length, true);
+#else
+                fp = fm.AddParameter(name, BuiltInParameterGroup.PG_GEOMETRY, ParameterType.Length, true);
+#endif
+                if (fp != null) fm.Set(fp, defaultValFt);
+                return fp;
+            }
+            catch { return null; }
+        }
+
+        private static void SetAndAssociateRadius(Document famDoc, ConnectorElement c, double valFt, FamilyParameter fp)
+        {
+            try
+            {
+                Parameter pRad = c.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                if (pRad != null && !pRad.IsReadOnly) pRad.Set(valFt);
+                if (pRad != null && fp != null && famDoc.FamilyManager.CanElementParameterBeAssociated(pRad))
+                    famDoc.FamilyManager.AssociateElementParameterToFamilyParameter(pRad, fp);
+            }
+            catch { }
+        }
+
         private static string FindOfficialAutodeskLibraryRfa(RevitAppServices app, string[] globs)
         {
             if (globs == null || globs.Length == 0) return "";

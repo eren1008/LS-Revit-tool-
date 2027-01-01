@@ -413,7 +413,7 @@ namespace MepAutoBim.Revit.Engines
                     double flZMm = fp.ElevationM * 1000.0;
                     double avgCeilH = flRooms.Count > 0 ? flRooms.Average(r0 => r0.CeilingHeightMm) : 3000.0;
                     double supZFt = RevitUnitHelper.MmToFeet(flZMm + avgCeilH + 620.0);
-                    double retZFt = supZFt + RevitUnitHelper.MmToFeet(240.0);
+                    double retZFt = supZFt + RevitUnitHelper.MmToFeet(Math.Max(420.0, opts.MaxDuctHeightMm + 80.0));
 
                     var flSupTerms = new List<PlacedAirTerminalNode>();
                     var flRetTerms = new List<PlacedAirTerminalNode>();
@@ -462,7 +462,7 @@ namespace MepAutoBim.Revit.Engines
                         {
                             int retCnt = Math.Max(1, (int)Math.Ceiling(roomCfm / 560.0));
                             double retCfmEach = roomCfm / retCnt;
-                            var retPts = AutoHvacAndSmoke3DEngine.ComputeStaggeredCeilingReturnPoints(rm, grid.Points, retCnt);
+                            var retPts = AutoHvacAndSmoke3DEngine.ComputeStaggeredCeilingReturnPoints(rm, grid.Points, retCnt, levelCols);
                             foreach (var rpt in retPts)
                             {
                                 XYZ rXyz = new XYZ(RevitUnitHelper.MmToFeet(rpt.X), RevitUnitHelper.MmToFeet(rpt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
@@ -544,7 +544,7 @@ namespace MepAutoBim.Revit.Engines
                         AutoHvacAndSmoke3DEngine.BuildConnectedThreeLevelDuctTree(
                             doc, flView, lvl, ductType, retSys.Id, flexType,
                             retAnchor, retZFt, flRetTerms, fireWalls, placedFsdPtsMm,
-                            profile, flTreeOpts, isSmoke: false, $"{fp.LevelName}-{ahu.AhuTag}-RET", subReportAccum);
+                            profile, flTreeOpts, isSmoke: false, $"{fp.LevelName}-{ahu.AhuTag}-RET", subReportAccum, subMainXOffsetMm: 950.0);
                     }
                     else if (opts.ReturnMode == HvacReturnMode.LowReturnDucted && flLowRetNodes.Count > 0 && retSys != null)
                     {
@@ -684,7 +684,7 @@ namespace MepAutoBim.Revit.Engines
 
                     // Matched Return Grilles (Free Ceiling Return)
                     int retCnt = Math.Max(unitGroups.Count, (int)Math.Ceiling(roomCfm / 620.0));
-                    var retPts = AutoHvacAndSmoke3DEngine.ComputeStaggeredCeilingReturnPoints(rm, supGrid.Points, retCnt);
+                    var retPts = AutoHvacAndSmoke3DEngine.ComputeStaggeredCeilingReturnPoints(rm, supGrid.Points, retCnt, levelCols);
                     int rmRetPlaced = 0;
                     foreach (var rpt in retPts)
                     {
@@ -822,7 +822,7 @@ namespace MepAutoBim.Revit.Engines
 
                     // Matched Return Grilles (Free Ceiling Return for Ducted Split)
                     int retCnt = Math.Max(unitGroups.Count, (int)Math.Ceiling(roomCfm / 620.0));
-                    var retPts = AutoHvacAndSmoke3DEngine.ComputeStaggeredCeilingReturnPoints(rm, supGrid.Points, retCnt);
+                    var retPts = AutoHvacAndSmoke3DEngine.ComputeStaggeredCeilingReturnPoints(rm, supGrid.Points, retCnt, levelCols);
                     int rmRetPlaced = 0;
                     foreach (var rpt in retPts)
                     {

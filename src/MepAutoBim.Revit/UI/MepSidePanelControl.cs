@@ -439,6 +439,7 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.PendentSprinkler, StandardMepFamilyKind.FireHoseCabinet,
                             StandardMepFamilyKind.ZoneControlValve, StandardMepFamilyKind.TestDrainValve,
                             StandardMepFamilyKind.PressureReducingValve, StandardMepFamilyKind.FireExtinguisher);
+                        BuiltInStandardFamilyEngine.PrebuildPipeCrossFittingRfa(app.Application);
 
                         XYZ riserPt = uidoc.Selection.PickPoint("Pick Fire Riser Location");
                         bool runFailed = false;

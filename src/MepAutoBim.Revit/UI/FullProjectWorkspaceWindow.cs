@@ -609,6 +609,7 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.GasDischargeNozzle, StandardMepFamilyKind.GasReleasingPanel,
                             StandardMepFamilyKind.ManualReleaseAbort, StandardMepFamilyKind.SmokeDetector,
                             StandardMepFamilyKind.HeatDetector, StandardMepFamilyKind.HornStrobeSiren);
+                        BuiltInStandardFamilyEngine.PrebuildPipeCrossFittingRfa(app.Application);
 
                         XYZ pickedRiser = autoRiser
                             ? null

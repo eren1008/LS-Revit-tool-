@@ -234,7 +234,24 @@ namespace MepAutoBim.Revit.Helpers
                 Connector c3 = GetUnusedConnectorNearest(branchA, nodePt);
                 Connector c4 = GetUnusedConnectorNearest(branchB, nodePt);
                 if (c1 == null || c2 == null || c3 == null || c4 == null) return false;
-                doc.Create.NewCrossFitting(c1, c2, c3, c4);
+
+                // Ensure c1/c2 are collinear (main line) and c3/c4 are collinear (branch line) as strictly required by Revit NewCrossFitting!
+                XYZ d1 = c1.CoordinateSystem.BasisZ;
+                XYZ d2 = c2.CoordinateSystem.BasisZ;
+                XYZ d3 = c3.CoordinateSystem.BasisZ;
+                XYZ d4 = c4.CoordinateSystem.BasisZ;
+
+                double dot12 = Math.Abs(d1.DotProduct(d2));
+                double dot13 = Math.Abs(d1.DotProduct(d3));
+                double dot14 = Math.Abs(d1.DotProduct(d4));
+
+                if (dot12 >= dot13 && dot12 >= dot14)
+                    doc.Create.NewCrossFitting(c1, c2, c3, c4);
+                else if (dot13 >= dot12 && dot13 >= dot14)
+                    doc.Create.NewCrossFitting(c1, c3, c2, c4);
+                else
+                    doc.Create.NewCrossFitting(c1, c4, c2, c3);
+
                 return true;
             }
             catch { return false; }
@@ -260,6 +277,13 @@ namespace MepAutoBim.Revit.Helpers
         /// </summary>
         public static bool TryConnectTakeoffAt(Document doc, MEPCurve mainCurve, MEPCurve branchCurve, XYZ junctionPt)
         {
+            return TryConnectTakeoffAtWithInstance(doc, mainCurve, branchCurve, junctionPt, out _);
+        }
+
+        public static bool TryConnectTakeoffAtWithInstance(
+            Document doc, MEPCurve mainCurve, MEPCurve branchCurve, XYZ junctionPt, out FamilyInstance createdTakeoff)
+        {
+            createdTakeoff = null;
             if (doc == null || mainCurve == null || branchCurve == null) return false;
             try
             {
@@ -278,7 +302,6 @@ namespace MepAutoBim.Revit.Helpers
                 XYZ proj = mainLc.Curve.Project(cBr.Origin)?.XYZPoint;
                 if (proj == null) return false;
 
-                // Ensure projection falls strictly INSIDE the main duct body (never off the end or inside an adjacent reducer!)
                 double tFromStart = mainDir.DotProduct(proj - m0);
                 double brWidthFt = RevitUnitHelper.MmToFeet(150.0);
                 Parameter pBw = branchCurve.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM)
@@ -288,16 +311,15 @@ namespace MepAutoBim.Revit.Helpers
                 double edgeMarginFt = Math.Min(mainLen * 0.28, (brWidthFt * 0.5) + RevitUnitHelper.MmToFeet(35.0));
                 if (tFromStart < edgeMarginFt || tFromStart > (mainLen - edgeMarginFt))
                 {
-                    // Too close to end of main duct -> NEVER create an invalid Tap; try Elbow instead!
                     return TryConnectElbowAt(doc, mainCurve, branchCurve, proj);
                 }
 
-                // Ensure branch is actually outside/approaching main duct cleanly (not overlapping opposite side)
                 double perpDist = cBr.Origin.DistanceTo(proj);
                 if (perpDist > RevitUnitHelper.MmToFeet(950.0)) return false;
 
                 FamilyInstance fi = doc.Create.NewTakeoffFitting(cBr, mainCurve);
                 if (fi == null) return false;
+                createdTakeoff = fi;
 
                 if (branchCurve is Duct)
                     ApplySmacnaTakeoffLengthAndBevel(fi, branchCurve);
@@ -335,8 +357,26 @@ namespace MepAutoBim.Revit.Helpers
             }
             catch { }
 
-            bool ok = TryConnectTakeoffAt(doc, parentDuct, branchDuct, junctionPt);
+            FamilyInstance nativeTakeoffFi = null;
+            bool ok = TryConnectTakeoffAtWithInstance(doc, parentDuct, branchDuct, junctionPt, out nativeTakeoffFi);
             if (!ok) return false;
+
+            // If Revit inserted a native beveled takeoff, ensure it is NOT flipped downstream!
+            if (projectHasNativeBevel && nativeTakeoffFi != null)
+            {
+                try
+                {
+                    XYZ upstreamDir = -mainFlowDir;
+                    XYZ facing = nativeTakeoffFi.FacingOrientation;
+                    XYZ hand = nativeTakeoffFi.HandOrientation;
+                    // On rectangular takeoffs, the axis parallel to the main duct is either Hand or Facing; align it with upstreamDir!
+                    if (Math.Abs(hand.DotProduct(mainFlowDir)) > 0.7 && hand.DotProduct(upstreamDir) < -0.5 && nativeTakeoffFi.CanFlipHand)
+                        nativeTakeoffFi.flipHand();
+                    else if (Math.Abs(facing.DotProduct(mainFlowDir)) > 0.7 && facing.DotProduct(upstreamDir) < -0.5 && nativeTakeoffFi.CanFlipFacing)
+                        nativeTakeoffFi.flipFacing();
+                }
+                catch { }
+            }
 
             // Place our flush upstream-facing 45° Beveled Shoe ONLY when native Take-Off succeeded and template lacks native bevel!
             if (!projectHasNativeBevel && lvl != null)
@@ -760,7 +800,10 @@ namespace MepAutoBim.Revit.Helpers
                 AutoSheetAndViewManager.StampElementRunTag(stub, runTag, $"Rigid Sub-Branch {stubW:0}x{stubH:0} (Short Flex Guard)");
 
                 doc.Regenerate();
-                TryConnectTakeoffAt(doc, parentDuct, stub, projOnParent);
+                Level stubLvl = doc.GetElement(levelId) as Level;
+                DuctType pDt = doc.GetElement(parentDuct.GetTypeId()) as DuctType;
+                bool hasNativeBevel = EnsureBeveledTakeoffIfAvailable(doc, pDt);
+                TryConnectTakeoffWith45Bevel(doc, stubLvl, parentDuct, stub, projOnParent, stubW, stubH, hasNativeBevel, runTag);
                 return stub;
             }
             catch { return null; }
@@ -838,9 +881,27 @@ namespace MepAutoBim.Revit.Helpers
                     .ToList();
                 PrependAllSizeRules(rpm, RoutingPreferenceRuleGroupType.Transitions, transCands, "MEP AUTO BIM All-Size Transition");
 
-                // 5) التأكد أن قواعد المواسير (Segments) تغطي كل الأقطار (1" حتى 12") بدون حد أدنى يعطّل DN25!
+                // 5) 4-Way Pipe Cross (4y) لكل الأقطار (1" حتى 12"): البحث بالمشروع -> مكتبة Autodesk على القرص -> الفاميلي المدمجة v8!
+                var crossCands = allPipeFittings
+                    .Where(fs =>
+                        fs.FamilyName.IndexOf("cross", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        fs.FamilyName.IndexOf("sanitary", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        fs.FamilyName.IndexOf("dwv", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        fs.FamilyName.IndexOf("wye", StringComparison.OrdinalIgnoreCase) < 0)
+                    .OrderBy(fs => ScorePipeFittingForAllSizes(fs.FamilyName))
+                    .ToList();
+
+                if (crossCands.Count == 0)
+                {
+                    FamilySymbol loadedCross = LoadOfficialOrBuiltInPipeCrossSymbol(doc);
+                    if (loadedCross != null) crossCands.Add(loadedCross);
+                }
+                PrependAllSizeRules(rpm, RoutingPreferenceRuleGroupType.Crosses, crossCands, "MEP AUTO BIM All-Size 4-Way Cross");
+
+                // 6) التأكد أن قواعد المواسير والقطع (بما فيها Crosses) تغطي كل الأقطار (1" حتى 12")!
                 EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Segments);
                 EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Junctions);
+                EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Crosses);
                 EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Elbows);
                 EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Transitions);
             }
@@ -885,12 +946,14 @@ namespace MepAutoBim.Revit.Helpers
             int insertIdx = 0;
             foreach (var fs in candidates.Take(3))
             {
+                if (existingPartIds.Contains(fs.Id)) continue;
                 try
                 {
                     if (!fs.IsActive) fs.Activate();
                     var rule = new RoutingPreferenceRule(fs.Id, desc);
                     rule.AddCriterion(PrimarySizeCriterion.All());
                     rpm.AddRule(groupType, rule, insertIdx);
+                    existingPartIds.Add(fs.Id);
                     insertIdx++;
                 }
                 catch { }
@@ -1004,17 +1067,130 @@ namespace MepAutoBim.Revit.Helpers
         }
 
         /// <summary>
-        /// يبحث عن فاميلي 45° Beveled / Shoe Take-Off أولاً داخل المشروع ثم في مكتبات Autodesk Revit على القرص (2020-2027)
-        /// ويحمّلها تلقائياً ويضعها كأولوية رقم 0 في Routing Preferences للـ DuctType، ويضبط PreferredJunctionType = Tap!
+        /// Loads a real 4-Way Pipe Cross family from Autodesk Revit Libraries on disk (2020-2027),
+        /// or falls back to our native built-in MepAutoBim_Pipe_Cross_v8.rfa so 4-Way Cross ALWAYS works!
+        /// </summary>
+        private static FamilySymbol LoadOfficialOrBuiltInPipeCrossSymbol(Document doc)
+        {
+            if (doc == null) return null;
+            try
+            {
+                string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                var roots = new List<string>();
+                string curVer = doc.Application?.VersionNumber ?? "";
+                if (!string.IsNullOrEmpty(curVer))
+                    roots.Add(Path.Combine(progData, "Autodesk", $"RVT {curVer}", "Libraries"));
+
+                string[] years = { "2027", "2026", "2025", "2024", "2023", "2022", "2021", "2020" };
+                foreach (string y in years)
+                    roots.Add(Path.Combine(progData, "Autodesk", $"RVT {y}", "Libraries"));
+
+                string[] globs =
+                {
+                    "*Cross*Generic*.rfa",
+                    "*Cross*Threaded*.rfa",
+                    "*Cross*Grooved*.rfa",
+                    "*Cross*Standard*.rfa",
+                    "*Cross*Class*.rfa",
+                    "*Pipe*Cross*.rfa",
+                    "*Cross*.rfa"
+                };
+
+                foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!Directory.Exists(root)) continue;
+                    foreach (string g in globs)
+                    {
+                        try
+                        {
+                            var hits = Directory.GetFiles(root, g, SearchOption.AllDirectories)
+                                .Where(p =>
+                                {
+                                    string low = p.ToLowerInvariant();
+                                    return low.Contains("pipe") &&
+                                           !low.Contains("duct") && !low.Contains("conduit") &&
+                                           !low.Contains("tray") && !low.Contains("sanitary") &&
+                                           !low.Contains("dwv") && !low.Contains("wye");
+                                })
+                                .ToList();
+
+                            if (hits.Count > 0)
+                            {
+                                if (doc.LoadFamily(hits[0], out Family lf) && lf != null)
+                                {
+                                    ElementId sid = lf.GetFamilySymbolIds().FirstOrDefault();
+                                    if (sid != null && doc.GetElement(sid) is FamilySymbol fs)
+                                    {
+                                        if (!fs.IsActive) fs.Activate();
+                                        return fs;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+
+                // Fallback: load our built-in native OST_PipeFitting PartType.Cross family!
+                string builtInPath = Mapping.BuiltInStandardFamilyEngine.GetBuiltInPipeCrossRfaPath();
+                if (File.Exists(builtInPath))
+                {
+                    if (doc.LoadFamily(builtInPath, out Family bf) && bf != null)
+                    {
+                        ElementId sid = bf.GetFamilySymbolIds().FirstOrDefault();
+                        if (sid != null && doc.GetElement(sid) is FamilySymbol fs)
+                        {
+                            if (!fs.IsActive) fs.Activate();
+                            return fs;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static bool IsForbiddenRoundOrNonRectTakeoff(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            return n.Contains("round") || n.Contains("oval") || n.Contains("conical") ||
+                   n.Contains("spin") || n.Contains("collar") || n.Contains("spigot") ||
+                   n.Contains("saddle") || n.Contains("circular") || n.Contains("cylinder") ||
+                   n.Contains("flex") || n.Contains("tee") || n.Contains("wye") ||
+                   n.Contains("cross") || n.Contains("transition");
+        }
+
+        private static bool IsPureRectangularTakeoff(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            if (IsForbiddenRoundOrNonRectTakeoff(n)) return false;
+            bool isTakeoff = n.Contains("takeoff") || n.Contains("tap") || n.Contains("shoe") || n.Contains("entry");
+            return isTakeoff;
+        }
+
+        private static bool IsPureRectangularBeveledTakeoff(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            if (!IsPureRectangularTakeoff(n)) return false;
+            return n.Contains("bevel") || n.Contains("45") || n.Contains("shoe") || n.Contains("dovetail");
+        }
+
+        /// <summary>
+        /// Guarantees that a Rectangular DuctType ALWAYS uses a PURE RECTANGULAR-TO-RECTANGULAR Take-Off
+        /// at Rule #0 (NEVER a Round, Conical, Spin-In, or Rectangular-to-Round Takeoff!).
+        /// Returns true ONLY if a native 45° Beveled Pure-Rectangular Takeoff is active; otherwise places
+        /// a pure Rectangular Takeoff at Rule #0 and returns false so our exact upstream 45° Beveled Shoe is applied!
         /// </summary>
         public static bool EnsureBeveledTakeoffIfAvailable(Document doc, DuctType dt)
         {
             if (doc == null || dt == null || dt.RoutingPreferenceManager == null) return false;
+            if (dt.Shape != ConnectorProfileType.Rectangular) return false;
+
             try
             {
                 var rpm = dt.RoutingPreferenceManager;
 
-                // ضمان ضبط PreferredJunctionType = Tap بأمان على كل نسخ Revit 2020-2027
+                // Ensure PreferredJunctionType = Tap safely across Revit 2020-2027
                 try
                 {
                     var prop = rpm.GetType().GetProperty("PreferredJunctionType");
@@ -1026,12 +1202,37 @@ namespace MepAutoBim.Revit.Helpers
                 }
                 catch { }
 
-                FamilySymbol beveled = FindLoadedBeveledTakeoffSymbol(doc);
-
-                // إن لم تكن محمّلة بالمشروع: ابحث في مكتبات Autodesk الرسمية على الجهاز وحمّلها تلقائياً!
-                if (beveled == null)
+                // Check if Rule #0 is ALREADY a pure rectangular takeoff (avoid stacking duplicate rules!)
+                try
                 {
-                    string diskRfa = FindOfficialBeveledTakeoffRfaOnDisk(doc);
+                    if (rpm.GetNumberOfRules(RoutingPreferenceRuleGroupType.Junctions) > 0)
+                    {
+                        var r0 = rpm.GetRule(RoutingPreferenceRuleGroupType.Junctions, 0);
+                        if (r0 != null && r0.MEPPartId != null && r0.MEPPartId != ElementId.InvalidElementId)
+                        {
+                            if (doc.GetElement(r0.MEPPartId) is FamilySymbol fs0 && IsPureRectangularBeveledTakeoff(fs0.FamilyName))
+                                return true;
+                        }
+                    }
+                }
+                catch { }
+
+                var allDuctFittings = new FilteredElementCollector(doc)
+                    .OfCategory(BuiltInCategory.OST_DuctFitting)
+                    .OfClass(typeof(FamilySymbol))
+                    .Cast<FamilySymbol>()
+                    .ToList();
+
+                // 1) Look for PURE Rectangular 45° Beveled Takeoff loaded in project (NO Round / Rect-to-Round / Conical!)
+                FamilySymbol beveledRect = allDuctFittings
+                    .Where(fs => IsPureRectangularBeveledTakeoff(fs.FamilyName))
+                    .OrderByDescending(fs => fs.FamilyName.IndexOf("rect", StringComparison.OrdinalIgnoreCase) >= 0)
+                    .FirstOrDefault();
+
+                // 2) If not loaded, search Autodesk Libraries on disk strictly for PURE Rectangular Beveled Takeoff!
+                if (beveledRect == null)
+                {
+                    string diskRfa = FindOfficialPureRectBeveledTakeoffRfaOnDisk(doc);
                     if (!string.IsNullOrEmpty(diskRfa))
                     {
                         try
@@ -1039,45 +1240,66 @@ namespace MepAutoBim.Revit.Helpers
                             if (doc.LoadFamily(diskRfa, out Family loadedFam) && loadedFam != null)
                             {
                                 ElementId sid = loadedFam.GetFamilySymbolIds().FirstOrDefault();
-                                if (sid != null) beveled = doc.GetElement(sid) as FamilySymbol;
+                                if (sid != null && doc.GetElement(sid) is FamilySymbol lfs && IsPureRectangularTakeoff(lfs.FamilyName))
+                                    beveledRect = lfs;
                             }
                         }
                         catch { }
                     }
                 }
 
-                if (beveled == null) return false;
-                if (!beveled.IsActive) beveled.Activate();
+                if (beveledRect != null)
+                {
+                    if (!beveledRect.IsActive) beveledRect.Activate();
+                    PromoteRuleToTopWithoutDuplicate(rpm, RoutingPreferenceRuleGroupType.Junctions, beveledRect.Id, "MEP AUTO BIM Pure Rect 45° Take-Off");
+                    return true;
+                }
 
-                var rule = new RoutingPreferenceRule(beveled.Id, "MEP AUTO BIM 45° Beveled Take-Off");
-                rule.AddCriterion(PrimarySizeCriterion.All());
-                rpm.AddRule(RoutingPreferenceRuleGroupType.Junctions, rule, 0);
-                return true;
+                // 3) No native beveled rect takeoff -> STILL enforce a PURE RECTANGULAR (non-round) Takeoff at Rule #0
+                //    so Rectangular branches NEVER pick a Round / Conical / Spin-In takeoff!
+                FamilySymbol pureRectTap = allDuctFittings
+                    .Where(fs => IsPureRectangularTakeoff(fs.FamilyName))
+                    .OrderByDescending(fs => fs.FamilyName.IndexOf("rect", StringComparison.OrdinalIgnoreCase) >= 0)
+                    .FirstOrDefault();
+
+                if (pureRectTap != null)
+                {
+                    if (!pureRectTap.IsActive) pureRectTap.Activate();
+                    PromoteRuleToTopWithoutDuplicate(rpm, RoutingPreferenceRuleGroupType.Junctions, pureRectTap.Id, "MEP AUTO BIM Pure Rect Take-Off");
+                }
+
+                return false;
             }
             catch { return false; }
         }
 
-        private static FamilySymbol FindLoadedBeveledTakeoffSymbol(Document doc)
+        private static void PromoteRuleToTopWithoutDuplicate(
+            RoutingPreferenceManager rpm, RoutingPreferenceRuleGroupType groupType, ElementId partId, string desc)
         {
-            var fittings = new FilteredElementCollector(doc)
-                .OfCategory(BuiltInCategory.OST_DuctFitting)
-                .OfClass(typeof(FamilySymbol))
-                .Cast<FamilySymbol>()
-                .ToList();
-
-            return fittings.FirstOrDefault(fs =>
-                (fs.FamilyName.IndexOf("rect", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 fs.FamilyName.IndexOf("round", StringComparison.OrdinalIgnoreCase) < 0) &&
-                (fs.FamilyName.IndexOf("bevel", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 fs.FamilyName.IndexOf("45", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 fs.FamilyName.IndexOf("shoe", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 fs.FamilyName.IndexOf("dovetail", StringComparison.OrdinalIgnoreCase) >= 0) &&
-                (fs.FamilyName.IndexOf("tap", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 fs.FamilyName.IndexOf("takeoff", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 fs.FamilyName.IndexOf("entry", StringComparison.OrdinalIgnoreCase) >= 0));
+            try
+            {
+                int cnt = rpm.GetNumberOfRules(groupType);
+                if (cnt > 0)
+                {
+                    var first = rpm.GetRule(groupType, 0);
+                    if (first != null && first.MEPPartId == partId) return;
+                }
+                for (int i = cnt - 1; i >= 0; i--)
+                {
+                    var r = rpm.GetRule(groupType, i);
+                    if (r != null && r.MEPPartId == partId)
+                    {
+                        try { rpm.RemoveRule(groupType, i); } catch { }
+                    }
+                }
+                var newRule = new RoutingPreferenceRule(partId, desc);
+                newRule.AddCriterion(PrimarySizeCriterion.All());
+                rpm.AddRule(groupType, newRule, 0);
+            }
+            catch { }
         }
 
-        private static string FindOfficialBeveledTakeoffRfaOnDisk(Document doc)
+        private static string FindOfficialPureRectBeveledTakeoffRfaOnDisk(Document doc)
         {
             try
             {
@@ -1087,7 +1309,6 @@ namespace MepAutoBim.Revit.Helpers
                 if (!string.IsNullOrEmpty(curVer))
                     roots.Add(Path.Combine(progData, "Autodesk", $"RVT {curVer}", "Libraries"));
 
-                // البحث في كل نسخ Revit المثبّتة على الجهاز (2020-2027)
                 string[] years = { "2027", "2026", "2025", "2024", "2023", "2022", "2021", "2020" };
                 foreach (string y in years)
                     roots.Add(Path.Combine(progData, "Autodesk", $"RVT {y}", "Libraries"));
@@ -1095,11 +1316,10 @@ namespace MepAutoBim.Revit.Helpers
                 string[] globs =
                 {
                     "*Rectangular*Takeoff*Bevel*.rfa",
-                    "*Takeoff*Bevel*.rfa",
-                    "*Beveled*Takeoff*.rfa",
-                    "*Tap*Bevel*.rfa",
-                    "*Shoe*Tap*.rfa",
-                    "*Rectangular*Takeoff*45*.rfa"
+                    "*Beveled*Rectangular*Takeoff*.rfa",
+                    "*Takeoff*Bevel*Rect*.rfa",
+                    "*Rectangular*Takeoff*45*.rfa",
+                    "*Rectangular*Shoe*Tap*.rfa"
                 };
 
                 foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -1109,8 +1329,14 @@ namespace MepAutoBim.Revit.Helpers
                     {
                         try
                         {
-                            var hits = Directory.GetFiles(root, g, SearchOption.AllDirectories);
-                            if (hits.Length > 0) return hits[0];
+                            var hits = Directory.GetFiles(root, g, SearchOption.AllDirectories)
+                                .Where(p =>
+                                {
+                                    string fn = Path.GetFileNameWithoutExtension(p);
+                                    return IsPureRectangularBeveledTakeoff(fn);
+                                })
+                                .ToList();
+                            if (hits.Count > 0) return hits[0];
                         }
                         catch { }
                     }

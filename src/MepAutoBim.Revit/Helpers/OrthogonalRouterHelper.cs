@@ -196,6 +196,67 @@ namespace MepAutoBim.Revit.Helpers
             }
         }
 
+        /// <summary>
+        /// Connects TWO opposing branches (Right & Left) onto a Sub-Main pipe at the EXACT SAME junction point:
+        /// • At the END of the Sub-Main (last row): installs ONE clean Bullhead Tee (Right + Left straight across, Sub-Main entering)!
+        /// • Along the MIDDLE of the Sub-Main: splits via PlumbingUtils.BreakCurve + doc.Regenerate() and installs ONE real 4-Way Cross (4y)!
+        /// Eliminates the ugly 2-Tee + 2-Elbow Z-jog completely!
+        /// </summary>
+        public static bool BreakPipeAndConnectCrossInList(
+            Document doc,
+            List<Pipe> hostSegments,
+            Pipe branchRight,
+            Pipe branchLeft,
+            XYZ splitPt,
+            out bool connectedAsBullheadTee)
+        {
+            connectedAsBullheadTee = false;
+            if (doc == null || hostSegments == null || hostSegments.Count == 0 || branchRight == null || branchLeft == null || splitPt == null)
+                return false;
+
+            Pipe hostPipe = FindSegmentContainingPoint(hostSegments, splitPt, out XYZ proj);
+            if (hostPipe == null) return false;
+
+            try
+            {
+                LocationCurve lc = hostPipe.Location as LocationCurve;
+                if (lc == null || lc.Curve == null) return false;
+
+                XYZ p0 = lc.Curve.GetEndPoint(0);
+                XYZ p1 = lc.Curve.GetEndPoint(1);
+                double minEdgeFt = RevitUnitHelper.MmToFeet(65.0);
+
+                // Case 1: Last Row (end of Sub-Main) -> 3 pipes meet -> ONE clean Bullhead Tee (NO jog, NO elbows!)
+                if (proj.DistanceTo(p0) < minEdgeFt || proj.DistanceTo(p1) < minEdgeFt)
+                {
+                    if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, branchRight, branchLeft, hostPipe, proj))
+                    {
+                        connectedAsBullheadTee = true;
+                        return true;
+                    }
+                    return false;
+                }
+
+                // Case 2: Intermediate Row -> 4 pipes meet -> BreakCurve + ONE real 4-Way Cross (4y)!
+                ElementId newId = PlumbingUtils.BreakCurve(doc, hostPipe.Id, proj);
+                Pipe secondHalf = doc.GetElement(newId) as Pipe;
+                if (secondHalf == null) return false;
+
+                hostSegments.Add(secondHalf);
+                doc.Regenerate();
+
+                if (MepNetworkConnectivityHelper.TryConnectCrossAt(doc, hostPipe, secondHalf, branchRight, branchLeft, proj))
+                    return true;
+
+                // Safety fallback: if a specific pipe family rejected unequal-diameter Cross, try matching branch entry diameters or clean Tee
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static bool BreakPipeAndConnectTee(
             Document doc, Pipe hostPipe, Pipe branchPipe, XYZ splitPt, out Pipe splitPartB)
         {
