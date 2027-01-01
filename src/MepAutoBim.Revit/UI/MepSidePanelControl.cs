@@ -53,6 +53,8 @@ namespace MepAutoBim.Revit.UI
         private readonly TextBlock _lblStatus;
         private readonly DataGrid _dgHvacAch;
         private readonly DataGrid _dgCleanAgent;
+        private readonly DataGrid _dgFullProject;
+        private WpfComboBox _cmbFullProjRoofLevel;
 
         public MepSidePanelControl()
         {
@@ -115,6 +117,7 @@ namespace MepAutoBim.Revit.UI
 
             _dgHvacAch = BuildHvacAchGrid();
             _dgCleanAgent = BuildCleanAgentGrid();
+            _dgFullProject = BuildFullProjectMasterGrid();
 
             var mainTabs = new TabControl
             {
@@ -123,6 +126,7 @@ namespace MepAutoBim.Revit.UI
                 Margin = new Thickness(4, 5, 4, 4)
             };
 
+            mainTabs.Items.Add(MakeTab("Full Project", BuildSystemWithArchSubTab("Full Building HVAC (Chiller → Roof → Floors)", BuildFullProjectDesignContent(), MepSystemSheetKind.FullBuildingHvac)));
             mainTabs.Items.Add(MakeTab("Fire", BuildSystemWithArchSubTab("Fire Fighting 3D", BuildFireDesignContent(), MepSystemSheetKind.FireFighting)));
             mainTabs.Items.Add(MakeTab("Other Sys", BuildSystemWithArchSubTab("Gaseous Fire — CO2 / FM-200 / Novec 1230", BuildCleanAgentDesignContent(), MepSystemSheetKind.CleanAgentSuppression)));
             mainTabs.Items.Add(MakeTab("HVAC", BuildSystemWithArchSubTab("HVAC & Smoke 3D", BuildHvacDesignContent(), MepSystemSheetKind.HvacSupply, MepSystemSheetKind.SmokeExtract)));
@@ -302,6 +306,7 @@ namespace MepAutoBim.Revit.UI
                 _floors.Clear();
                 foreach (var fp in collected) _floors.Add(fp);
                 ApplyScanResultToUi(scan);
+                RefreshFullProjectRoofLevelCombo();
                 SetStatus($"Loaded {collected.Count} Floor Plan(s) and auto-scanned selected floors.");
             });
         }
@@ -372,6 +377,292 @@ namespace MepAutoBim.Revit.UI
                 sub.RebuildFloorCheckboxes();
                 sub.UpdateScanStats(scan);
             }
+        }
+
+        private void RefreshFullProjectRoofLevelCombo()
+        {
+            if (_cmbFullProjRoofLevel == null) return;
+            _cmbFullProjRoofLevel.Items.Clear();
+            _cmbFullProjRoofLevel.Items.Add("Roof Level: Auto-Detect (Roof / Topmost + 4.2m)");
+            int bestIdx = 0;
+            for (int i = 0; i < _floors.Count; i++)
+            {
+                var fl = _floors[i];
+                _cmbFullProjRoofLevel.Items.Add($"Roof Level: {fl.LevelName} ({fl.ElevationM:+0.00;-0.00;0.00} m)");
+                if (fl.LevelName.IndexOf("roof", StringComparison.OrdinalIgnoreCase) >= 0)
+                    bestIdx = i + 1;
+            }
+            _cmbFullProjRoofLevel.SelectedIndex = bestIdx;
+        }
+
+        private UIElement BuildFullProjectDesignContent()
+        {
+            var sp = new StackPanel { Margin = new Thickness(8) };
+            sp.Children.Add(MakeTitle("Full Project Coordination — Chiller → Roof Plant → Risers → Diffusers"));
+
+            // 1) Roof Level Selector
+            _cmbFullProjRoofLevel = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(_cmbFullProjRoofLevel);
+            RefreshFullProjectRoofLevelCombo();
+            sp.Children.Add(_cmbFullProjRoofLevel);
+
+            // 2) AHU & Vertical Riser Grouping Strategy
+            var cmbStrategy = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbStrategy);
+            cmbStrategy.Items.Add("AHU Strategy: Vertical Zone Risers (Left / Center / Right by Max CFM)");
+            cmbStrategy.Items.Add("AHU Strategy: Dedicated AHU per Floor (AHU-1→L1, AHU-2→L2... on Roof)");
+            cmbStrategy.SelectedIndex = 0;
+            sp.Children.Add(cmbStrategy);
+
+            // 3) Return Air Mode
+            var cmbRetMode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbRetMode);
+            cmbRetMode.Items.Add("Return Air: Ducted Ceiling Return + Vertical Return Risers (Default)");
+            cmbRetMode.Items.Add("Return Air: Low-Level Wall Return (@ 350mm) + Vertical Return Risers");
+            cmbRetMode.Items.Add("Return Air: Free Ceiling Return (No Return Ducts)");
+            cmbRetMode.SelectedIndex = 0;
+            sp.Children.Add(cmbRetMode);
+
+            // 4) Quick Batch-Assign Toolbar (Select Rooms 1-10 -> Central AHU, Rooms 11-15 -> Wall Split, Rooms 16-20 -> Ducted Split!)
+            var batchLabel = new TextBlock
+            {
+                Text = "Select rows below (Shift/Ctrl+Click) to batch-assign System or Diffuser:",
+                FontSize = 10.4,
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(175, 200, 224)),
+                Margin = new Thickness(0, 2, 0, 3)
+            };
+            sp.Children.Add(batchLabel);
+
+            Action<Action<MepRoomModel>> applyToSelectedRows = act =>
+            {
+                var targets = _dgFullProject.SelectedItems.Cast<MepRoomModel>().ToList();
+                if (targets.Count == 0) targets = _rooms.ToList();
+                foreach (var rm in targets) act(rm);
+                _dgFullProject.Items.Refresh();
+            };
+
+            var batchBar1 = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+            Func<string, WpfColor, Action, Button> mkChip = (txt, col, onClick) =>
+            {
+                var b = new Button
+                {
+                    Content = txt, Height = 22, Padding = new Thickness(7, 0, 7, 0), Margin = new Thickness(0, 0, 4, 3),
+                    FontSize = 10.2, FontWeight = FontWeights.SemiBold, Foreground = WpfBrushes.White,
+                    Background = new WpfSolidColorBrush(col), BorderThickness = new Thickness(0),
+                    Cursor = System.Windows.Input.Cursors.Hand
+                };
+                b.Click += (s, e) => onClick();
+                return b;
+            };
+
+            batchBar1.Children.Add(mkChip("Central AHU", WpfColor.FromRgb(25, 118, 175), () => applyToSelectedRows(r0 => r0.AssignedHvacSystem = RoomHvacSystemKind.CentralAHU)));
+            batchBar1.Children.Add(mkChip("Ducted Split", WpfColor.FromRgb(32, 145, 128), () => applyToSelectedRows(r0 => r0.AssignedHvacSystem = RoomHvacSystemKind.DuctedSplit)));
+            batchBar1.Children.Add(mkChip("Wall Split", WpfColor.FromRgb(160, 105, 32), () => applyToSelectedRows(r0 => r0.AssignedHvacSystem = RoomHvacSystemKind.WallSplit)));
+            batchBar1.Children.Add(mkChip("Uncond.", WpfColor.FromRgb(85, 92, 104), () => applyToSelectedRows(r0 => r0.AssignedHvacSystem = RoomHvacSystemKind.Unconditioned)));
+            batchBar1.Children.Add(mkChip("Slot", WpfColor.FromRgb(65, 95, 145), () => applyToSelectedRows(r0 => r0.AssignedDiffuserStyle = RoomDiffuserPreference.LinearSlot)));
+            batchBar1.Children.Add(mkChip("600x600", WpfColor.FromRgb(82, 82, 130), () => applyToSelectedRows(r0 => r0.AssignedDiffuserStyle = RoomDiffuserPreference.Square60x60)));
+            sp.Children.Add(batchBar1);
+
+            // 5) Master Room-by-Room Schedule Table across ALL Floors
+            sp.Children.Add(_dgFullProject);
+
+            // 6) Roof Plant & Riser Capacity Parameters
+            var pg = MakeParamGrid();
+            var txtMaxAhuCfm = MakeParamBox("40000");
+            var txtMaxChillerTr = MakeParamBox("150");
+            var txtMaxDuctedTr = MakeParamBox("10.0");
+            var txtMaxFlexM = MakeParamBox("1.5");
+            AddParamRow(pg, 0, "Max Airflow per Roof AHU (CFM | 30k-50k):", txtMaxAhuCfm);
+            AddParamRow(pg, 1, "Max Capacity per Roof Chiller (TR):", txtMaxChillerTr);
+            AddParamRow(pg, 2, "Max Tonnage per Ducted Split Unit (TR):", txtMaxDuctedTr);
+            AddParamRow(pg, 3, "Max Flex Duct Length (m | <=1.8m):", txtMaxFlexM);
+            sp.Children.Add(WrapDarkCard(pg));
+
+            var chkStandbyN1 = MakeCheck("Include N+1 Standby Chiller & Standby CHW Pump on Roof", true);
+            var chkChwPipes = MakeCheck("Build Coordinated Roof CHWS & CHWR Piping (Chiller → Pumps → AHUs)", true);
+            var chkRoofOdus = MakeCheck("Organize All Split & Ducted Outdoor Units (ODU Farm) on Roof", true);
+            var chkVcdFsd = MakeCheck("Include Inline VCDs on Branches + FSDs at Fire Walls", true);
+            var chkHtmlRep = MakeCheck("Export Full Project Coordination & BOQ Report (HTML / Print PDF)", true);
+            var chkSheet = MakeCheck("Export Dedicated Print Sheet per Floor (2D + 3D always created)", true);
+            var chkReplace = MakeCheck("Delete previous Full Project run before regenerating", false);
+            sp.Children.Add(chkStandbyN1);
+            sp.Children.Add(chkChwPipes);
+            sp.Children.Add(chkRoofOdus);
+            sp.Children.Add(chkVcdFsd);
+            sp.Children.Add(chkHtmlRep);
+            sp.Children.Add(chkSheet);
+            sp.Children.Add(chkReplace);
+
+            Func<FullProjectHvacOptions> buildOpts = () =>
+            {
+                long roofId = -1L;
+                int selRoofIdx = _cmbFullProjRoofLevel != null ? _cmbFullProjRoofLevel.SelectedIndex : 0;
+                if (selRoofIdx > 0 && (selRoofIdx - 1) < _floors.Count)
+                    roofId = _floors[selRoofIdx - 1].LevelElementId;
+
+                HvacReturnMode rm;
+                if (cmbRetMode.SelectedIndex == 1) rm = HvacReturnMode.LowReturnDucted;
+                else if (cmbRetMode.SelectedIndex == 2) rm = HvacReturnMode.FreeCeilingReturnNoDuct;
+                else rm = HvacReturnMode.CeilingReturnDucted;
+
+                return new FullProjectHvacOptions
+                {
+                    RoofLevelElementId = roofId,
+                    AhuStrategy = cmbStrategy.SelectedIndex == 1 ? FullProjectAhuStrategy.DedicatedAhuPerFloor : FullProjectAhuStrategy.VerticalZoneRisers,
+                    MaxCfmPerAhu = Math.Max(5000.0, ParsePosDouble(txtMaxAhuCfm.Text, 40000.0)),
+                    MaxTonsPerChiller = Math.Max(30.0, ParsePosDouble(txtMaxChillerTr.Text, 150.0)),
+                    MaxTrPerDuctedSplitUnit = Math.Max(2.5, ParsePosDouble(txtMaxDuctedTr.Text, 10.0)),
+                    MaxFlexLengthM = Math.Max(0.8, Math.Min(1.8, ParsePosDouble(txtMaxFlexM.Text, 1.5))),
+                    ReturnMode = rm,
+                    IncludeStandbyChillerAndPumpN1 = chkStandbyN1.IsChecked == true,
+                    BuildRoofChilledWaterPiping = chkChwPipes.IsChecked == true,
+                    PlaceOutdoorUnitsOnRoof = chkRoofOdus.IsChecked == true,
+                    PlaceVolumeControlDamper = chkVcdFsd.IsChecked == true,
+                    AutoInsertFsdAtFireWalls = chkVcdFsd.IsChecked == true,
+                    ExportHtmlReport = chkHtmlRep.IsChecked == true
+                };
+            };
+
+            sp.Children.Add(MakeBtn("🏗️ Generate Full Building HVAC (Chiller → Roof AHUs → Risers → Diffusers)", WpfColor.FromRgb(18, 128, 188), () =>
+            {
+                if (!RevitLicenseGuard.EnsureAuthorized()) return;
+                var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
+                if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check all building floors (and Roof if present) in the Arch tab first."); return; }
+
+                var opts = buildOpts();
+                bool createSheet = chkSheet.IsChecked == true;
+                bool replaceOld = chkReplace.IsChecked == true;
+                var editedRoomsSnapshot = _rooms.ToList();
+
+                SetStatus("Generating Full Building HVAC (Chillers, Pumps, CHW Piping, Roof AHUs, Vertical Risers, All Floors & ODU Farm)...");
+                RevitExternalEventDispatcher.Enqueue(
+                    "Generate Full Building Coordinated HVAC",
+                    (app, doc) =>
+                    {
+                        var uidoc = app.ActiveUIDocument;
+                        if (uidoc == null) return;
+
+                        BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
+                            StandardMepFamilyKind.SupplyDiffuser, StandardMepFamilyKind.ReturnGrille,
+                            StandardMepFamilyKind.LowReturnGrille, StandardMepFamilyKind.DuctedSplitUnit,
+                            StandardMepFamilyKind.VolumeDamperVcd, StandardMepFamilyKind.FireSmokeDamperFsd,
+                            StandardMepFamilyKind.WallSplitIndoorUnit, StandardMepFamilyKind.WallSplitOutdoorUnit,
+                            StandardMepFamilyKind.LinearSlotDiffuserPlenum,
+                            StandardMepFamilyKind.RoofChillerUnit, StandardMepFamilyKind.ChilledWaterPump,
+                            StandardMepFamilyKind.RoofAirHandlingUnit);
+                        BuiltInStandardFamilyEngine.PrebuildLinearSlotDiffuserVariants(app.Application);
+                        BuiltInStandardFamilyEngine.PrebuildBeveled45TakeoffVariants(app.Application);
+                        if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
+
+                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+
+                        DedicatedRunSession session = null;
+                        FullProjectHvacReport rep = null;
+
+                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Full Building Coordinated HVAC"))
+                        {
+                            tx.Start();
+                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
+
+                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(
+                                doc, checkedFloors, MepSystemSheetKind.FullBuildingHvac,
+                                new DedicatedOutputOptions
+                                {
+                                    CreateDedicatedFloorPlanAndTemplate = true,
+                                    CreatePerFloor3DViews = true,
+                                    CreatePrintSheet = createSheet,
+                                    IsolateFromBaseArchPlan = true,
+                                    OpenEditablePlanFirst = false,
+                                    DeletePreviousRunsOfSameSystem = replaceOld
+                                }, scan);
+
+                            rep = AutoFullProjectHvacEngine.BuildFullBuildingCoordinatedHvac(doc, checkedFloors, editedRoomsSnapshot, scan, opts, session);
+
+                            if (session != null)
+                                AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+
+                            tx.Commit();
+                        }
+
+                        // Open Full-Building Coordinated 3D View immediately if multi-floor, else first dedicated 3D/2D!
+                        if (session != null)
+                        {
+                            View targetV = (View)session.CombinedMultiFloor3DView ?? (View)session.FirstDedicated3D ?? (View)session.FirstDedicatedPlan;
+                            if (targetV != null)
+                            {
+                                try { uidoc.RequestViewChange(targetV); }
+                                catch { try { uidoc.ActiveView = targetV; } catch { } }
+                            }
+                        }
+
+                        if (rep != null)
+                        {
+                            SetStatus($"✅ Full Project ({rep.RunTag}): {rep.ActiveChillersCount}+{rep.StandbyChillersCount} Chillers ({rep.TonsPerChiller:0}TR) | {rep.RoofAhusPlaced} AHUs | {rep.VerticalRisersBuilt} Risers | {rep.RoofOutdoorUnitsPlaced} Roof ODUs | {rep.TotalBuildingTons:0.#} TR.");
+                        }
+                    },
+                    wrapInTransaction: false,
+                    onDone: null,
+                    onError: ex => SetStatus("❌ " + ex.Message));
+            }));
+
+            sp.Children.Add(MakeBtn("📊 Export Full Project Schedule Report Only (HTML / Print PDF)", WpfColor.FromRgb(40, 132, 118), () =>
+            {
+                var snap = _rooms.ToList();
+                if (snap.Count == 0) { SetStatus("⚠️ Please scan floors in the Arch tab first."); return; }
+                var previewRep = AutoFullProjectHvacEngine.BuildSchedulePreviewOnly(snap, buildOpts());
+                string path = AutoFullProjectHvacEngine.ExportFullProjectHtmlReport(previewRep, openInBrowser: true);
+                SetStatus($"✅ Full Project Schedule exported to Desktop: {System.IO.Path.GetFileName(path)}");
+            }));
+
+            sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.FullBuildingHvac));
+            return WrapScroll(sp);
+        }
+
+        private DataGrid BuildFullProjectMasterGrid()
+        {
+            var dg = new DataGrid
+            {
+                ItemsSource = _rooms,
+                AutoGenerateColumns = false,
+                CanUserAddRows = false,
+                IsReadOnly = false,
+                SelectionMode = DataGridSelectionMode.Extended,
+                Height = 220,
+                GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
+                FontSize = 10.4,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            WpfDarkThemeHelper.ApplyDarkDataGridTheme(dg);
+            var txtStyle = WpfDarkThemeHelper.CreateDarkTextElementStyle();
+            var editStyle = WpfDarkThemeHelper.CreateDarkEditingTextBoxStyle();
+
+            dg.Columns.Add(new DataGridTextColumn { Header = "Flr", Binding = new System.Windows.Data.Binding("LevelName"), Width = 34, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star), IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn
+            {
+                Header = "System",
+                ItemsSource = Enum.GetValues(typeof(RoomHvacSystemKind)),
+                SelectedItemBinding = new System.Windows.Data.Binding("AssignedHvacSystem") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged },
+                Width = 76
+            });
+            dg.Columns.Add(new DataGridTextColumn { Header = "TR", Binding = new System.Windows.Data.Binding("SuggestedTr") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 34, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "CFM", Binding = new System.Windows.Data.Binding("CalculatedCfm") { StringFormat = "0" }, Width = 42, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn
+            {
+                Header = "Diffuser",
+                ItemsSource = Enum.GetValues(typeof(RoomDiffuserPreference)),
+                SelectedItemBinding = new System.Windows.Data.Binding("AssignedDiffuserStyle") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged },
+                Width = 66
+            });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Qty", Binding = new System.Windows.Data.Binding("EstimatedDiffuserCount"), Width = 28, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn
+            {
+                Header = "Zone",
+                ItemsSource = Enum.GetValues(typeof(BuildingRiserZoneKind)),
+                SelectedItemBinding = new System.Windows.Data.Binding("AssignedRiserZone") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged },
+                Width = 56
+            });
+            return dg;
         }
 
         private UIElement BuildFireDesignContent()

@@ -509,6 +509,53 @@ namespace MepAutoBim.Core.Calculators
         /// تقسيم الحمل التبريدي لوحدات الاسبليت الجداري العادي بحد أقصى 3.0 طن لكل وحدة!
         /// إذا زاد الحمل عن 3 طن يوزعه تلقائياً على وحدتين أو أكثر (مثال: 4.5 طن → 2 وحدة × 2.5 طن)
         /// </summary>
+        /// <summary>
+        /// Standard ASHRAE Chilled Water Flow Rate: 2.4 GPM per Cooling Ton (10°F Delta-T, e.g. 44°F/54°F)
+        /// </summary>
+        public static double GetChilledWaterGpm(double coolingTons) => Math.Max(0.0, coolingTons) * 2.4;
+
+        /// <summary>
+        /// ASHRAE Chilled Water Pipe Sizing (Velocity <= 2.4 m/s, Head Loss <= 400 Pa/m) from DN25 to DN250
+        /// </summary>
+        public static double GetChilledWaterPipeDnMm(double gpm)
+        {
+            if (gpm <= 18.0) return 25.0;
+            if (gpm <= 34.0) return 32.0;
+            if (gpm <= 52.0) return 40.0;
+            if (gpm <= 95.0) return 50.0;
+            if (gpm <= 160.0) return 65.0;
+            if (gpm <= 280.0) return 80.0;
+            if (gpm <= 580.0) return 100.0;
+            if (gpm <= 1050.0) return 125.0;
+            if (gpm <= 1650.0) return 150.0;
+            if (gpm <= 3200.0) return 200.0;
+            return 250.0;
+        }
+
+        /// <summary>
+        /// Sizes the Central Roof Chiller Plant (Active Chillers + Optional N+1 Standby Chiller)
+        /// </summary>
+        public static void SizeChillerPlant(
+            double totalAhuCoolingTons,
+            double maxTonsPerChiller,
+            bool includeStandbyN1,
+            out int activeChillers,
+            out int standbyChillers,
+            out double tonsPerChiller)
+        {
+            double cap = Math.Max(30.0, maxTonsPerChiller);
+            double designTons = Math.Max(15.0, totalAhuCoolingTons * 1.10); // +10% plant piping & diversity margin
+            activeChillers = Math.Max(1, (int)Math.Ceiling(designTons / cap));
+            double rawEach = designTons / activeChillers;
+            double[] stdChillers = { 30, 40, 50, 60, 75, 90, 100, 120, 150, 175, 200, 250, 300, 350, 400 };
+            tonsPerChiller = Math.Ceiling(rawEach / 25.0) * 25.0;
+            foreach (double st in stdChillers)
+            {
+                if (rawEach <= st) { tonsPerChiller = st; break; }
+            }
+            standbyChillers = includeStandbyN1 ? 1 : 0;
+        }
+
         public static void SplitWallAcLoad(double totalTr, double maxTrPerUnit, out int unitCount, out double trPerUnit)
         {
             double cap = Math.Max(1.0, maxTrPerUnit);

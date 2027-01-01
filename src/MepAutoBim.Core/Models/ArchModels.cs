@@ -27,8 +27,38 @@ namespace MepAutoBim.Core.Models
     {
         WaterSprinklers = 0, // رشاشات مياه عادية (NFPA 13)
         CO2 = 1,             // غاز ثاني أكسيد الكربون CO2 (NFPA 12 — غرف الكهرباء والمولدات)
-        FM200 = 2,           // غاز FM-200 / HFC-227ea (NFPA 2001 — غرف السيرفرات والاتصالات)
-        Novec1230 = 3        // غاز Novec 1230 / FK-5-1-12 (NFPA 2001 — غرف التحكم والمعدات الحساسة)
+        FM200 = 2,           // FM-200 / HFC-227ea (NFPA 2001)
+        Novec1230 = 3        // Novec 1230 / FK-5-1-12 (NFPA 2001)
+    }
+
+    public enum RoomHvacSystemKind
+    {
+        CentralAHU = 0,     // Served by Roof Air Handling Unit + Vertical Riser + Chiller Plant
+        DuctedSplit = 1,    // Room Ducted Split FCU + Supply/Return Diffusers + Roof ODU
+        WallSplit = 2,      // Wall-Mounted Split AC (Max 3.0 TR/unit) + Roof ODU
+        Unconditioned = 3   // No Cooling (Stairs / Toilets / Shafts / Parking)
+    }
+
+    public enum RoomDiffuserPreference
+    {
+        LinearSlot = 0,     // Multi-size Linear Slot Diffuser + Side Plenum Box
+        Square60x60 = 1,    // 600x600 mm Square Ceiling Diffuser
+        None = 2            // N/A (Wall Split or Unconditioned)
+    }
+
+    public enum BuildingRiserZoneKind
+    {
+        Auto = 0,           // Auto-cluster vertically (Left / Center / Right or Per-Floor)
+        Left = 1,           // Pin room to Left Vertical Riser Shaft
+        Center = 2,         // Pin room to Center Vertical Riser Shaft
+        Right = 3,          // Pin room to Right Vertical Riser Shaft
+        DedicatedFloor = 4  // Pin room to Dedicated Per-Floor AHU Riser
+    }
+
+    public enum FullProjectAhuStrategy
+    {
+        VerticalZoneRisers = 0,  // Cluster across floors (Left / Center / Right) capped by Max CFM/AHU (30k/40k/50k)
+        DedicatedAhuPerFloor = 1 // One dedicated AHU on Roof per Floor (AHU-1 -> L1, AHU-2 -> L2, ...)
     }
 
     public enum WallRoleKind
@@ -267,6 +297,9 @@ namespace MepAutoBim.Core.Models
         private bool _userEditedUnitCount = false;
         private SuppressionSystemKind _suppressionAgent = SuppressionSystemKind.WaterSprinklers;
         private double _customRoomHeightM = 3.0;
+        private RoomHvacSystemKind _assignedHvacSystem = RoomHvacSystemKind.CentralAHU;
+        private RoomDiffuserPreference _assignedDiffuserStyle = RoomDiffuserPreference.LinearSlot;
+        private BuildingRiserZoneKind _assignedRiserZone = BuildingRiserZoneKind.Auto;
 
         public long SourceElementId { get; set; }
         public long LevelElementId { get; set; }
@@ -320,6 +353,7 @@ namespace MepAutoBim.Core.Models
                 _suggestedTr = Math.Max(0.0, value);
                 OnPropertyChanged(nameof(SuggestedTr));
                 OnPropertyChanged(nameof(CalculatedCfm));
+                OnPropertyChanged(nameof(EstimatedDiffuserCount));
                 if (!_userEditedUnitCount)
                 {
                     _ductedSplitUnitCount = Math.Max(1, (int)Math.Ceiling(_suggestedTr / 10.0));
@@ -406,7 +440,63 @@ namespace MepAutoBim.Core.Models
         public int OccupantLoadCount { get; set; } = 1;
         public string DisplaySource => IsFromLink ? "Link" : (IsMepSpace ? "Space" : "Host");
 
-        public void RefreshCalculatedCfm() => OnPropertyChanged(nameof(CalculatedCfm));
+        public RoomHvacSystemKind AssignedHvacSystem
+        {
+            get => _assignedHvacSystem;
+            set
+            {
+                if (_assignedHvacSystem == value) return;
+                _assignedHvacSystem = value;
+                if (value == RoomHvacSystemKind.WallSplit || value == RoomHvacSystemKind.Unconditioned)
+                    _assignedDiffuserStyle = RoomDiffuserPreference.None;
+                else if (_assignedDiffuserStyle == RoomDiffuserPreference.None)
+                    _assignedDiffuserStyle = RoomDiffuserPreference.LinearSlot;
+                OnPropertyChanged(nameof(AssignedHvacSystem));
+                OnPropertyChanged(nameof(AssignedDiffuserStyle));
+                OnPropertyChanged(nameof(EstimatedDiffuserCount));
+                OnPropertyChanged(nameof(CalculatedCfm));
+            }
+        }
+
+        public RoomDiffuserPreference AssignedDiffuserStyle
+        {
+            get => _assignedDiffuserStyle;
+            set
+            {
+                if (_assignedDiffuserStyle == value) return;
+                _assignedDiffuserStyle = value;
+                OnPropertyChanged(nameof(AssignedDiffuserStyle));
+            }
+        }
+
+        public BuildingRiserZoneKind AssignedRiserZone
+        {
+            get => _assignedRiserZone;
+            set
+            {
+                if (_assignedRiserZone == value) return;
+                _assignedRiserZone = value;
+                OnPropertyChanged(nameof(AssignedRiserZone));
+            }
+        }
+
+        public int EstimatedDiffuserCount
+        {
+            get
+            {
+                if (_assignedHvacSystem == RoomHvacSystemKind.WallSplit || _assignedHvacSystem == RoomHvacSystemKind.Unconditioned)
+                    return 0;
+                double cfm = CalculatedCfm;
+                if (cfm < 40.0) return 0;
+                return Math.Max(1, (int)Math.Ceiling(cfm / 450.0));
+            }
+        }
+
+        public void RefreshCalculatedCfm()
+        {
+            OnPropertyChanged(nameof(CalculatedCfm));
+            OnPropertyChanged(nameof(EstimatedDiffuserCount));
+        }
 
         private void OnPropertyChanged(string propName) =>
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propName));

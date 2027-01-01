@@ -917,6 +917,74 @@ namespace MepAutoBim.Revit.Helpers
             catch { }
         }
 
+        /// <summary>
+        /// Ensures a dedicated Chilled Water PipeType ("MEP AUTO BIM - Chilled Water") with full all-size
+        /// Tee, Elbow, and Transition rules (DN25 to DN250) for Roof Chiller -> Pump -> AHU CHWS/CHWR piping!
+        /// </summary>
+        public static PipeType EnsureAllSizeChwPipeType(Document doc)
+        {
+            if (doc == null) return null;
+            const string dedicatedName = "MEP AUTO BIM - Chilled Water";
+
+            var allPts = new FilteredElementCollector(doc).OfClass(typeof(PipeType)).Cast<PipeType>().ToList();
+            PipeType chwPt = allPts.FirstOrDefault(p0 => string.Equals(p0.Name, dedicatedName, StringComparison.OrdinalIgnoreCase));
+            if (chwPt == null)
+            {
+                PipeType basePt = allPts.FirstOrDefault(p0 => p0.Name.IndexOf("chilled", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ?? allPts.FirstOrDefault(p0 => p0.Name.IndexOf("standard", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ?? allPts.FirstOrDefault();
+                if (basePt == null) return null;
+                try { chwPt = basePt.Duplicate(dedicatedName) as PipeType; }
+                catch { chwPt = basePt; }
+            }
+            if (chwPt == null || chwPt.RoutingPreferenceManager == null) return chwPt;
+
+            try
+            {
+                var rpm = chwPt.RoutingPreferenceManager;
+                try
+                {
+                    var prop = rpm.GetType().GetProperty("PreferredJunctionType");
+                    if (prop != null && prop.CanWrite && prop.PropertyType.IsEnum)
+                        prop.SetValue(rpm, Enum.Parse(prop.PropertyType, "Tee", true), null);
+                }
+                catch { }
+
+                var allPipeFittings = new FilteredElementCollector(doc)
+                    .OfCategory(BuiltInCategory.OST_PipeFitting)
+                    .OfClass(typeof(FamilySymbol))
+                    .Cast<FamilySymbol>()
+                    .ToList();
+
+                var teeCands = allPipeFittings
+                    .Where(fs => fs.FamilyName.IndexOf("tee", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                 fs.FamilyName.IndexOf("wye", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                 fs.FamilyName.IndexOf("sanitary", StringComparison.OrdinalIgnoreCase) < 0)
+                    .OrderBy(fs => ScorePipeFittingForAllSizes(fs.FamilyName)).ToList();
+                PrependAllSizeRules(rpm, RoutingPreferenceRuleGroupType.Junctions, teeCands, "MEP AUTO BIM CHW Tee");
+
+                var elbowCands = allPipeFittings
+                    .Where(fs => fs.FamilyName.IndexOf("elbow", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                 fs.FamilyName.IndexOf("45", StringComparison.OrdinalIgnoreCase) < 0)
+                    .OrderBy(fs => ScorePipeFittingForAllSizes(fs.FamilyName)).ToList();
+                PrependAllSizeRules(rpm, RoutingPreferenceRuleGroupType.Elbows, elbowCands, "MEP AUTO BIM CHW Elbow");
+
+                var transCands = allPipeFittings
+                    .Where(fs => fs.FamilyName.IndexOf("transition", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 fs.FamilyName.IndexOf("reducer", StringComparison.OrdinalIgnoreCase) >= 0)
+                    .OrderBy(fs => ScorePipeFittingForAllSizes(fs.FamilyName)).ToList();
+                PrependAllSizeRules(rpm, RoutingPreferenceRuleGroupType.Transitions, transCands, "MEP AUTO BIM CHW Reducer");
+
+                EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Segments);
+                EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Junctions);
+                EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Elbows);
+                EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Transitions);
+            }
+            catch { }
+
+            return chwPt;
+        }
+
         public static bool HasPipeCrossRule(PipeType pt)
         {
             if (pt == null || pt.RoutingPreferenceManager == null) return false;

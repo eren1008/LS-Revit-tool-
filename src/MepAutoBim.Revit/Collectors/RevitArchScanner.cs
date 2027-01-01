@@ -323,6 +323,10 @@ namespace MepAutoBim.Revit.Collectors
                     SuggestedTr = EngineeringCodeCore.ComputeSuggestedCoolingTr(act, areaM2, 25.0),
                     CustomRoomHeightM = Math.Round(defaultCeilMm / 1000.0, 2),
                     SuppressionAgent = act == RoomActivityKind.ElectricalOrMech ? SuppressionSystemKind.CO2 : SuppressionSystemKind.WaterSprinklers,
+                    AssignedHvacSystem = (act == RoomActivityKind.StairEnclosure || act == RoomActivityKind.Toilet || act == RoomActivityKind.Parking)
+                        ? RoomHvacSystemKind.Unconditioned
+                        : RoomHvacSystemKind.CentralAHU,
+                    UseTrSizing = true,
                     SuggestedDetectorCode = EngineeringCodeCore.GetSuggestedDetectorCode(act),
                     OccupantLoadCount = EngineeringCodeCore.ComputeOccupantLoad(act, areaM2)
                 };

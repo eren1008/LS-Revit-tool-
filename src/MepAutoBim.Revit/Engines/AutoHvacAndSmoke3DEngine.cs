@@ -692,7 +692,7 @@ namespace MepAutoBim.Revit.Engines
             return report;
         }
 
-        private static List<List<PlacedAirTerminalNode>> PartitionDiffusersIntoUnitZones(List<PlacedAirTerminalNode> ordered, int unitCount)
+        internal static List<List<PlacedAirTerminalNode>> PartitionDiffusersIntoUnitZones(List<PlacedAirTerminalNode> ordered, int unitCount)
         {
             var groups = new List<List<PlacedAirTerminalNode>>();
             int n = ordered.Count;
@@ -715,7 +715,7 @@ namespace MepAutoBim.Revit.Engines
         /// 2) لأي جريلات تبعد أكثر من 650 مم عن خط الـ Trunk (يميناً أو يساراً) -> يُخرج لها برانش صاج فرعي صلب عمودي 90° (Take-Off + VCD + Reducers)
         ///    يمر مباشرةً فوق الجريلات، ثم ينزل منها فليكسيبل قصير جداً (40–60 سم — ولا يتعدى أبداً 1.5 م!)
         /// </summary>
-        private static void BuildDuctedSplitSupplyTreeWithShortFlex(
+        internal static void BuildDuctedSplitSupplyTreeWithShortFlex(
             Document doc, Level lvl, ElementId ductTypeId, ElementId supSysId, FlexDuctType flexType,
             Element fcuEl, MepPolygon2D roomPoly, double unitXMm, double unitYMm, double unitZFt, bool runAlongX,
             List<PlacedAirTerminalNode> zoneNodes, FamilyMappingProfile profile, Hvac3DOptions opts,
@@ -1092,7 +1092,7 @@ namespace MepAutoBim.Revit.Engines
             }
         }
 
-        private static UniformGridLayout ComputeRoomOrCorridorSupplyGrid(
+        internal static UniformGridLayout ComputeRoomOrCorridorSupplyGrid(
             MepRoomModel rm, int targetCount, List<MepPolygon2D> obstacles)
         {
             if (rm == null || rm.OuterBoundary == null || !rm.OuterBoundary.IsValid)
@@ -1113,7 +1113,7 @@ namespace MepAutoBim.Revit.Engines
             return EngineeringCodeCore.ComputeUniformAlignedGrid(rm.OuterBoundary, maxSpM, maxSpM, obstacles, 300.0);
         }
 
-        private static void BuildDuctedSplitReturnDuctForRoom(
+        internal static void BuildDuctedSplitReturnDuctForRoom(
             Document doc, Level lvl, ElementId ductTypeId, ElementId retSysId, FlexDuctType flexType,
             Element fcuEl, double unitXMm, double unitYMm, double unitZFt, bool runAlongX,
             List<PlacedAirTerminalNode> retNodes, Hvac3DOptions opts, string runTag, Hvac3DReport report)
@@ -1160,7 +1160,7 @@ namespace MepAutoBim.Revit.Engines
             }
         }
 
-        private static void ConnectDuctedSplitRearToLowReturnGrille(
+        internal static void ConnectDuctedSplitRearToLowReturnGrille(
             Document doc, Level lvl, ElementId ductTypeId, ElementId retSysId,
             Element fcuEl, double unitXMm, double unitYMm, double unitZFt, bool runAlongX,
             MepPt2D wallPtMm, MepPt2D inwardDir, double lowZMm, double roomCfm, Element lrgEl,
@@ -1227,7 +1227,7 @@ namespace MepAutoBim.Revit.Engines
         /// Places either a multi-size Linear Slot Diffuser (+ Side Plenum Box) OR a 600x600 Square Diffuser
         /// for Supply OR Return — guaranteeing Return ALWAYS matches Supply diffuser type automatically!
         /// </summary>
-        private static Element PlaceMatchedSupplyOrReturnTerminal(
+        internal static Element PlaceMatchedSupplyOrReturnTerminal(
             Document doc, ViewPlan floorView, Level lvl, XYZ ptFt, double dominantAngleRad,
             bool isReturn, double cfmEach, string mark, string comments, string runTag,
             FamilyMappingProfile profile, Hvac3DOptions opts)
@@ -1287,7 +1287,7 @@ namespace MepAutoBim.Revit.Engines
             return achCfm;
         }
 
-        private static List<MepPt2D> ComputeStaggeredCeilingReturnPoints(MepRoomModel rm, List<MepPt2D> supplyPts, int retCount)
+        internal static List<MepPt2D> ComputeStaggeredCeilingReturnPoints(MepRoomModel rm, List<MepPt2D> supplyPts, int retCount)
         {
             var pts = new List<MepPt2D>();
             if (rm == null || rm.OuterBoundary == null || !rm.OuterBoundary.IsValid) return pts;
@@ -1318,7 +1318,7 @@ namespace MepAutoBim.Revit.Engines
             return pts;
         }
 
-        private static bool TryPickLowReturnWallPoint(
+        internal static bool TryPickLowReturnWallPoint(
             MepRoomModel rm, List<MepWallModel> levelWalls, List<MepDoorModel> levelDoors,
             out MepPt2D wallPtMm, out MepPt2D inwardDir, out double rotRad)
         {
@@ -1702,7 +1702,7 @@ namespace MepAutoBim.Revit.Engines
             return report;
         }
 
-        private static double BuildConnectedThreeLevelDuctTree(
+        internal static double BuildConnectedThreeLevelDuctTree(
             Document doc,
             ViewPlan floorView,
             Level lvl,
@@ -2352,7 +2352,7 @@ namespace MepAutoBim.Revit.Engines
             }
         }
 
-        private static Duct CreateRectDuctSafe(
+        internal static Duct CreateRectDuctSafe(
             Document doc, ElementId mechSysId, ElementId ductTypeId, ElementId levelId,
             XYZ p1, XYZ p2, double widthMm, double heightMm, string runTag, string comment)
         {
@@ -2370,7 +2370,7 @@ namespace MepAutoBim.Revit.Engines
             catch { return null; }
         }
 
-        private static DuctType ResolveDuctType(Document doc, string preferredName)
+        internal static DuctType ResolveDuctType(Document doc, string preferredName)
         {
             var all = new FilteredElementCollector(doc).OfClass(typeof(DuctType)).Cast<DuctType>().ToList();
             if (!string.IsNullOrWhiteSpace(preferredName))
@@ -2381,7 +2381,7 @@ namespace MepAutoBim.Revit.Engines
             return all.FirstOrDefault(x0 => x0.Shape == ConnectorProfileType.Rectangular) ?? all.FirstOrDefault();
         }
 
-        private static MechanicalSystemType ResolveMechSystemType(
+        internal static MechanicalSystemType ResolveMechSystemType(
             Document doc, string preferredName, MEPSystemClassification cls, params string[] keywords)
         {
             var all = new FilteredElementCollector(doc).OfClass(typeof(MechanicalSystemType)).Cast<MechanicalSystemType>().ToList();
