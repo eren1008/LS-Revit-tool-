@@ -45,27 +45,44 @@ namespace MepAutoBim.Revit
 
                 try { application.CreateRibbonTab(TabName); } catch { }
                 string dllPath = Assembly.GetExecutingAssembly().Location;
-                RibbonPanel mainPanel = application.CreateRibbonPanel(TabName, "MEP AUTO BIM");
 
+                // Panel 1: Main MEP Side Panel & Family Mapper
+                RibbonPanel mainPanel = application.CreateRibbonPanel(TabName, "MEP AUTO BIM");
                 mainPanel.AddItem(new PushButtonData(
                     "BTN_MEP_SIDE_PANEL", "MEP Side\nPanel", dllPath, typeof(ToggleMepSidePanelCommand).FullName)
                 {
-                    ToolTip = "Show or hide the MEP Side Panel (includes automatic Arch Floor Plans inside every system)"
+                    ToolTip = "Show or hide the MEP Side Panel (Fire, Other Sys, HVAC, Alarm, Life Safety)"
                 });
-
                 mainPanel.AddItem(new PushButtonData(
                     "BTN_FAMILY_SETUP", "Family &\nTypes Setup", dllPath, typeof(OpenFamilyMapperCommand).FullName)
                 {
                     ToolTip = "Configure Revit Families, Pipe/Duct Types, and Routing Preferences"
                 });
 
-                mainPanel.AddItem(new PushButtonData(
+                // Panel 2: Dedicated Top-Ribbon "Full Project" (HVAC Chiller/AHU/CHW-FCU/Ducted/Wall-Split + Full Building Fire!)
+                RibbonPanel fullProjPanel = application.CreateRibbonPanel(TabName, "Full Project");
+                fullProjPanel.AddItem(new PushButtonData(
+                    "BTN_FULL_PROJECT", "Full Project\n(HVAC + Fire)", dllPath, typeof(OpenFullProjectCommand).FullName)
+                {
+                    ToolTip = "Open the Full Project Coordinated Designer: Roof Chillers, CHW FCUs, AHUs, Vertical Risers, Split ODUs & Multi-Floor Fire"
+                });
+
+                // Panel 3: Dedicated Top-Ribbon "Arch Revit Create from CAD" right next to Full Project!
+                RibbonPanel cadArchPanel = application.CreateRibbonPanel(TabName, "Arch Revit Create from CAD");
+                cadArchPanel.AddItem(new PushButtonData(
+                    "BTN_ARCH_FROM_CAD", "Arch Revit\nCreate from CAD", dllPath, typeof(OpenArchFromCadCommand).FullName)
+                {
+                    ToolTip = "Import CAD floors (.dwg/.dxf) floor-by-floor with mm/m units, F.F.L. heights, 25cm concrete slabs & CAD-named Revit Rooms"
+                });
+
+                // Panel 4: Settings & License
+                RibbonPanel infoPanel = application.CreateRibbonPanel(TabName, "License & Info");
+                infoPanel.AddItem(new PushButtonData(
                     "BTN_UPDATE_LICENSE", "Update &\nLicense", dllPath, typeof(UpdateAndLicenseCommand).FullName)
                 {
                     ToolTip = "Check cloud updates and manage plugin license activation"
                 });
-
-                mainPanel.AddItem(new PushButtonData(
+                infoPanel.AddItem(new PushButtonData(
                     "BTN_ABOUT_MEP", "About", dllPath, typeof(AboutMepAutoBimCommand).FullName)
                 {
                     ToolTip = LicenseConfig.PreparedByCredit
@@ -140,6 +157,58 @@ namespace MepAutoBim.Revit
                             MepSidePanelProvider.PanelInstance?.SyncFloorPlansFromDocument(doc);
                     }
                 }
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                return Result.Failed;
+            }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpenFullProjectCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                RevitExternalEventDispatcher.Initialize();
+                Document doc = commandData.Application.ActiveUIDocument?.Document;
+                if (doc == null || doc.IsFamilyDocument)
+                {
+                    TaskDialog.Show("MEP AUTO BIM", "Please open a Revit project first to launch Full Project Designer.");
+                    return Result.Cancelled;
+                }
+                if (MepSidePanelProvider.PanelInstance != null)
+                    MepSidePanelProvider.PanelInstance.SyncFloorPlansFromDocument(doc);
+                FullProjectWorkspaceWindow.ShowOrActivate();
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                return Result.Failed;
+            }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpenArchFromCadCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try
+            {
+                RevitExternalEventDispatcher.Initialize();
+                Document doc = commandData.Application.ActiveUIDocument?.Document;
+                if (doc == null || doc.IsFamilyDocument)
+                {
+                    TaskDialog.Show("MEP AUTO BIM", "Please open a Revit project first to create Architecture from CAD.");
+                    return Result.Cancelled;
+                }
+                ArchFromCadWindow.ShowOrActivate();
                 return Result.Succeeded;
             }
             catch (Exception ex)

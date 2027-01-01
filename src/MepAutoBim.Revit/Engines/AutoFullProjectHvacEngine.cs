@@ -78,6 +78,7 @@ namespace MepAutoBim.Revit.Engines
         public int ConditionedFloorsCount { get; set; }
         public int TotalRoomsProcessed { get; set; }
         public int CentralAhuRoomsCount { get; set; }
+        public int ChwFcuRoomsCount { get; set; }
         public int DuctedSplitRoomsCount { get; set; }
         public int WallSplitRoomsCount { get; set; }
 
@@ -92,6 +93,8 @@ namespace MepAutoBim.Revit.Engines
 
         public int RoofAhusPlaced { get; set; }
         public int VerticalRisersBuilt { get; set; }
+        public int ChwFcuUnitsPlaced { get; set; }
+        public int ChwRisersBuilt { get; set; }
         public int DuctedSplitIndoorUnits { get; set; }
         public int WallSplitIndoorUnits { get; set; }
         public int RoofOutdoorUnitsPlaced { get; set; }
@@ -106,6 +109,8 @@ namespace MepAutoBim.Revit.Engines
 
         public double TotalBuildingTons { get; set; }
         public double TotalAhuTons { get; set; }
+        public double TotalChwFcuTons { get; set; }
+        public double TotalChillerPlantTons => TotalAhuTons + TotalChwFcuTons;
         public double TotalBuildingCfm { get; set; }
 
         public string ExportedReportPath { get; set; } = "";
@@ -144,6 +149,21 @@ namespace MepAutoBim.Revit.Engines
         public string SourceLabel { get; set; } = "";
         public double Tons { get; set; }
         public bool IsDuctedSplit { get; set; }
+        public double FloorElevMm { get; set; }
+        public MepPt2D IndoorPtMm { get; set; }
+    }
+
+    internal class PlacedChwFcuNode
+    {
+        public long LevelElementId { get; set; }
+        public double FloorElevMm { get; set; }
+        public double PipeZMm { get; set; }
+        public double XMm { get; set; }
+        public double YMm { get; set; }
+        public double Tons { get; set; }
+        public double Gpm { get; set; }
+        public string FcuTag { get; set; } = "";
+        public Element FcuElement { get; set; }
     }
 
     /// <summary>
@@ -220,6 +240,7 @@ namespace MepAutoBim.Revit.Engines
             var allCondRooms = scan.Rooms.Where(r0 => condLevelIds.Contains(r0.LevelElementId) && r0.OuterBoundary != null && r0.OuterBoundary.IsValid).ToList();
 
             var centralAhuRooms = new List<MepRoomModel>();
+            var chwFcuRooms = new List<MepRoomModel>();
             var ductedSplitRooms = new List<MepRoomModel>();
             var wallSplitRooms = new List<MepRoomModel>();
 
@@ -247,13 +268,15 @@ namespace MepAutoBim.Revit.Engines
 
                 report.TotalRoomsProcessed++;
                 if (rm.AssignedHvacSystem == RoomHvacSystemKind.CentralAHU) centralAhuRooms.Add(rm);
-                else if (rm.AssignedHvacSystem == RoomHvacSystemKind.DuctedSplit) ductedSplitRooms.Add(rm);
+                else if (rm.AssignedHvacSystem == RoomHvacSystemKind.ChilledWaterFCU) chwFcuRooms.Add(rm);
+                else if (rm.AssignedHvacSystem == RoomHvacSystemKind.DuctedSplit || rm.AssignedHvacSystem == RoomHvacSystemKind.ChilledWaterFCU) ductedSplitRooms.Add(rm);
                 else if (rm.AssignedHvacSystem == RoomHvacSystemKind.WallSplit) wallSplitRooms.Add(rm);
             }
 
             if (bMaxX <= bMinX) { bMinX = 0; bMaxX = 20000; bMinY = 0; bMaxY = 15000; }
 
             report.CentralAhuRoomsCount = centralAhuRooms.Count;
+            report.ChwFcuRoomsCount = chwFcuRooms.Count;
             report.DuctedSplitRoomsCount = ductedSplitRooms.Count;
             report.WallSplitRoomsCount = wallSplitRooms.Count;
 
@@ -554,6 +577,155 @@ namespace MepAutoBim.Revit.Engines
             }
 
             // =====================================================================
+            // 4B) PROCESS ALL CHILLED WATER FCU ROOMS (WATER-COOLED FCUs FED BY CHWS/CHWR RISERS FROM ROOF CHILLER!)
+            // =====================================================================
+            var placedChwFcus = new List<PlacedChwFcuNode>();
+            foreach (var fp in conditionedFloors)
+            {
+                if (!levelById.TryGetValue(fp.LevelElementId, out Level lvl)) continue;
+                ViewPlan flView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
+                var levelCols = scan.Columns.Select(c0 => c0.Footprint).ToList();
+
+                foreach (var rm in chwFcuRooms.Where(r0 => r0.LevelElementId == fp.LevelElementId))
+                {
+                    double roomCfm = ComputeRoomCfmSafe(rm, opts, out double roomTr);
+                    if (roomCfm < 120.0) continue;
+
+                    bool roomUsesSlot = rm.AssignedDiffuserStyle != RoomDiffuserPreference.Square60x60;
+                    var fcuOpts = BuildSubHvacOptions(opts, roomUsesSlot);
+                    rm.OuterBoundary.GetBounds(out double minX, out double minY, out double maxX, out double maxY);
+                    bool runAlongX = (maxX - minX) >= (maxY - minY);
+                    double ceilZMm = rm.LevelElevationMm + rm.CeilingHeightMm;
+                    double unitZMm = ceilZMm + 540.0;
+                    double unitZFt = RevitUnitHelper.MmToFeet(unitZMm);
+
+                    double capTr = Math.Max(2.5, Math.Min(8.0, opts.MaxTrPerDuctedSplitUnit));
+                    int unitCount = rm.UserEditedUnitCount
+                        ? Math.Max(1, rm.DuctedSplitUnitCount)
+                        : Math.Max(1, (int)Math.Ceiling(Math.Max(0.5, roomTr) / capTr));
+                    double trPerUnit = roomTr / unitCount;
+                    double gpmPerUnit = EngineeringCodeCore.GetChilledWaterGpm(trPerUnit);
+
+                    int targetDiffs = Math.Max(unitCount, (int)Math.Ceiling(roomCfm / 450.0));
+                    var supGrid = AutoHvacAndSmoke3DEngine.ComputeRoomOrCorridorSupplyGrid(rm, targetDiffs, levelCols);
+                    double cfmEach = roomCfm / Math.Max(1, supGrid.Points.Count);
+                    string supPfx = roomUsesSlot ? "LSD" : "SCD";
+                    string retPfx = roomUsesSlot ? "LRD" : "RCD";
+
+                    var rmSupNodes = new List<PlacedAirTerminalNode>();
+                    foreach (var pt in supGrid.Points)
+                    {
+                        XYZ tPt = new XYZ(RevitUnitHelper.MmToFeet(pt.X), RevitUnitHelper.MmToFeet(pt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
+                        Element el = AutoHvacAndSmoke3DEngine.PlaceMatchedSupplyOrReturnTerminal(
+                            doc, flView, lvl, tPt, supGrid.DominantAngleRad, isReturn: false, cfmEach,
+                            $"{supPfx}-{fp.LevelName}-{report.SupplyTerminalsPlaced + 1:000}",
+                            $"CHW FCU Supply | {rm.RoomName} | {trPerUnit:0.#}TR | {cfmEach:0} CFM",
+                            runTag, profile, fcuOpts);
+                        if (el != null)
+                        {
+                            report.SupplyTerminalsPlaced++;
+                            Connector dc = MepNetworkConnectivityHelper.GetPrimaryConnector(el, Domain.DomainHvac);
+                            rmSupNodes.Add(new PlacedAirTerminalNode { PtMm = pt, CeilZMm = ceilZMm, Cfm = cfmEach, RoomTag = rm.RoomName, Element = el, DuctConnector = dc, TopConnectXyz = dc != null ? dc.Origin : (tPt + new XYZ(0, 0, RevitUnitHelper.MmToFeet(150.0))) });
+                        }
+                    }
+
+                    var sortedAll = (runAlongX ? rmSupNodes.OrderBy(n0 => n0.PtMm.X) : rmSupNodes.OrderBy(n0 => n0.PtMm.Y)).ToList();
+                    var unitGroups = AutoHvacAndSmoke3DEngine.PartitionDiffusersIntoUnitZones(sortedAll, Math.Min(unitCount, Math.Max(1, sortedAll.Count)));
+                    var fcuTags = new List<string>();
+
+                    for (int u = 0; u < unitGroups.Count; u++)
+                    {
+                        var zn = unitGroups[u];
+                        if (zn.Count == 0) continue;
+                        double zMinX = zn.Min(n0 => n0.PtMm.X), zMaxX = zn.Max(n0 => n0.PtMm.X);
+                        double zMinY = zn.Min(n0 => n0.PtMm.Y), zMaxY = zn.Max(n0 => n0.PtMm.Y);
+                        bool zAlongX = (unitGroups.Count == 1) ? runAlongX : ((zMaxX - zMinX) >= (zMaxY - zMinY));
+                        MepPt2D prefPt = zAlongX
+                            ? new MepPt2D(Math.Max(minX + 750.0, zMinX - 850.0), (zMinY + zMaxY) * 0.5)
+                            : new MepPt2D((zMinX + zMaxX) * 0.5, Math.Max(minY + 750.0, zMinY - 850.0));
+                        MepPt2D safePt = EngineeringCodeCore.FindSafeInteriorPointInPolygon(rm.OuterBoundary, prefPt, 680.0);
+
+                        report.ChwFcuUnitsPlaced++;
+                        string fcuTag = $"FCU-{fp.LevelName}-{report.ChwFcuUnitsPlaced:00}";
+                        fcuTags.Add(fcuTag);
+
+                        Element fcuEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                            doc, flView, StandardMepFamilyKind.ChilledWaterFcu, "",
+                            new XYZ(RevitUnitHelper.MmToFeet(safePt.X), RevitUnitHelper.MmToFeet(safePt.Y), unitZFt),
+                            lvl, zAlongX ? 0.0 : (Math.PI * 0.5), fcuTag,
+                            $"Chilled Water FCU ({u + 1}/{unitGroups.Count}) | {rm.RoomName} | {trPerUnit:0.#} TR | {gpmPerUnit:0.0} GPM CHW",
+                            runTag, draw2DSymbol: false);
+
+                        AutoHvacAndSmoke3DEngine.BuildDuctedSplitSupplyTreeWithShortFlex(
+                            doc, lvl, ductType.Id, supSys.Id, flexType,
+                            fcuEl, rm.OuterBoundary, safePt.X, safePt.Y, unitZFt, zAlongX,
+                            zn, profile, fcuOpts, fp.LevelName, runTag, subReportAccum);
+
+                        placedChwFcus.Add(new PlacedChwFcuNode
+                        {
+                            LevelElementId = fp.LevelElementId,
+                            FloorElevMm = fp.ElevationM * 1000.0,
+                            PipeZMm = unitZMm + 220.0,
+                            XMm = safePt.X,
+                            YMm = safePt.Y,
+                            Tons = trPerUnit,
+                            Gpm = gpmPerUnit,
+                            FcuTag = fcuTag,
+                            FcuElement = fcuEl
+                        });
+                    }
+
+                    // Matched Return Grilles (Free Ceiling Return)
+                    int retCnt = Math.Max(unitGroups.Count, (int)Math.Ceiling(roomCfm / 620.0));
+                    var retPts = AutoHvacAndSmoke3DEngine.ComputeStaggeredCeilingReturnPoints(rm, supGrid.Points, retCnt);
+                    int rmRetPlaced = 0;
+                    foreach (var rpt in retPts)
+                    {
+                        Element rEl = AutoHvacAndSmoke3DEngine.PlaceMatchedSupplyOrReturnTerminal(
+                            doc, flView, lvl, new XYZ(RevitUnitHelper.MmToFeet(rpt.X), RevitUnitHelper.MmToFeet(rpt.Y), RevitUnitHelper.MmToFeet(ceilZMm)),
+                            supGrid.DominantAngleRad, isReturn: true, roomCfm / retCnt,
+                            $"{retPfx}-{fp.LevelName}-{report.ReturnGrillesPlaced + 1:000}",
+                            $"CHW FCU Return | {rm.RoomName}", runTag, profile, fcuOpts);
+                        if (rEl != null) { report.ReturnGrillesPlaced++; rmRetPlaced++; }
+                    }
+
+                    report.TotalBuildingTons += roomTr;
+                    report.TotalChwFcuTons += roomTr;
+                    report.TotalBuildingCfm += roomCfm;
+                    report.RoomSchedule.Add(new FullProjectRoomScheduleRow
+                    {
+                        LevelName = fp.LevelName,
+                        RoomName = rm.RoomName,
+                        AreaM2 = rm.AreaM2,
+                        ActivityName = rm.Activity.ToString(),
+                        SystemKind = RoomHvacSystemKind.ChilledWaterFCU,
+                        CoolingTons = roomTr,
+                        DesignCfm = roomCfm,
+                        DiffuserTypeLabel = roomUsesSlot ? "Linear Slot + Plenum" : "Square 600x600",
+                        SupplyDiffuserQty = rmSupNodes.Count,
+                        ReturnGrilleQty = rmRetPlaced,
+                        RoomUnitsQty = unitGroups.Count,
+                        AssignedEquipmentOrRiser = string.Join(", ", fcuTags) + $" ({EngineeringCodeCore.GetChilledWaterGpm(roomTr):0.0} GPM CHW Riser)"
+                    });
+                }
+            }
+
+            // Build Vertical CHWS & CHWR Pipe Risers + Per-Floor Horizontal Piping connecting EVERY Chilled Water FCU up to the Roof Chiller Plant!
+            XYZ? fcuChwsRiserRoofPtFt = null;
+            XYZ? fcuChwrRiserRoofPtFt = null;
+            double fcuTotalChwGpm = placedChwFcus.Sum(f0 => f0.Gpm);
+            if (placedChwFcus.Count > 0 && chwPipeType != null && chwsSys != null && chwrSys != null)
+            {
+                BuildChilledWaterFcuRisersAndFloorPiping(
+                    doc, levelById, conditionedFloors, roofElevMm,
+                    chwPipeType.Id, chwsSys.Id, chwrSys.Id,
+                    placedChwFcus, bMinX, bMaxX, bMinY, bMaxY,
+                    runTag, report, out XYZ rSupRoof, out XYZ rRetRoof);
+                fcuChwsRiserRoofPtFt = rSupRoof;
+                fcuChwrRiserRoofPtFt = rRetRoof;
+            }
+
+            // =====================================================================
             // 5) PROCESS ALL DUCTED SPLIT ROOMS ACROSS ALL FLOORS (+ REGISTER ROOF ODUs!)
             // =====================================================================
             foreach (var fp in conditionedFloors)
@@ -634,7 +806,7 @@ namespace MepAutoBim.Revit.Engines
                             fcuEl, rm.OuterBoundary, safePt.X, safePt.Y, unitZFt, zAlongX,
                             zn, profile, dsOpts, fp.LevelName, runTag, subReportAccum);
 
-                        roofOduOrders.Add(new RoofOduOrder { Tag = $"ODU-{dsTag}", SourceLabel = $"{fp.LevelName} / {rm.RoomName}", Tons = trPerUnit, IsDuctedSplit = true });
+                        roofOduOrders.Add(new RoofOduOrder { Tag = $"ODU-{dsTag}", SourceLabel = $"{fp.LevelName} / {rm.RoomName}", Tons = trPerUnit, IsDuctedSplit = true, FloorElevMm = fp.ElevationM * 1000.0, IndoorPtMm = safePt });
                     }
 
                     // Matched Return Grilles (Free Ceiling Return for Ducted Split)
@@ -722,7 +894,7 @@ namespace MepAutoBim.Revit.Engines
                             new XYZ(RevitUnitHelper.MmToFeet(iduPtMm.X), RevitUnitHelper.MmToFeet(iduPtMm.Y), iduZFt),
                             lvl, iduRot, iduTag, $"Wall Split IDU {trEach:0.#} TR ({u + 1}/{uCount}) | {rm.RoomName}", runTag);
 
-                        roofOduOrders.Add(new RoofOduOrder { Tag = $"ODU-{iduTag}", SourceLabel = $"{fp.LevelName} / {rm.RoomName}", Tons = trEach, IsDuctedSplit = false });
+                        roofOduOrders.Add(new RoofOduOrder { Tag = $"ODU-{iduTag}", SourceLabel = $"{fp.LevelName} / {rm.RoomName}", Tons = trEach, IsDuctedSplit = false, FloorElevMm = fp.ElevationM * 1000.0, IndoorPtMm = iduPtMm });
                     }
 
                     double actualTons = uCount * trEach;
@@ -759,7 +931,8 @@ namespace MepAutoBim.Revit.Engines
                 BuildCoordinatedRoofPlant(
                     doc, roofView, roofHostLevel, roofElevMm,
                     ductType, supSys, retSys, chwPipeType, chwsSys, chwrSys,
-                    ahuPlans, roofOduOrders, bMinX, bMaxX, bMinY, bMaxY,
+                    ahuPlans, fcuChwsRiserRoofPtFt, fcuChwrRiserRoofPtFt, fcuTotalChwGpm,
+                    roofOduOrders, bMinX, bMaxX, bMinY, bMaxY,
                     opts, runTag, report);
             }
 
@@ -809,7 +982,8 @@ namespace MepAutoBim.Revit.Engines
             Document doc, ViewPlan roofView, Level roofHostLevel, double roofElevMm,
             DuctType ductType, MechanicalSystemType supSys, MechanicalSystemType retSys,
             PipeType chwPipeType, PipingSystemType chwsSys, PipingSystemType chwrSys,
-            List<AhuShaftPlan> ahuPlans, List<RoofOduOrder> roofOduOrders,
+            List<AhuShaftPlan> ahuPlans, XYZ? fcuChwsRiserRoofPtFt, XYZ? fcuChwrRiserRoofPtFt, double fcuTotalChwGpm,
+            List<RoofOduOrder> roofOduOrders,
             double bMinX, double bMaxX, double bMinY, double bMaxY,
             FullProjectHvacOptions opts, string runTag, FullProjectHvacReport report)
         {
@@ -892,21 +1066,21 @@ namespace MepAutoBim.Revit.Engines
                 }
             }
 
-            // 2) CHILLER PLANT + CHILLED WATER PUMPS + CHWS/CHWR ROOF PIPING (When at least 1 AHU exists!)
-            if (ahuPlans.Count > 0 && report.TotalAhuTons > 1.0)
+            // 2) CHILLER PLANT + CHILLED WATER PUMPS + CHWS/CHWR ROOF PIPING (Sizes for BOTH Roof AHUs AND Chilled Water FCUs!)
+            if (report.TotalChillerPlantTons > 1.0)
             {
                 EngineeringCodeCore.SizeChillerPlant(
-                    report.TotalAhuTons, opts.MaxTonsPerChiller, opts.IncludeStandbyChillerAndPumpN1,
+                    report.TotalChillerPlantTons, opts.MaxTonsPerChiller, opts.IncludeStandbyChillerAndPumpN1,
                     out int activeCh, out int standbyCh, out double tonsPerCh);
                 report.ActiveChillersCount = activeCh;
                 report.StandbyChillersCount = standbyCh;
                 report.TonsPerChiller = tonsPerCh;
-                report.TotalChwGpm = EngineeringCodeCore.GetChilledWaterGpm(report.TotalAhuTons);
+                report.TotalChwGpm = EngineeringCodeCore.GetChilledWaterGpm(report.TotalChillerPlantTons);
                 report.MainChwHeaderDnMm = EngineeringCodeCore.GetChilledWaterPipeDnMm(report.TotalChwGpm);
 
                 int totalCh = activeCh + standbyCh;
-                // Place Chillers neatly along the North/Top Plant Zone of the Roof (clear of AHUs!)
-                double chillerZoneYMm = Math.Max(bMaxY - 2600.0, (ahuPlans.Max(a0 => a0.RoofAhuYMm) + 4600.0));
+                double maxAhuY = ahuPlans.Count > 0 ? ahuPlans.Max(a0 => a0.RoofAhuYMm) : (bMinY + bSpanY * 0.40);
+                double chillerZoneYMm = Math.Max(bMaxY - 2600.0, maxAhuY + 4600.0);
                 double chillerStartXMm = bMinX + 2600.0;
 
                 var chillerChwsPtsFt = new List<XYZ>();
@@ -947,12 +1121,12 @@ namespace MepAutoBim.Revit.Engines
                 {
                     BuildRoofChilledWaterHeaderAndBranches(
                         doc, roofHostLevel, chwPipeType.Id, chwsSys.Id,
-                        chillerChwsPtsFt, ahuPlans, isReturn: false,
+                        chillerChwsPtsFt, ahuPlans, fcuChwsRiserRoofPtFt, fcuTotalChwGpm, isReturn: false,
                         report.MainChwHeaderDnMm, chillerZoneYMm - 1750.0, roofElevMm + 720.0, runTag, report);
 
                     BuildRoofChilledWaterHeaderAndBranches(
                         doc, roofHostLevel, chwPipeType.Id, chwrSys.Id,
-                        chillerChwrPtsFt, ahuPlans, isReturn: true,
+                        chillerChwrPtsFt, ahuPlans, fcuChwrRiserRoofPtFt, fcuTotalChwGpm, isReturn: true,
                         report.MainChwHeaderDnMm, chillerZoneYMm - 2200.0, roofElevMm + 980.0, runTag, report);
                 }
             }
@@ -982,13 +1156,22 @@ namespace MepAutoBim.Revit.Engines
                         oduPt, roofHostLevel, 0.0, ord.Tag,
                         $"{kindLbl} {ord.Tons:0.#} TR -> {ord.SourceLabel} (Roof ODU Farm)", runTag) != null)
                         report.RoofOutdoorUnitsPlaced++;
+
+                    // Coordinated vertical refrigerant pipe chase connecting each indoor Split/Ducted unit to its Roof ODU!
+                    if (chwPipeType != null && chwsSys != null && roofElevMm > ord.FloorElevMm + 1500.0)
+                    {
+                        XYZ refBot = new XYZ(RevitUnitHelper.MmToFeet(ox), RevitUnitHelper.MmToFeet(oy), RevitUnitHelper.MmToFeet(ord.FloorElevMm + 2350.0));
+                        XYZ refTop = new XYZ(RevitUnitHelper.MmToFeet(ox), RevitUnitHelper.MmToFeet(oy), RevitUnitHelper.MmToFeet(roofElevMm + 300.0));
+                        Pipe refRiser = CreateChwPipeSafe(doc, chwsSys.Id, chwPipeType.Id, roofHostLevel.Id, refBot, refTop, 25.0, runTag, $"Refrigerant Chase -> {ord.Tag} ({ord.SourceLabel})");
+                        if (refRiser != null) report.ChwPipesCreated++;
+                    }
                 }
             }
         }
 
         private static void BuildRoofChilledWaterHeaderAndBranches(
             Document doc, Level roofLvl, ElementId pipeTypeId, ElementId sysTypeId,
-            List<XYZ> chillerPtsFt, List<AhuShaftPlan> ahuPlans, bool isReturn,
+            List<XYZ> chillerPtsFt, List<AhuShaftPlan> ahuPlans, XYZ? fcuRiserRoofPtFt, double fcuTotalGpm, bool isReturn,
             double mainHeaderDnMm, double headerYMm, double headerZMm, string runTag, FullProjectHvacReport report)
         {
             string sysLbl = isReturn ? "CHWR" : "CHWS";
@@ -998,6 +1181,7 @@ namespace MepAutoBim.Revit.Engines
             var allXFt = new List<double>();
             allXFt.AddRange(chillerPtsFt.Select(p0 => p0.X));
             allXFt.AddRange(ahuPlans.Select(a0 => (isReturn ? a0.ChwrCoilPtFt.X : a0.ChwsCoilPtFt.X)));
+            if (fcuRiserRoofPtFt.HasValue) allXFt.Add(fcuRiserRoofPtFt.Value.X);
             if (allXFt.Count == 0) return;
 
             double minX = allXFt.Min();
@@ -1044,6 +1228,174 @@ namespace MepAutoBim.Revit.Engines
                     if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, headerSegs, ahuLeg, hNode, out _))
                         report.ChwFittingsCreated++;
                 }
+            }
+
+            // Connect the Vertical CHWS/CHWR FCU Riser top point cleanly into the Roof Main CHW Header!
+            if (fcuRiserRoofPtFt.HasValue && fcuTotalGpm > 0.5)
+            {
+                XYZ rPt = fcuRiserRoofPtFt.Value;
+                XYZ hNode = new XYZ(rPt.X, hYFt, hZFt);
+                XYZ rTopAtZ = new XYZ(rPt.X, rPt.Y, hZFt);
+                double fcuRiserDn = Math.Max(32.0, Math.Min(mainHeaderDnMm, EngineeringCodeCore.GetChilledWaterPipeDnMm(fcuTotalGpm)));
+                Pipe fcuMainLeg = CreateChwPipeSafe(doc, sysTypeId, pipeTypeId, roofLvl.Id, hNode, rTopAtZ, fcuRiserDn, runTag, $"FCU Riser {sysLbl} Feed DN{fcuRiserDn:0}");
+                if (fcuMainLeg != null)
+                {
+                    report.ChwPipesCreated++;
+                    doc.Regenerate();
+                    if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, headerSegs, fcuMainLeg, hNode, out _))
+                        report.ChwFittingsCreated++;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Builds vertical CHWS & CHWR Pipe Risers dropping from Roof Chiller Plant through ALL floors with ChilledWaterFCU rooms,
+        /// plus orthogonal 90° per-floor CHWS/CHWR headers and DN25/DN32 branches into every room FCU!
+        /// </summary>
+        private static void BuildChilledWaterFcuRisersAndFloorPiping(
+            Document doc,
+            Dictionary<long, Level> levelById,
+            List<MepFloorPlanItem> conditionedFloors,
+            double roofElevMm,
+            ElementId pipeTypeId,
+            ElementId chwsSysId,
+            ElementId chwrSysId,
+            List<PlacedChwFcuNode> fcus,
+            double bMinX, double bMaxX, double bMinY, double bMaxY,
+            string runTag,
+            FullProjectHvacReport report,
+            out XYZ chwsRiserRoofPtFt,
+            out XYZ chwrRiserRoofPtFt)
+        {
+            double shaftXMm = Math.Max(bMinX + 1200.0, Math.Min(bMaxX - 1200.0, fcus.Average(f0 => f0.XMm)));
+            double shaftYMm = Math.Max(bMinY + 1200.0, Math.Min(bMaxY - 2200.0, fcus.Average(f0 => f0.YMm)));
+            double chwsShaftXMm = shaftXMm - 180.0;
+            double chwrShaftXMm = shaftXMm + 180.0;
+
+            double roofSupZMm = roofElevMm + 720.0;
+            double roofRetZMm = roofElevMm + 980.0;
+
+            chwsRiserRoofPtFt = new XYZ(RevitUnitHelper.MmToFeet(chwsShaftXMm), RevitUnitHelper.MmToFeet(shaftYMm), RevitUnitHelper.MmToFeet(roofSupZMm));
+            chwrRiserRoofPtFt = new XYZ(RevitUnitHelper.MmToFeet(chwrShaftXMm), RevitUnitHelper.MmToFeet(shaftYMm), RevitUnitHelper.MmToFeet(roofRetZMm));
+
+            var fcuFloorsAsc = conditionedFloors
+                .Where(fp => fcus.Any(f0 => f0.LevelElementId == fp.LevelElementId))
+                .OrderBy(fp => fp.ElevationM)
+                .ToList();
+            if (fcuFloorsAsc.Count == 0) return;
+
+            double cumGpm = 0.0;
+            var chwsRiserSegs = new List<Pipe>();
+            var chwrRiserSegs = new List<Pipe>();
+            Pipe prevSupR = null, prevRetR = null;
+
+            for (int i = 0; i < fcuFloorsAsc.Count; i++)
+            {
+                var fp = fcuFloorsAsc[i];
+                if (!levelById.TryGetValue(fp.LevelElementId, out Level lvl)) continue;
+                var flFcus = fcus.Where(f0 => f0.LevelElementId == fp.LevelElementId).ToList();
+                double flGpm = flFcus.Sum(f0 => f0.Gpm);
+                cumGpm += flGpm;
+                double riserDn = Math.Max(32.0, EngineeringCodeCore.GetChilledWaterPipeDnMm(cumGpm));
+
+                double flPipeZMm = flFcus.Average(f0 => f0.PipeZMm);
+                double nextSupZMm = (i < fcuFloorsAsc.Count - 1)
+                    ? fcus.Where(f0 => f0.LevelElementId == fcuFloorsAsc[i + 1].LevelElementId).Average(f0 => f0.PipeZMm)
+                    : roofSupZMm;
+                double nextRetZMm = (i < fcuFloorsAsc.Count - 1)
+                    ? (nextSupZMm + 140.0)
+                    : roofRetZMm;
+
+                double botSupZ = (i == 0) ? (flPipeZMm - 150.0) : (flPipeZMm + 90.0);
+                double topSupZ = Math.Max(botSupZ + 300.0, nextSupZMm - 80.0);
+                double botRetZ = (i == 0) ? (flPipeZMm - 10.0) : (flPipeZMm + 230.0);
+                double topRetZ = Math.Max(botRetZ + 300.0, nextRetZMm - 80.0);
+
+                XYZ sP0 = new XYZ(RevitUnitHelper.MmToFeet(chwsShaftXMm), RevitUnitHelper.MmToFeet(shaftYMm), RevitUnitHelper.MmToFeet(botSupZ));
+                XYZ sP1 = new XYZ(RevitUnitHelper.MmToFeet(chwsShaftXMm), RevitUnitHelper.MmToFeet(shaftYMm), RevitUnitHelper.MmToFeet(topSupZ));
+                Pipe pSupR = CreateChwPipeSafe(doc, chwsSysId, pipeTypeId, lvl.Id, sP0, sP1, riserDn, runTag, $"CHWS Vertical Riser DN{riserDn:0} ({cumGpm:0} GPM)");
+                if (pSupR != null)
+                {
+                    report.ChwPipesCreated++;
+                    chwsRiserSegs.Add(pSupR);
+                    if (prevSupR != null) { doc.Regenerate(); if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevSupR, pSupR, sP0)) report.ChwFittingsCreated++; }
+                    prevSupR = pSupR;
+                }
+
+                XYZ rP0 = new XYZ(RevitUnitHelper.MmToFeet(chwrShaftXMm), RevitUnitHelper.MmToFeet(shaftYMm), RevitUnitHelper.MmToFeet(botRetZ));
+                XYZ rP1 = new XYZ(RevitUnitHelper.MmToFeet(chwrShaftXMm), RevitUnitHelper.MmToFeet(shaftYMm), RevitUnitHelper.MmToFeet(topRetZ));
+                Pipe pRetR = CreateChwPipeSafe(doc, chwrSysId, pipeTypeId, lvl.Id, rP0, rP1, riserDn, runTag, $"CHWR Vertical Riser DN{riserDn:0} ({cumGpm:0} GPM)");
+                if (pRetR != null)
+                {
+                    report.ChwPipesCreated++;
+                    chwrRiserSegs.Add(pRetR);
+                    if (prevRetR != null) { doc.Regenerate(); if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevRetR, pRetR, rP0)) report.ChwFittingsCreated++; }
+                    prevRetR = pRetR;
+                }
+
+                // Per-floor horizontal CHWS (@ flPipeZMm) and CHWR (@ flPipeZMm + 140mm) headers & orthogonal branches to every FCU!
+                BuildFloorChwHeaderToFcus(doc, lvl, pipeTypeId, chwsSysId, chwsShaftXMm, shaftYMm, flPipeZMm, flFcus, isReturn: false, flGpm, runTag, report);
+                BuildFloorChwHeaderToFcus(doc, lvl, pipeTypeId, chwrSysId, chwrShaftXMm, shaftYMm, flPipeZMm + 140.0, flFcus, isReturn: true, flGpm, runTag, report);
+            }
+
+            report.ChwRisersBuilt += 2; // 1 CHWS + 1 CHWR vertical riser shaft
+        }
+
+        private static void BuildFloorChwHeaderToFcus(
+            Document doc, Level lvl, ElementId pipeTypeId, ElementId sysId,
+            double riserXMm, double riserYMm, double zMm,
+            List<PlacedChwFcuNode> flFcus, bool isReturn, double floorGpm, string runTag, FullProjectHvacReport report)
+        {
+            string lbl = isReturn ? "CHWR" : "CHWS";
+            double zFt = RevitUnitHelper.MmToFeet(zMm);
+            double headerDn = Math.Max(25.0, EngineeringCodeCore.GetChilledWaterPipeDnMm(floorGpm));
+
+            double minX = Math.Min(riserXMm, flFcus.Min(f0 => f0.XMm));
+            double maxX = Math.Max(riserXMm, flFcus.Max(f0 => f0.XMm));
+            if (maxX - minX < 250.0) maxX = minX + 400.0;
+
+            var hdrSegs = new List<Pipe>();
+            Pipe hdr = CreateChwPipeSafe(doc, sysId, pipeTypeId, lvl.Id,
+                new XYZ(RevitUnitHelper.MmToFeet(minX), RevitUnitHelper.MmToFeet(riserYMm), zFt),
+                new XYZ(RevitUnitHelper.MmToFeet(maxX), RevitUnitHelper.MmToFeet(riserYMm), zFt),
+                headerDn, runTag, $"Floor {lbl} Main Header DN{headerDn:0}");
+            if (hdr == null) return;
+            report.ChwPipesCreated++;
+            hdrSegs.Add(hdr);
+            doc.Regenerate();
+
+            foreach (var fcu in flFcus)
+            {
+                double fcuX = fcu.XMm + (isReturn ? -95.0 : 95.0);
+                double fcuY = fcu.YMm;
+                double brDn = Math.Max(25.0, Math.Min(headerDn, EngineeringCodeCore.GetChilledWaterPipeDnMm(fcu.Gpm)));
+
+                XYZ hNode = new XYZ(RevitUnitHelper.MmToFeet(fcuX), RevitUnitHelper.MmToFeet(riserYMm), zFt);
+                XYZ fTop = new XYZ(RevitUnitHelper.MmToFeet(fcuX), RevitUnitHelper.MmToFeet(fcuY), zFt);
+                XYZ fDropBot = new XYZ(RevitUnitHelper.MmToFeet(fcuX), RevitUnitHelper.MmToFeet(fcuY), RevitUnitHelper.MmToFeet(fcu.PipeZMm - 220.0));
+
+                Pipe arm = null;
+                if (Math.Abs(fcuY - riserYMm) > 120.0)
+                {
+                    double sY = fcuY >= riserYMm ? 1.0 : -1.0;
+                    arm = CreateChwPipeSafe(doc, sysId, pipeTypeId, lvl.Id,
+                        new XYZ(RevitUnitHelper.MmToFeet(fcuX), RevitUnitHelper.MmToFeet(riserYMm + sY * 55.0), zFt),
+                        fTop, brDn, runTag, $"{fcu.FcuTag} {lbl} Branch DN{brDn:0}");
+                    if (arm != null) report.ChwPipesCreated++;
+                }
+
+                Pipe drop = CreateChwPipeSafe(doc, sysId, pipeTypeId, lvl.Id,
+                    new XYZ(RevitUnitHelper.MmToFeet(fcuX), RevitUnitHelper.MmToFeet(fcuY), zFt - RevitUnitHelper.MmToFeet(35.0)),
+                    fDropBot, brDn, runTag, $"{fcu.FcuTag} {lbl} Drop DN{brDn:0}");
+                if (drop != null) report.ChwPipesCreated++;
+
+                doc.Regenerate();
+                if (arm != null && drop != null && MepNetworkConnectivityHelper.TryConnectElbowAt(doc, arm, drop, fTop))
+                    report.ChwFittingsCreated++;
+
+                Pipe attach = arm ?? drop;
+                if (attach != null && OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, hdrSegs, attach, hNode, out _))
+                    report.ChwFittingsCreated++;
             }
         }
 
@@ -1388,7 +1740,7 @@ namespace MepAutoBim.Revit.Engines
             sb.AppendLine($"<div class='kpi'><b>{rep.TotalBuildingTons:0.0} TR</b><span>Total Building Cooling Load ({rep.TotalBuildingCfm:0} CFM)</span></div>");
             sb.AppendLine($"<div class='kpi'><b>{rep.ActiveChillersCount} + {rep.StandbyChillersCount} N+1</b><span>Roof Chillers ({rep.TonsPerChiller:0} TR ea | {rep.TotalChwGpm:0} GPM | DN{rep.MainChwHeaderDnMm:0})</span></div>");
             sb.AppendLine($"<div class='kpi'><b>{rep.RoofAhusPlaced} AHUs / {rep.VerticalRisersBuilt} Risers</b><span>Central Roof AHUs & Coordinated Vertical Shafts</span></div>");
-            sb.AppendLine($"<div class='kpi'><b>{rep.RoofOutdoorUnitsPlaced} ODUs on Roof</b><span>Ducted Splits: {rep.DuctedSplitIndoorUnits} | Wall Splits: {rep.WallSplitIndoorUnits}</span></div>");
+            sb.AppendLine($"<div class='kpi'><b>{rep.RoofOutdoorUnitsPlaced} ODUs on Roof</b><span>CHW FCUs: {rep.ChwFcuUnitsPlaced} | Ducted: {rep.DuctedSplitIndoorUnits} | Wall Split: {rep.WallSplitIndoorUnits}</span></div>");
             sb.AppendLine("</div>");
 
             if (rep.AhuClusters.Count > 0)
@@ -1442,6 +1794,7 @@ namespace MepAutoBim.Revit.Engines
                 rep.TotalBuildingTons += tr;
                 rep.TotalBuildingCfm += cfm;
                 if (rm.AssignedHvacSystem == RoomHvacSystemKind.CentralAHU) rep.TotalAhuTons += tr;
+                else if (rm.AssignedHvacSystem == RoomHvacSystemKind.ChilledWaterFCU) { rep.TotalChwFcuTons += tr; rep.ChwFcuUnitsPlaced += units; }
                 else rep.RoofOutdoorUnitsPlaced += units;
 
                 rep.RoomSchedule.Add(new FullProjectRoomScheduleRow
@@ -1455,12 +1808,12 @@ namespace MepAutoBim.Revit.Engines
                 });
             }
 
-            if (rep.TotalAhuTons > 1.0)
+            if (rep.TotalChillerPlantTons > 1.0)
             {
-                EngineeringCodeCore.SizeChillerPlant(rep.TotalAhuTons, opts.MaxTonsPerChiller, opts.IncludeStandbyChillerAndPumpN1,
+                EngineeringCodeCore.SizeChillerPlant(rep.TotalChillerPlantTons, opts.MaxTonsPerChiller, opts.IncludeStandbyChillerAndPumpN1,
                     out int ac, out int sc, out double tpc);
                 rep.ActiveChillersCount = ac; rep.StandbyChillersCount = sc; rep.TonsPerChiller = tpc;
-                rep.TotalChwGpm = EngineeringCodeCore.GetChilledWaterGpm(rep.TotalAhuTons);
+                rep.TotalChwGpm = EngineeringCodeCore.GetChilledWaterGpm(rep.TotalChillerPlantTons);
                 rep.MainChwHeaderDnMm = EngineeringCodeCore.GetChilledWaterPipeDnMm(rep.TotalChwGpm);
                 rep.RoofAhusPlaced = Math.Max(1, (int)Math.Ceiling((rep.TotalAhuTons * 400.0) / Math.Max(5000.0, opts.MaxCfmPerAhu)));
                 rep.VerticalRisersBuilt = rep.RoofAhusPlaced;

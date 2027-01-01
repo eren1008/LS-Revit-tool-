@@ -36,7 +36,72 @@ namespace MepAutoBim.Core.Models
         CentralAHU = 0,     // Served by Roof Air Handling Unit + Vertical Riser + Chiller Plant
         DuctedSplit = 1,    // Room Ducted Split FCU + Supply/Return Diffusers + Roof ODU
         WallSplit = 2,      // Wall-Mounted Split AC (Max 3.0 TR/unit) + Roof ODU
-        Unconditioned = 3   // No Cooling (Stairs / Toilets / Shafts / Parking)
+        Unconditioned = 3,  // No Cooling (Stairs / Toilets / Shafts / Parking)
+        ChilledWaterFCU = 4 // Water-Cooled Chilled Water FCU fed by CHWS/CHWR Risers from Roof Chiller
+    }
+
+    public enum RoomFireProtectionKind
+    {
+        None = 0,       // No sprinkler/gas system required (left blank in schedule)
+        Sprinklers = 1, // Wet Pipe Sprinklers (NFPA 13)
+        CO2 = 2,        // CO2 Total Flooding (NFPA 12)
+        FM200 = 3,      // FM-200 Clean Agent (NFPA 2001)
+        Novec1230 = 4   // Novec 1230 Clean Agent (NFPA 2001)
+    }
+
+    public enum CadUnitKind
+    {
+        Millimeters = 0,
+        Meters = 1
+    }
+
+    public class CadFloorImportSpec : INotifyPropertyChanged
+    {
+        private string _levelName = "Ground Floor";
+        private double _floorToFloorHeightM = 4.0;
+        private double _computedElevationM = 0.0;
+        private double _slabThicknessMm = 250.0;
+
+        public string CadFilePath { get; set; } = "";
+        public string CadFileName => string.IsNullOrEmpty(CadFilePath) ? "" : System.IO.Path.GetFileName(CadFilePath);
+
+        public string LevelName
+        {
+            get => _levelName;
+            set { _levelName = value ?? "Level"; Notify(nameof(LevelName)); }
+        }
+
+        public double FloorToFloorHeightM
+        {
+            get => _floorToFloorHeightM;
+            set
+            {
+                double v = Math.Max(2.2, Math.Min(15.0, value));
+                if (Math.Abs(_floorToFloorHeightM - v) < 1e-4) return;
+                _floorToFloorHeightM = v;
+                Notify(nameof(FloorToFloorHeightM));
+            }
+        }
+
+        public double ComputedElevationM
+        {
+            get => _computedElevationM;
+            set
+            {
+                if (Math.Abs(_computedElevationM - value) < 1e-4) return;
+                _computedElevationM = value;
+                Notify(nameof(ComputedElevationM));
+            }
+        }
+
+        public double SlabThicknessMm
+        {
+            get => _slabThicknessMm;
+            set { _slabThicknessMm = Math.Max(120.0, Math.Min(600.0, value)); Notify(nameof(SlabThicknessMm)); }
+        }
+
+        private void Notify(string p) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(p));
+        public event PropertyChangedEventHandler PropertyChanged;
     }
 
     public enum RoomDiffuserPreference
@@ -300,6 +365,7 @@ namespace MepAutoBim.Core.Models
         private RoomHvacSystemKind _assignedHvacSystem = RoomHvacSystemKind.CentralAHU;
         private RoomDiffuserPreference _assignedDiffuserStyle = RoomDiffuserPreference.LinearSlot;
         private BuildingRiserZoneKind _assignedRiserZone = BuildingRiserZoneKind.Auto;
+        private RoomFireProtectionKind _roomFireProtection = RoomFireProtectionKind.Sprinklers;
 
         public long SourceElementId { get; set; }
         public long LevelElementId { get; set; }
@@ -415,8 +481,50 @@ namespace MepAutoBim.Core.Models
             {
                 if (_suppressionAgent == value) return;
                 _suppressionAgent = value;
+                if (value == SuppressionSystemKind.CO2) _roomFireProtection = RoomFireProtectionKind.CO2;
+                else if (value == SuppressionSystemKind.FM200) _roomFireProtection = RoomFireProtectionKind.FM200;
+                else if (value == SuppressionSystemKind.Novec1230) _roomFireProtection = RoomFireProtectionKind.Novec1230;
+                else if (_roomFireProtection != RoomFireProtectionKind.None) _roomFireProtection = RoomFireProtectionKind.Sprinklers;
                 OnPropertyChanged(nameof(SuppressionAgent));
                 OnPropertyChanged(nameof(IsCleanAgentRoom));
+                OnPropertyChanged(nameof(RoomFireProtection));
+                OnPropertyChanged(nameof(FireProtectionDisplay));
+            }
+        }
+
+        public RoomFireProtectionKind RoomFireProtection
+        {
+            get => _roomFireProtection;
+            set
+            {
+                if (_roomFireProtection == value) return;
+                _roomFireProtection = value;
+                if (value == RoomFireProtectionKind.CO2) _suppressionAgent = SuppressionSystemKind.CO2;
+                else if (value == RoomFireProtectionKind.FM200) _suppressionAgent = SuppressionSystemKind.FM200;
+                else if (value == RoomFireProtectionKind.Novec1230) _suppressionAgent = SuppressionSystemKind.Novec1230;
+                else _suppressionAgent = SuppressionSystemKind.WaterSprinklers;
+                OnPropertyChanged(nameof(RoomFireProtection));
+                OnPropertyChanged(nameof(FireProtectionDisplay));
+                OnPropertyChanged(nameof(SuppressionAgent));
+                OnPropertyChanged(nameof(IsCleanAgentRoom));
+            }
+        }
+
+        /// <summary>
+        /// Displays the protection system label if required, or blank ("") when None!
+        /// </summary>
+        public string FireProtectionDisplay
+        {
+            get
+            {
+                switch (_roomFireProtection)
+                {
+                    case RoomFireProtectionKind.Sprinklers: return "Sprinklers (NFPA 13)";
+                    case RoomFireProtectionKind.CO2: return "CO2 (NFPA 12)";
+                    case RoomFireProtectionKind.FM200: return "FM-200 (NFPA 2001)";
+                    case RoomFireProtectionKind.Novec1230: return "Novec 1230 (NFPA 2001)";
+                    default: return "";
+                }
             }
         }
 

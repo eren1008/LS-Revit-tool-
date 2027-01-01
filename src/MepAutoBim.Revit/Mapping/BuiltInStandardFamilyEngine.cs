@@ -47,7 +47,8 @@ namespace MepAutoBim.Revit.Mapping
         LinearSlotDiffuserPlenum = 31,
         RoofChillerUnit = 32,
         ChilledWaterPump = 33,
-        RoofAirHandlingUnit = 34
+        RoofAirHandlingUnit = 34,
+        ChilledWaterFcu = 35
     }
 
     public class StandardFamilySpec
@@ -120,7 +121,8 @@ namespace MepAutoBim.Revit.Mapping
                 { StandardMepFamilyKind.LinearSlotDiffuserPlenum, new StandardFamilySpec { Kind = StandardMepFamilyKind.LinearSlotDiffuserPlenum, FamilyFileName = "MepAutoBim_Linear_Slot_Plenum_v5", SymbolCode = "LSD",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 1200, DepthMm = 160, HeightMm = 250,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 14,  G = 165, B = 233 } },
                 { StandardMepFamilyKind.RoofChillerUnit,          new StandardFamilySpec { Kind = StandardMepFamilyKind.RoofChillerUnit,          FamilyFileName = "MepAutoBim_Roof_Chiller_v7",       SymbolCode = "CH",   TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 4200, DepthMm = 2100, HeightMm = 2200, IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 20,  G = 95,  B = 185 } },
                 { StandardMepFamilyKind.ChilledWaterPump,         new StandardFamilySpec { Kind = StandardMepFamilyKind.ChilledWaterPump,         FamilyFileName = "MepAutoBim_CHW_Pump_v7",           SymbolCode = "CHWP", TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 1100, DepthMm = 650,  HeightMm = 750,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 15,  G = 135, B = 180 } },
-                { StandardMepFamilyKind.RoofAirHandlingUnit,      new StandardFamilySpec { Kind = StandardMepFamilyKind.RoofAirHandlingUnit,      FamilyFileName = "MepAutoBim_Roof_AHU_v7",           SymbolCode = "AHU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 3600, DepthMm = 1850, HeightMm = 1650, IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 32,  G = 148, B = 195 } }
+                { StandardMepFamilyKind.RoofAirHandlingUnit,      new StandardFamilySpec { Kind = StandardMepFamilyKind.RoofAirHandlingUnit,      FamilyFileName = "MepAutoBim_Roof_AHU_v7",           SymbolCode = "AHU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 3600, DepthMm = 1850, HeightMm = 1650, IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 32,  G = 148, B = 195 } },
+                { StandardMepFamilyKind.ChilledWaterFcu,          new StandardFamilySpec { Kind = StandardMepFamilyKind.ChilledWaterFcu,          FamilyFileName = "MepAutoBim_CHW_FCU_v7",            SymbolCode = "FCU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 1050, DepthMm = 560,  HeightMm = 280,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 16,  G = 142, B = 200 } }
             };
 
         public static StandardFamilySpec GetSpec(StandardMepFamilyKind kind) => Specs[kind];
@@ -1029,6 +1031,10 @@ namespace MepAutoBim.Revit.Mapping
                     {
                         BuildRoofAhuGeometryAndConnectors(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
                     }
+                    else if (spec.Kind == StandardMepFamilyKind.ChilledWaterFcu)
+                    {
+                        BuildChilledWaterFcuGeometryAndConnectors(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+                    }
                     else
                     {
                         BuildSimpleExtrusion(famDoc, spec);
@@ -1541,6 +1547,68 @@ namespace MepAutoBim.Revit.Mapping
                     {
                         Parameter pr = cwr.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
                         if (pr != null && !pr.IsReadOnly) pr.Set(RevitUnitHelper.MmToFeet(40.0)); // DN80
+                    }
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Builds a realistic 3D Ceiling-Concealed Chilled Water Fan Coil Unit (1050x560x280 mm):
+        /// Insulated casing + condensate drip tray + valve package + Supply (+X) & Return (-X) Duct Connectors
+        /// + CHWS & CHWR Hydronic Pipe Connectors (DN25) on +Y side!
+        /// </summary>
+        private static void BuildChilledWaterFcuGeometryAndConnectors(Document famDoc, double lenXMm, double widYMm, double hMm)
+        {
+            double halfH = hMm * 0.5;
+            // Main FCU casing & bottom condensate drip tray
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, -halfH, lenXMm * 0.76, widYMm, hMm);
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, -halfH - 28.0, lenXMm * 0.80, widYMm + 36.0, 28.0);
+            // Valve package & control box on +Y side
+            CreateBoxExtrusion(famDoc, 0.0, (widYMm * 0.5) + 55.0, -halfH + 20.0, 340.0, 110.0, hMm - 40.0);
+
+            // Supply (+X) & Return (-X) Duct Collars
+            Extrusion supCollar = CreateBoxExtrusion(famDoc, (lenXMm * 0.38) + 60.0, 0.0, -100.0, 120.0, 350.0, 200.0);
+            Extrusion retCollar = CreateBoxExtrusion(famDoc, -((lenXMm * 0.38) + 60.0), 0.0, -100.0, 120.0, 400.0, 200.0);
+
+            // CHWS & CHWR Coil Pipe Stubs on +Y side
+            Extrusion chwsStub = CreateBoxExtrusion(famDoc, 95.0, (widYMm * 0.5) + 140.0, -45.0, 50.0, 70.0, 50.0);
+            Extrusion chwrStub = CreateBoxExtrusion(famDoc, -95.0, (widYMm * 0.5) + 140.0, 25.0, 50.0, 70.0, 50.0);
+
+            try
+            {
+                famDoc.Regenerate();
+                Reference rSup = FindPlanarFaceRef(supCollar, XYZ.BasisX);
+                Reference rRet = FindPlanarFaceRef(retCollar, -XYZ.BasisX);
+                if (rSup != null)
+                {
+                    ConnectorElement cs = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.SupplyAir, ConnectorProfileType.Rectangular, rSup);
+                    if (cs != null) SetRectConnectorSize(cs, 350.0, 200.0);
+                }
+                if (rRet != null)
+                {
+                    ConnectorElement cr = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.ReturnAir, ConnectorProfileType.Rectangular, rRet);
+                    if (cr != null) SetRectConnectorSize(cr, 400.0, 200.0);
+                }
+
+                Reference rChws = FindPlanarFaceRef(chwsStub, XYZ.BasisY);
+                Reference rChwr = FindPlanarFaceRef(chwrStub, XYZ.BasisY);
+                if (rChws != null)
+                {
+                    ConnectorElement cws = ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.SupplyHydronic, rChws);
+                    if (cws != null)
+                    {
+                        Parameter pr = cws.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                        if (pr != null && !pr.IsReadOnly) pr.Set(RevitUnitHelper.MmToFeet(12.5)); // DN25
+                    }
+                }
+                if (rChwr != null)
+                {
+                    ConnectorElement cwr = ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.ReturnHydronic, rChwr);
+                    if (cwr != null)
+                    {
+                        Parameter pr = cwr.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                        if (pr != null && !pr.IsReadOnly) pr.Set(RevitUnitHelper.MmToFeet(12.5)); // DN25
                     }
                 }
             }
