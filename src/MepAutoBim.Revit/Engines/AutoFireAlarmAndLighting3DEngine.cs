@@ -20,8 +20,8 @@ namespace MepAutoBim.Revit.Engines
         public bool CreateElectricalCircuits { get; set; } = true;
         public bool DrawCleanLoopLinesOnPlan { get; set; } = true;
 
-        public double SmokeMaxSpacingM { get; set; } = 7.5;
-        public double HeatMaxSpacingM { get; set; } = 6.0;
+        public double SmokeMaxSpacingM { get; set; } = 9.0;
+        public double HeatMaxSpacingM { get; set; } = 7.0;
         public double CoMaxSpacingM { get; set; } = 15.0;
         public int MaxDevicesPerLoopWith20PctSpare { get; set; } = 100;
         public double McpHeightMm { get; set; } = 1400.0;

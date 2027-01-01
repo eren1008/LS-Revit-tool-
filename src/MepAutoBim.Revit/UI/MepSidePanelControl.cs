@@ -525,6 +525,18 @@ namespace MepAutoBim.Revit.UI
 
             sp.Children.Add(_dgCleanAgent);
 
+            var cmbCo2Mode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbCo2Mode);
+            cmbCo2Mode.Items.Add("تصميم CO2 (NFPA 12): حريق سطحي/غرف كهرباء 34% (0.8–1.0 kg/m³ — افتراضي)");
+            cmbCo2Mode.Items.Add("تصميم CO2 (NFPA 12): عميق/أنفاق كابلات 50% (1.33 kg/m³)");
+            cmbCo2Mode.SelectedIndex = 0;
+            sp.Children.Add(cmbCo2Mode);
+
+            var pgGas = MakeParamGrid();
+            var txtNzlSp = MakeParamBox("0");
+            AddParamRow(pgGas, 0, "تباعد النوزلات (m | 0=تلقائي: CO2=6.1م, FM/Novec=9.1م):", txtNzlSp);
+            sp.Children.Add(WrapDarkCard(pgGas));
+
             var chkReserve = MakeCheck("إضافة أسطوانات احتياطية 100% (Main + Reserve Cylinder Bank)", false);
             var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) + مسقط 2D و 3D منعزل للأنظمة الغازية", true);
             var chkReplace = MakeCheck("حذف المحاولة السابقة لأنظمة الغاز قبل إعادة الرسم", false);
@@ -549,6 +561,8 @@ namespace MepAutoBim.Revit.UI
                 {
                     AmbientTempC = 22.0,
                     IncludeReserveCylinders = chkReserve.IsChecked == true,
+                    Co2DeepSeated50Pct = cmbCo2Mode.SelectedIndex == 1,
+                    OverrideNozzleSpacingM = ParseNonNegDouble(txtNzlSp.Text, 0.0),
                     AutoOpenHtmlReport = true
                 };
                 bool createSheet = chkSheet.IsChecked == true;
@@ -615,6 +629,8 @@ namespace MepAutoBim.Revit.UI
                 {
                     AmbientTempC = 22.0,
                     IncludeReserveCylinders = chkReserve.IsChecked == true,
+                    Co2DeepSeated50Pct = cmbCo2Mode.SelectedIndex == 1,
+                    OverrideNozzleSpacingM = ParseNonNegDouble(txtNzlSp.Text, 0.0),
                     AutoOpenHtmlReport = true
                 });
                 if (calcs.Count == 0)

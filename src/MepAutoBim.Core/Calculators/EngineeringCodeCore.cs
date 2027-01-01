@@ -48,6 +48,9 @@ namespace MepAutoBim.Core.Calculators
         public int TotalCylinderCount => MainCylinderCount + ReserveCylinderCount;
         public int DischargeTimeSec { get; set; }
         public int NozzleCount { get; set; }
+        public double NozzleMaxSpacingM { get; set; } = 6.1;
+        public double SmokeSpacingM { get; set; } = 9.0;
+        public double HeatSpacingM { get; set; } = 7.0;
         public double HeaderPipeDnMm { get; set; }
         public double BranchPipeDnMm { get; set; }
         public int SmokeDetectorCount { get; set; }
@@ -542,7 +545,9 @@ namespace MepAutoBim.Core.Calculators
             double areaM2,
             double heightM,
             double ambientTempC = 22.0,
-            bool includeReserveBank = false)
+            bool includeReserveBank = false,
+            bool co2DeepSeated50Pct = false,
+            double overrideNozzleSpacingM = 0.0)
         {
             double effArea = Math.Max(2.0, areaM2);
             double effHeight = Math.Max(2.0, heightM);
@@ -555,40 +560,70 @@ namespace MepAutoBim.Core.Calculators
                 Agent = agent,
                 AreaM2 = effArea,
                 HeightM = effHeight,
-                VolumeM3 = vol
+                VolumeM3 = vol,
+                SmokeSpacingM = 9.0, // NFPA 72 Smoke Detector standard max spacing (~30 ft = 9.0 m)
+                HeatSpacingM = 7.0   // NFPA 72 Heat Detector standard max spacing (~23 ft = 7.0 m)
             };
 
             if (agent == SuppressionSystemKind.CO2)
             {
-                res.AgentDisplayName = "CO2 Total Flooding System";
                 res.CodeStandard = "NFPA 12 / SBC 801";
-                res.DesignConcentrationPct = 50.0; // Deep-seated / Electrical rooms
-                res.SpecificVolumeOrFactor = 1.60; // kg/m³ (NFPA 12 Table for 50% Electrical hazard)
-                res.TotalAgentWeightKg = Math.Ceiling(vol * res.SpecificVolumeOrFactor * 1.10);
-                res.CylinderCapacityKg = 45.0;
-                res.CylinderSizeLiters = 67.5;
+                if (co2DeepSeated50Pct)
+                {
+                    // NFPA 12 Table 5.4.2.1 — Deep-Seated Electrical / Cable Vaults (50% = 1.33 kg/m³)
+                    res.AgentDisplayName = "CO2 Total Flooding (50% Deep-Seated)";
+                    res.DesignConcentrationPct = 50.0;
+                    res.SpecificVolumeOrFactor = 1.33;
+                }
+                else
+                {
+                    // NFPA 12 Table 5.3.2.2 — Surface Fire / Standard Electrical Switchgear Rooms (34%)
+                    res.AgentDisplayName = "CO2 Total Flooding (34% Electrical Surface)";
+                    res.DesignConcentrationPct = 34.0;
+                    if (vol <= 4.0) res.SpecificVolumeOrFactor = 1.15;
+                    else if (vol <= 14.0) res.SpecificVolumeOrFactor = 1.07;
+                    else if (vol <= 45.0) res.SpecificVolumeOrFactor = 1.00;
+                    else if (vol <= 126.0) res.SpecificVolumeOrFactor = 0.90;
+                    else res.SpecificVolumeOrFactor = 0.80;
+                }
+
+                res.TotalAgentWeightKg = Math.Ceiling(vol * res.SpecificVolumeOrFactor);
+                // اختيار سعة الأسطوانة القياسية (45 كجم/67.5 لتر، أو 60 كجم/80 لتر للكميات الكبيرة > 225 كجم لتقليل عدد الأسطوانات!)
+                if (res.TotalAgentWeightKg > 225.0)
+                {
+                    res.CylinderCapacityKg = 60.0;
+                    res.CylinderSizeLiters = 80.0;
+                }
+                else
+                {
+                    res.CylinderCapacityKg = 45.0;
+                    res.CylinderSizeLiters = 67.5;
+                }
+
                 res.MainCylinderCount = Math.Max(1, (int)Math.Ceiling(res.TotalAgentWeightKg / res.CylinderCapacityKg));
                 res.DischargeTimeSec = 60;
-                res.NozzleCount = Math.Max(1, (int)Math.Ceiling(effArea / 36.0));
+                // NFPA 12 360° Ceiling Nozzle listing: 6.1m × 6.1m (20ft × 20ft = 400 ft² / 37.2 m²), قابل للتعديل (مثلاً 3.05m = 100 ft²)
+                res.NozzleMaxSpacingM = overrideNozzleSpacingM >= 2.0 ? overrideNozzleSpacingM : 6.1;
+                double nzlAreaM2 = res.NozzleMaxSpacingM * res.NozzleMaxSpacingM;
+                res.NozzleCount = Math.Max(1, (int)Math.Ceiling(effArea / nzlAreaM2));
                 res.HeaderPipeDnMm = res.MainCylinderCount >= 4 ? 50.0 : (res.MainCylinderCount >= 2 ? 40.0 : 25.0);
                 res.BranchPipeDnMm = 25.0;
-                res.ReleasingPanelSpec = "CO2 Gas Releasing Panel (Cross-Zone) + 30s Pre-Discharge Delay + Lock-Off Valve";
+                res.ReleasingPanelSpec = "CO2 Gas Releasing Panel (Cross-Zone) + 30s Pre-Discharge Delay + Lock-Off Valve (Outside Door)";
                 res.InstallationNotesAr =
-                    "تركيب مواسير فولاذ غير ملحوم Schedule 80 (ASTM A106 Gr.B) مع نوزلات 360° في السقف، " +
-                    "وأسطوانات CO2 سعة 45 كجم مربوطة على Manifold مع Check Valve لكل أسطوانة، " +
-                    "وربط كهربائي مع لوحة إطفاء CO2 بنظام Cross-Zone (دخان + حرارة) + مفتاح إطلاق يدوي + مفتاح إلغاء (Abort) + سرينة تحذير وإغلاق دامبرات التكييف FSD تلقائياً.";
+                    $"تركيب الأسطوانات خارج باب الغرفة (Out of the Door) على Manifold مع Check Valve ومفتاح قفل أمان (Odorizer + Lock-Off)، " +
+                    $"ومواسير فولاذ غير ملحوم Schedule 80 (ASTM A106 Gr.B) مع نوزلات CO2 360° بتباعد أقصى {res.NozzleMaxSpacingM:0.1} م ({res.NozzleMaxSpacingM * res.NozzleMaxSpacingM * 10.764:0} ft²/نوزل وفق NFPA 12)، " +
+                    $"وكواشف Cross-Zone متبادلة ومفصولة (دخان بتباعد 9 م + حرارة بتباعد 7 م وفق NFPA 72) + لوحة الإطفاء ومفتاح الإطلاق اليدوي والإلغاء والسرينة خارج الباب.";
             }
             else if (agent == SuppressionSystemKind.FM200)
             {
                 res.AgentDisplayName = "FM-200 (HFC-227ea) Clean Agent";
                 res.CodeStandard = "NFPA 2001 / SBC 801";
-                res.DesignConcentrationPct = 7.5; // Class A/C Electrical & Server Rooms
+                res.DesignConcentrationPct = 7.5;
                 double sFactor = 0.1269 + (0.000513 * ambientTempC);
                 res.SpecificVolumeOrFactor = sFactor;
                 double rawW = (vol / sFactor) * (res.DesignConcentrationPct / (100.0 - res.DesignConcentrationPct));
-                res.TotalAgentWeightKg = Math.Ceiling(rawW * 1.05); // +5% piping & safety allowance
+                res.TotalAgentWeightKg = Math.Ceiling(rawW * 1.05);
 
-                // اختيار سعة الأسطوانة المثالية (Fill Density <= 1.0 kg/L)
                 if (res.TotalAgentWeightKg <= 50.0) { res.CylinderSizeLiters = 52.0; res.CylinderCapacityKg = 50.0; }
                 else if (res.TotalAgentWeightKg <= 80.0) { res.CylinderSizeLiters = 80.0; res.CylinderCapacityKg = 80.0; }
                 else if (res.TotalAgentWeightKg <= 105.0) { res.CylinderSizeLiters = 106.0; res.CylinderCapacityKg = 105.0; }
@@ -596,20 +631,21 @@ namespace MepAutoBim.Core.Calculators
 
                 res.MainCylinderCount = Math.Max(1, (int)Math.Ceiling(res.TotalAgentWeightKg / res.CylinderCapacityKg));
                 res.DischargeTimeSec = 10;
-                res.NozzleCount = Math.Max(1, (int)Math.Ceiling(effArea / 45.0));
+                // NFPA 2001 360° Ceiling Nozzle max spacing: 9.1m × 9.1m (30ft × 30ft = 900 ft² / 83.6 m²)
+                res.NozzleMaxSpacingM = overrideNozzleSpacingM >= 2.0 ? overrideNozzleSpacingM : 9.1;
+                res.NozzleCount = Math.Max(1, (int)Math.Ceiling(effArea / (res.NozzleMaxSpacingM * res.NozzleMaxSpacingM)));
                 res.HeaderPipeDnMm = res.TotalAgentWeightKg > 150.0 ? 65.0 : (res.TotalAgentWeightKg > 70.0 ? 50.0 : 40.0);
                 res.BranchPipeDnMm = res.NozzleCount > 1 ? 32.0 : 25.0;
-                res.ReleasingPanelSpec = "FM-200 Addressable Releasing Panel (Cross-Zone) + 30s Countdown + Solenoid Actuator";
+                res.ReleasingPanelSpec = "FM-200 Addressable Releasing Panel (Cross-Zone) + 30s Countdown + Solenoid Actuator (Outside Door)";
                 res.InstallationNotesAr =
-                    "تركيب مواسير Schedule 40/80 مجلفنة أو سوداء غير ملحومة بتركيبات 3000# مع نوزلات FM-200 (360°) بتغطية لا تتجاوز 9×9 م، " +
-                    "وأسطوانات مضغوطة بالنيتروجين (25/42 bar) مع مفتاح ضغط ومؤشر مستوى، واختبار إحكام الغرفة (Door Fan Integrity Test) وتركيب Pressure Relief Damper، " +
-                    "وربطها بلوحة الإطفاء (Cross-Zone: كاشف دخان + كاشف حرارة) مع Manual Release و Abort Switch و Warning Horn/Strobe.";
+                    $"تركيب الأسطوانات ولوحة الإطفاء ومفتاح الإطلاق اليدوي/الإلغاء خارج باب الغرفة، ومواسير Schedule 40/80 غير ملحومة بتركيبات 3000# مع نوزلات FM-200 360° بتباعد أقصى {res.NozzleMaxSpacingM:0.1} م (30×30 ft وفق NFPA 2001)، " +
+                    $"وكواشف Cross-Zone متبادلة (دخان 9 م + حرارة 7 م وفق NFPA 72) مع اختبار إحكام الغرفة (Door Fan Test) و Pressure Relief Damper.";
             }
             else // Novec 1230 (FK-5-1-12)
             {
                 res.AgentDisplayName = "Novec 1230 (FK-5-1-12) Clean Agent";
                 res.CodeStandard = "NFPA 2001 / SBC 801";
-                res.DesignConcentrationPct = 5.0; // Class A/C Clean Agent
+                res.DesignConcentrationPct = 5.0;
                 double sFactor = 0.0664 + (0.000274 * ambientTempC);
                 res.SpecificVolumeOrFactor = sFactor;
                 double rawW = (vol / sFactor) * (res.DesignConcentrationPct / (100.0 - res.DesignConcentrationPct));
@@ -622,20 +658,20 @@ namespace MepAutoBim.Core.Calculators
 
                 res.MainCylinderCount = Math.Max(1, (int)Math.Ceiling(res.TotalAgentWeightKg / res.CylinderCapacityKg));
                 res.DischargeTimeSec = 10;
-                res.NozzleCount = Math.Max(1, (int)Math.Ceiling(effArea / 45.0));
+                res.NozzleMaxSpacingM = overrideNozzleSpacingM >= 2.0 ? overrideNozzleSpacingM : 9.1;
+                res.NozzleCount = Math.Max(1, (int)Math.Ceiling(effArea / (res.NozzleMaxSpacingM * res.NozzleMaxSpacingM)));
                 res.HeaderPipeDnMm = res.TotalAgentWeightKg > 160.0 ? 65.0 : (res.TotalAgentWeightKg > 75.0 ? 50.0 : 40.0);
                 res.BranchPipeDnMm = res.NozzleCount > 1 ? 32.0 : 25.0;
-                res.ReleasingPanelSpec = "Novec 1230 Releasing Control Panel (Cross-Zone) + 30s Delay + Solenoid Actuator";
+                res.ReleasingPanelSpec = "Novec 1230 Releasing Control Panel (Cross-Zone) + 30s Delay + Solenoid Actuator (Outside Door)";
                 res.InstallationNotesAr =
-                    "تركيب مواسير فولاذ غير ملحوم Schedule 40/80 مع نوزلات Novec 1230 (360°) بتفريغ كامل خلال 10 ثوانٍ، " +
-                    "وأسطوانات Novec 1230 صديقة للبيئة مع صمام تفريغ كهربائي/يدوي ومقياس ضغط، وإغلاق دامبرات التكييف FSD وتركيب Pressure Relief Vent، " +
-                    "وربطها بلوحة إنذار وإطفاء Cross-Zone (كواشف دخان + كواشف حرارة) مع Manual Release و Abort Switch ولافتات تحذير.";
+                    $"تركيب أسطوانات Novec 1230 ولوحة الإطفاء خارج باب الغرفة، ومواسير فولاذ غير ملحوم Schedule 40/80 مع نوزلات 360° بتباعد أقصى {res.NozzleMaxSpacingM:0.1} م وتفريغ خلال 10 ثوانٍ، " +
+                    $"وكواشف Cross-Zone مفصولة (دخان 9 م + حرارة 7 م وفق NFPA 72) مع إغلاق دامبرات التكييف FSD و Pressure Relief Vent.";
             }
 
             res.ReserveCylinderCount = includeReserveBank ? res.MainCylinderCount : 0;
-            // كواشف Cross-Zone (بحد أدنى كاشفَي دخان + كاشفَي حرارة في الغرفة أو حسب المساحة)
-            res.SmokeDetectorCount = Math.Max(2, (int)Math.Ceiling(effArea / 40.0));
-            res.HeatDetectorCount = Math.Max(2, (int)Math.Ceiling(effArea / 30.0));
+            // NFPA 72: Smoke = 9m×9m (81 m²), Heat = 7m×7m (49 m²) — بحد أدنى 1-2 للغرف الصغيرة حسب المساحة
+            res.SmokeDetectorCount = Math.Max(1, (int)Math.Ceiling(effArea / (res.SmokeSpacingM * res.SmokeSpacingM)));
+            res.HeatDetectorCount = Math.Max(1, (int)Math.Ceiling(effArea / (res.HeatSpacingM * res.HeatSpacingM)));
             return res;
         }
 

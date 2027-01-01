@@ -85,7 +85,7 @@ namespace MepAutoBim.Revit.Mapping
             {
                 { StandardMepFamilyKind.PendentSprinkler,     new StandardFamilySpec { Kind = StandardMepFamilyKind.PendentSprinkler,     FamilyFileName = "MepAutoBim_Sprinkler_Pendent_v3",  SymbolCode = "SPK",  TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 64,   DepthMm = 64,  HeightMm = 95,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Sprinkler*Pendent*.rfa", "*Pendent*Sprinkler*.rfa", "*Sprinkler*.rfa" }, R = 220, G = 38,  B = 38  } },
                 { StandardMepFamilyKind.UprightSprinkler,     new StandardFamilySpec { Kind = StandardMepFamilyKind.UprightSprinkler,     FamilyFileName = "MepAutoBim_Sprinkler_Upright_v3",  SymbolCode = "SPKU", TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 64,   DepthMm = 64,  HeightMm = 95,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Sprinkler*Upright*.rfa", "*Upright*Sprinkler*.rfa" }, R = 200, G = 30,  B = 30  } },
-                { StandardMepFamilyKind.FireHoseCabinet,      new StandardFamilySpec { Kind = StandardMepFamilyKind.FireHoseCabinet,      FamilyFileName = "MepAutoBim_FHC_Cabinet_v3",        SymbolCode = "FHC",  TargetCategory = BuiltInCategory.OST_SpecialityEquipment, WidthMm = 800,  DepthMm = 260, HeightMm = 800,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Fire*Hose*Cabinet*.rfa", "*Fire*Extinguisher*Cabinet*.rfa" }, R = 215, G = 25,  B = 25  } },
+                { StandardMepFamilyKind.FireHoseCabinet,      new StandardFamilySpec { Kind = StandardMepFamilyKind.FireHoseCabinet,      FamilyFileName = "MepAutoBim_FHC_Cabinet_v5",        SymbolCode = "FHC",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 800,  DepthMm = 260, HeightMm = 800,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 220, G = 20,  B = 20  } },
                 { StandardMepFamilyKind.ZoneControlValve,     new StandardFamilySpec { Kind = StandardMepFamilyKind.ZoneControlValve,     FamilyFileName = "MepAutoBim_ZCV_Assembly_v3",       SymbolCode = "ZCV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 260,  DepthMm = 180, HeightMm = 200,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Gate*Valve*.rfa", "*Butterfly*Valve*.rfa" }, R = 220, G = 55,  B = 20  } },
                 { StandardMepFamilyKind.TestDrainValve,       new StandardFamilySpec { Kind = StandardMepFamilyKind.TestDrainValve,       FamilyFileName = "MepAutoBim_TDV_Valve_v3",          SymbolCode = "TDV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 160,  DepthMm = 120, HeightMm = 140,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Ball*Valve*.rfa", "*Drain*Valve*.rfa" }, R = 200, G = 80,  B = 20  } },
                 { StandardMepFamilyKind.PressureReducingValve,new StandardFamilySpec { Kind = StandardMepFamilyKind.PressureReducingValve,FamilyFileName = "MepAutoBim_PRV_Valve_v3",          SymbolCode = "PRV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 220,  DepthMm = 160, HeightMm = 180,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Pressure*Reducing*.rfa", "*PRV*.rfa" }, R = 190, G = 45,  B = 90  } },
@@ -98,16 +98,16 @@ namespace MepAutoBim.Revit.Mapping
                 { StandardMepFamilyKind.SmokeDetector,        new StandardFamilySpec { Kind = StandardMepFamilyKind.SmokeDetector,        FamilyFileName = "MepAutoBim_Smoke_Detector_SD_v3",  SymbolCode = "SD",   TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 110,  DepthMm = 110, HeightMm = 50,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Smoke*Detector*.rfa" }, R = 215, G = 45,  B = 45  } },
                 { StandardMepFamilyKind.HeatDetector,         new StandardFamilySpec { Kind = StandardMepFamilyKind.HeatDetector,         FamilyFileName = "MepAutoBim_Heat_Detector_HD_v3",   SymbolCode = "HD",   TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 110,  DepthMm = 110, HeightMm = 50,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Heat*Detector*.rfa" }, R = 235, G = 115, B = 20  } },
                 { StandardMepFamilyKind.CoSensor,             new StandardFamilySpec { Kind = StandardMepFamilyKind.CoSensor,             FamilyFileName = "MepAutoBim_CO_Sensor_v3",          SymbolCode = "CO",   TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 130,  DepthMm = 85,  HeightMm = 50,   IsCylinder = false, CenterVertically = false, R = 15,  G = 180, B = 195 } },
-                { StandardMepFamilyKind.ManualCallPoint,      new StandardFamilySpec { Kind = StandardMepFamilyKind.ManualCallPoint,      FamilyFileName = "MepAutoBim_MCP_BreakGlass_v3",     SymbolCode = "MCP",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 100,  DepthMm = 55,  HeightMm = 100,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Pull*Station*.rfa", "*Manual*Call*.rfa" }, R = 225, G = 25,  B = 25  } },
-                { StandardMepFamilyKind.HornStrobeSiren,      new StandardFamilySpec { Kind = StandardMepFamilyKind.HornStrobeSiren,      FamilyFileName = "MepAutoBim_Horn_Strobe_Siren_v3",  SymbolCode = "H/S",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 125,  DepthMm = 65,  HeightMm = 125,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Horn*Strobe*.rfa", "*Strobe*.rfa" }, R = 195, G = 45,  B = 165 } },
-                { StandardMepFamilyKind.EmergencyLight,       new StandardFamilySpec { Kind = StandardMepFamilyKind.EmergencyLight,       FamilyFileName = "MepAutoBim_Emergency_Light_v3",    SymbolCode = "EM",   TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 320,  DepthMm = 110, HeightMm = 60,   IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Emergency*Light*.rfa" }, R = 230, G = 160, B = 15  } },
-                { StandardMepFamilyKind.ExitSign,             new StandardFamilySpec { Kind = StandardMepFamilyKind.ExitSign,             FamilyFileName = "MepAutoBim_EXIT_Sign_v3",          SymbolCode = "EXIT", TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 360,  DepthMm = 50,  HeightMm = 180,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Exit*Sign*.rfa" }, R = 16,  G = 175, B = 85  } },
+                { StandardMepFamilyKind.ManualCallPoint,      new StandardFamilySpec { Kind = StandardMepFamilyKind.ManualCallPoint,      FamilyFileName = "MepAutoBim_MCP_BreakGlass_v3",     SymbolCode = "MCP",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 100,  DepthMm = 55,  HeightMm = 100,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 225, G = 25,  B = 25  } },
+                { StandardMepFamilyKind.HornStrobeSiren,      new StandardFamilySpec { Kind = StandardMepFamilyKind.HornStrobeSiren,      FamilyFileName = "MepAutoBim_Horn_Strobe_Siren_v3",  SymbolCode = "H/S",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 125,  DepthMm = 65,  HeightMm = 125,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 195, G = 45,  B = 165 } },
+                { StandardMepFamilyKind.EmergencyLight,       new StandardFamilySpec { Kind = StandardMepFamilyKind.EmergencyLight,       FamilyFileName = "MepAutoBim_Emergency_Light_v3",    SymbolCode = "EM",   TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 320,  DepthMm = 110, HeightMm = 60,   IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 230, G = 160, B = 15  } },
+                { StandardMepFamilyKind.ExitSign,             new StandardFamilySpec { Kind = StandardMepFamilyKind.ExitSign,             FamilyFileName = "MepAutoBim_EXIT_Sign_v3",          SymbolCode = "EXIT", TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 360,  DepthMm = 50,  HeightMm = 180,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 16,  G = 175, B = 85  } },
                 { StandardMepFamilyKind.EscapeDirectionSign,  new StandardFamilySpec { Kind = StandardMepFamilyKind.EscapeDirectionSign,  FamilyFileName = "MepAutoBim_Escape_Dir_Sign_v3",    SymbolCode = "ESC",  TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 360,  DepthMm = 50,  HeightMm = 180,  IsCylinder = false, CenterVertically = false, R = 16,  G = 175, B = 85  } },
                 { StandardMepFamilyKind.StandingPerson,       new StandardFamilySpec { Kind = StandardMepFamilyKind.StandingPerson,       FamilyFileName = "MepAutoBim_Standing_Person_v3",    SymbolCode = "MAN",  TargetCategory = BuiltInCategory.OST_Entourage,           WidthMm = 440,  DepthMm = 280, HeightMm = 1720, IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*RPC*Male*.rfa", "*RPC*Female*.rfa", "*Person*.rfa" }, R = 30,  G = 144, B = 255 } },
                 { StandardMepFamilyKind.ReturnGrille,         new StandardFamilySpec { Kind = StandardMepFamilyKind.ReturnGrille,         FamilyFileName = "MepAutoBim_Return_Grille_v4",      SymbolCode = "RCD",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 600,  DepthMm = 600, HeightMm = 140,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Return*Diffuser*Round*.rfa", "*Return*Diffuser*.rfa" }, R = 16,  G = 175, B = 115 } },
                 { StandardMepFamilyKind.LowReturnGrille,      new StandardFamilySpec { Kind = StandardMepFamilyKind.LowReturnGrille,      FamilyFileName = "MepAutoBim_Low_Return_Grille_v4",  SymbolCode = "LRG",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 140,  DepthMm = 600, HeightMm = 300,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 14,  G = 155, B = 125 } },
                 { StandardMepFamilyKind.DuctedSplitUnit,      new StandardFamilySpec { Kind = StandardMepFamilyKind.DuctedSplitUnit,      FamilyFileName = "MepAutoBim_Ducted_Split_FCU_v4",   SymbolCode = "DS",   TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 950,  DepthMm = 550, HeightMm = 280,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 25,  G = 110, B = 215 } },
-                { StandardMepFamilyKind.FireExtinguisher,     new StandardFamilySpec { Kind = StandardMepFamilyKind.FireExtinguisher,     FamilyFileName = "MepAutoBim_Fire_Extinguisher_v4",  SymbolCode = "FE",   TargetCategory = BuiltInCategory.OST_SpecialityEquipment, WidthMm = 170,  DepthMm = 170, HeightMm = 560,  IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Fire*Extinguisher*.rfa" }, R = 225, G = 28,  B = 28  } },
+                { StandardMepFamilyKind.FireExtinguisher,     new StandardFamilySpec { Kind = StandardMepFamilyKind.FireExtinguisher,     FamilyFileName = "MepAutoBim_Fire_Extinguisher_v5",  SymbolCode = "FE",   TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 170,  DepthMm = 170, HeightMm = 560,  IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 225, G = 28,  B = 28  } },
                 { StandardMepFamilyKind.GasCylinderBank,      new StandardFamilySpec { Kind = StandardMepFamilyKind.GasCylinderBank,      FamilyFileName = "MepAutoBim_Gas_Cylinder_v4",       SymbolCode = "CYL",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 280,  DepthMm = 280, HeightMm = 1480, IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 195, G = 35,  B = 45  } },
                 { StandardMepFamilyKind.GasDischargeNozzle,   new StandardFamilySpec { Kind = StandardMepFamilyKind.GasDischargeNozzle,   FamilyFileName = "MepAutoBim_Gas_Nozzle_v4",         SymbolCode = "NZL",  TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 90,   DepthMm = 90,  HeightMm = 110,  IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 185, G = 45,  B = 195 } },
                 { StandardMepFamilyKind.GasReleasingPanel,    new StandardFamilySpec { Kind = StandardMepFamilyKind.GasReleasingPanel,    FamilyFileName = "MepAutoBim_Gas_Panel_v4",          SymbolCode = "GRCP", TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 450,  DepthMm = 140, HeightMm = 550,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 215, G = 35,  B = 45  } },
@@ -294,6 +294,18 @@ namespace MepAutoBim.Revit.Mapping
 
             Element placed = null;
             FamilySymbol sym = ResolveOrLoadStandardSymbol(doc, kind, mappedName);
+
+            // حماية صارمة: رفض أي فاميلي Wall-Hosted أو Ceiling-Hosted (التي تختفي أو تفشل عند وضعها بدون Host) واستبدالها فوراً بمجسمنا القياسي!
+            if (sym != null)
+            {
+                try
+                {
+                    var ptType = sym.Family != null ? sym.Family.FamilyPlacementType : FamilyPlacementType.OneLevelBased;
+                    if (ptType == FamilyPlacementType.OneLevelBasedHosted || ptType == FamilyPlacementType.TwoLevelsBased)
+                        sym = null;
+                }
+                catch { }
+            }
 
             if (sym != null)
             {
@@ -569,6 +581,10 @@ namespace MepAutoBim.Revit.Mapping
                     {
                         BuildDuctedSplitUnitGeometryAndConnectors(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
                     }
+                    else if (spec.Kind == StandardMepFamilyKind.FireHoseCabinet)
+                    {
+                        BuildFireHoseCabinetGeometryAndConnector(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+                    }
                     else if (spec.Kind == StandardMepFamilyKind.FireExtinguisher)
                     {
                         BuildFireExtinguisherGeometry(famDoc);
@@ -756,6 +772,36 @@ namespace MepAutoBim.Revit.Mapping
                 {
                     ConnectorElement cr = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.ReturnAir, ConnectorProfileType.Rectangular, retFace);
                     if (cr != null) SetRectConnectorSize(cr, 400.0, 200.0);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// يبني فاميلي صندوق حريق واقعي ثلاثي الأبعاد (800×260×800 مم):
+        /// جسم الصندوق + برواز الباب الأمامي البارز + مقبض الباب + بكرة الخرطوم الداخلية + عنق توصيل علوي بـ PipeConnector DN50!
+        /// </summary>
+        private static void BuildFireHoseCabinetGeometryAndConnector(Document famDoc, double wMm, double dMm, double hMm)
+        {
+            // 1) جسم صندوق الحريق الرئيسي (مثبت عند Z = 0..800mm)
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, 0.0, wMm, dMm, hMm);
+            // 2) إطار الباب الأمامي البارز (Front Trim Frame + Handle على وجه +Y)
+            CreateBoxExtrusion(famDoc, 0.0, (dMm * 0.5) + 12.0, 20.0, wMm - 40.0, 24.0, hMm - 40.0);
+            CreateBoxExtrusion(famDoc, (wMm * 0.36), (dMm * 0.5) + 34.0, (hMm * 0.45), 24.0, 24.0, 120.0);
+            // 3) عنق دخول المياه العلوي (Top DN50 Inlet Neck عند Z = hMm .. hMm+65mm) مع PipeConnector حقيقي!
+            Extrusion inletNeck = CreateCylExtrusion(famDoc, -wMm * 0.25, 0.0, hMm, 28.0, 65.0);
+            try
+            {
+                famDoc.Regenerate();
+                Reference topFace = FindPlanarFaceRef(inletNeck, XYZ.BasisZ);
+                if (topFace != null)
+                {
+                    ConnectorElement conn = ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.FireProtectWet, topFace);
+                    if (conn != null)
+                    {
+                        Parameter pRad = conn.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                        if (pRad != null && !pRad.IsReadOnly) pRad.Set(RevitUnitHelper.MmToFeet(25.0)); // DN50 (2")
+                    }
                 }
             }
             catch { }

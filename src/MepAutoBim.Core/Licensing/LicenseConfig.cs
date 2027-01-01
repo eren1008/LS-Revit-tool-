@@ -3,7 +3,7 @@
     public static class LicenseConfig
     {
         public const string ProductName = "MEP AUTO BIM for Revit (2020-2027)";
-        public const string CurrentVersion = "2.5.0";
+        public const string CurrentVersion = "2.6.0";
         public const string KeyPrefixV2 = "MEPRVT2-";
 
         // يُملأ تلقائياً أثناء البناء على GitHub Actions من المستودع و GitHub Secrets

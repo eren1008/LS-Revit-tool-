@@ -298,23 +298,26 @@ namespace MepAutoBim.Revit.Engines
                     double fhcHeaderZFt = netZFt + RevitUnitHelper.MmToFeet(180.0);
                     double fhcBranchDn = (opts.FhcBranchDnMm >= 38.0 && opts.FhcBranchDnMm <= 65.0) ? opts.FhcBranchDnMm : 50.0;
 
-                    var placedFhcPtsFt = new List<XYZ>();
+                    var placedFhcTargets = new List<(XYZ ConnectPtFt, Connector PipeConn)>();
                     foreach (var loc in fhcLocs)
                     {
-                        XYZ fhcPt = new XYZ(RevitUnitHelper.MmToFeet(loc.PtMm.X), RevitUnitHelper.MmToFeet(loc.PtMm.Y), fhcZFt);
-                        if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                        // صندوق الحريق 800×260×800 يرتفع قاعه عند 950 مم (منتصفه 1.35م، وأعلاه 1.75م)
+                        XYZ fhcBasePt = new XYZ(RevitUnitHelper.MmToFeet(loc.PtMm.X), RevitUnitHelper.MmToFeet(loc.PtMm.Y), RevitUnitHelper.MmToFeet(floorZMm + Math.Max(800.0, opts.FhcMountingHeightMm - 400.0)));
+                        Element fhcEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
                             doc, floorView, StandardMepFamilyKind.FireHoseCabinet, profile.FireHoseCabinetFamily,
-                            fhcPt, lvl, loc.RotRad, $"FHC-{fp.LevelName}-{report.FhcPlaced + 1:00}",
-                            $"Fire Hose Cabinet 100 GPM (DN{fhcBranchDn:0} | 30m Corridor Coverage | Upstream of ZCV)", runTag) != null)
-                            report.FhcPlaced++;
-                        placedFhcPtsFt.Add(fhcPt);
+                            fhcBasePt, lvl, loc.RotRad - Math.PI * 0.5, $"FHC-{fp.LevelName}-{report.FhcPlaced + 1:00}",
+                            $"Fire Hose Cabinet 100 GPM (DN{fhcBranchDn:0} | 30m Corridor Coverage | Upstream of ZCV)", runTag);
+                        if (fhcEl != null) report.FhcPlaced++;
+                        Connector fhcConn = MepNetworkConnectivityHelper.GetPrimaryConnector(fhcEl, Domain.DomainPiping);
+                        XYZ dropTargetPt = fhcConn != null ? fhcConn.Origin : (fhcBasePt + new XYZ(0, 0, RevitUnitHelper.MmToFeet(800.0)));
+                        placedFhcTargets.Add((dropTargetPt, fhcConn));
                     }
 
-                    if (placedFhcPtsFt.Count > 0)
+                    if (placedFhcTargets.Count > 0)
                     {
                         BuildDedicatedFhcPipingNetworkUpstreamOfZcv(
                             doc, lvl, sysTypeId, pipeTypeId, curRiserIn,
-                            riserXFt, riserYFt, fhcHeaderZFt, placedFhcPtsFt, fhcBranchDn, runTag, report);
+                            riserXFt, riserYFt, netZFt, fhcHeaderZFt, placedFhcTargets, fhcBranchDn, runTag, report);
                     }
                 }
 
@@ -1045,7 +1048,7 @@ namespace MepAutoBim.Revit.Engines
                     for (int s = 0; s < steps; s++)
                     {
                         double t = (s + 0.5) / steps;
-                        var cand = new MepPt2D(a.X + t * (b.X - a.X) + inward.X * 80.0, a.Y + t * (b.Y - a.Y) + inward.Y * 80.0);
+                        var cand = new MepPt2D(a.X + t * (b.X - a.X) + inward.X * 150.0, a.Y + t * (b.Y - a.Y) + inward.Y * 150.0);
                         bool nearDoor = levelDoors != null && levelDoors.Any(d0 => d0.LocationMm.To2D().DistanceTo(cand) < 1100.0);
                         if (!nearDoor)
                             corridorCandidates.Add((cand, rot));
@@ -1169,34 +1172,46 @@ namespace MepAutoBim.Revit.Engines
             Pipe riserPipe,
             double riserXFt,
             double riserYFt,
+            double mainNetZFt,
             double fhcHeaderZFt,
-            List<XYZ> fhcPtsFt,
+            List<(XYZ ConnectPtFt, Connector PipeConn)> fhcTargets,
             double branchDnMm,
             string runTag,
             FireNetwork3DReport report)
         {
-            if (fhcPtsFt == null || fhcPtsFt.Count == 0) return;
+            if (fhcTargets == null || fhcTargets.Count == 0) return;
 
-            XYZ riserTapNode = new XYZ(riserXFt, riserYFt, fhcHeaderZFt);
-            double subMainDnMm = fhcPtsFt.Count >= 2 ? 100.0 : branchDnMm; // 4" (100mm) للـ Sub-Main عندما يغذي صندوقين فأكثر، أو DN50/40 لصندوق واحد
+            double subMainDnMm = fhcTargets.Count >= 2 ? 100.0 : branchDnMm;
+            double corridorSpineYFt = fhcTargets.Average(p0 => p0.ConnectPtFt.Y);
+            var orderedFhc = fhcTargets.OrderBy(p0 => Math.Abs(p0.ConnectPtFt.X - riserXFt)).ToList();
 
-            // مسار رئيسي في الطرقة على محور Y المتوسط لصناديق الحريق
-            double corridorSpineYFt = fhcPtsFt.Average(p0 => p0.Y);
-            var orderedFhc = fhcPtsFt.OrderBy(p0 => Math.Abs(p0.X - riserXFt)).ToList();
+            // 1) وصلة رأسية صاعدة من الرايزر الرئيسي 6" (قبل ZCV) حتى منسوب خط الـ FHC (fhcHeaderZFt)
+            XYZ riserTapPt = new XYZ(riserXFt, riserYFt, mainNetZFt - RevitUnitHelper.MmToFeet(240.0));
+            XYZ riserTopFhcPt = new XYZ(riserXFt, riserYFt, fhcHeaderZFt);
+            Pipe fhcRiserTakeoff = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, riserTapPt, riserTopFhcPt, subMainDnMm, runTag, $"FHC Riser Stub DN{subMainDnMm:0} (Upstream of ZCV)");
+            if (fhcRiserTakeoff != null) report.PipesCreated++;
 
-            // 1) خط تغذية عمودي/أفقي 90° من الرايزر 6" (قبل ZCV) إلى محور ممر الصناديق (corridorSpineYFt)
-            XYZ riserClearStart = new XYZ(riserXFt, riserYFt + (corridorSpineYFt >= riserYFt ? 1.0 : -1.0) * RevitUnitHelper.MmToFeet(110.0), fhcHeaderZFt);
+            // 2) خط تغذية أفقي متعامد 90° من الرايزر إلى محور الطرقة (corridorSpineYFt)
             XYZ spineEntryPt = new XYZ(riserXFt, corridorSpineYFt, fhcHeaderZFt);
             Pipe riserToSpine = null;
-            if (Math.Abs(corridorSpineYFt - riserYFt) > RevitUnitHelper.MmToFeet(220.0))
+            if (Math.Abs(corridorSpineYFt - riserYFt) > RevitUnitHelper.MmToFeet(180.0))
             {
-                riserToSpine = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, riserClearStart, spineEntryPt, subMainDnMm, runTag, $"FHC Main Feed DN{subMainDnMm:0} (Upstream of ZCV)");
-                if (riserToSpine != null) report.PipesCreated++;
+                riserToSpine = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, riserTopFhcPt, spineEntryPt, subMainDnMm, runTag, $"FHC Main Feed DN{subMainDnMm:0} (Upstream of ZCV)");
+                if (riserToSpine != null)
+                {
+                    report.PipesCreated++;
+                    if (fhcRiserTakeoff != null)
+                    {
+                        doc.Regenerate();
+                        if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, fhcRiserTakeoff, riserToSpine, riserTopFhcPt))
+                            report.ElbowsCreated++;
+                    }
+                }
             }
 
-            // 2) خط الـ FHC Sub-Main المستمر داخل الطرقة ليغطي جميع الصناديق من أدنى X إلى أقصى X
-            double minX = Math.Min(riserXFt, orderedFhc.Min(p0 => p0.X));
-            double maxX = Math.Max(riserXFt, orderedFhc.Max(p0 => p0.X));
+            // 3) خط الـ FHC Sub-Main المستمر داخل الطرقة ليغطي كل الصناديق من أدنى X إلى أقصى X
+            double minX = Math.Min(riserXFt, orderedFhc.Min(p0 => p0.ConnectPtFt.X));
+            double maxX = Math.Max(riserXFt, orderedFhc.Max(p0 => p0.ConnectPtFt.X));
             var fhcSpineSegments = new List<Pipe>();
 
             if (maxX - minX > RevitUnitHelper.MmToFeet(180.0))
@@ -1214,19 +1229,20 @@ namespace MepAutoBim.Revit.Engines
 
             doc.Regenerate();
 
-            // ربط riserToSpine بخط الـ FHC Sub-Main بـ Tee أو Elbow
-            if (riserToSpine != null && fhcSpineSegments.Count > 0)
+            Pipe feedToSpine = riserToSpine ?? fhcRiserTakeoff;
+            if (feedToSpine != null && fhcSpineSegments.Count > 0)
             {
-                if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, fhcSpineSegments, riserToSpine, spineEntryPt, out bool asElb))
+                if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, fhcSpineSegments, feedToSpine, spineEntryPt, out bool asElb))
                 {
                     if (asElb) report.ElbowsCreated++;
                     else report.TeesCreated++;
                 }
             }
 
-            // 3) من خط الـ FHC Sub-Main: إخراج فرع مستقل لكل صندوق (1.5" = 40mm أو 2" = 50mm) بـ Tee حقيقي ← Arm-Over 90° ← كوع نازل للصندوق (1.35م)!
-            foreach (XYZ fhcPt in orderedFhc)
+            // 4) من خط الـ FHC Sub-Main: فرع مستقل لكل صندوق (2" أو 1.5") بـ Tee حقيقي ← Arm-Over 90° ← كوع نازل ← كونكتور الصندوق!
+            foreach (var fhc in orderedFhc)
             {
+                XYZ fhcPt = fhc.ConnectPtFt;
                 XYZ spineNode = new XYZ(fhcPt.X, corridorSpineYFt, fhcHeaderZFt);
                 XYZ topDropNode = new XYZ(fhcPt.X, fhcPt.Y, fhcHeaderZFt);
                 double dy = fhcPt.Y - corridorSpineYFt;
@@ -1265,6 +1281,12 @@ namespace MepAutoBim.Revit.Engines
                         if (asElb) report.ElbowsCreated++;
                         else report.TeesCreated++;
                     }
+                }
+
+                if (dropPipe != null && fhc.PipeConn != null)
+                {
+                    doc.Regenerate();
+                    MepNetworkConnectivityHelper.ConnectCurveToElementConnector(doc, dropPipe, fhc.PipeConn);
                 }
             }
         }
