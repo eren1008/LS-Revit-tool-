@@ -426,7 +426,7 @@ namespace MepAutoBim.Revit.Helpers
         public static bool IsTapPreferred(DuctType dt)
         {
             if (dt == null) return true;
-            try { return dt.PreferredJunctionType == PreferredJunctionType.Tap; }
+            try { return string.Equals(dt.PreferredJunctionType.ToString(), "Tap", StringComparison.OrdinalIgnoreCase); }
             catch { return true; }
         }
 

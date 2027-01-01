@@ -433,7 +433,7 @@ namespace MepAutoBim.Revit.Mapping
                     {
                         SetRectConnectorSize(c1, wYMm, hZMm);
                         SetRectConnectorSize(c2, wYMm, hZMm);
-                        try { c1.ConnectTo(c2); } catch { }
+                        try { c1.SetLinkedConnectorElement(c2); } catch { }
                     }
                 }
             }
