@@ -93,7 +93,7 @@ namespace MepAutoBim.Revit.Engines
 
         public static FullProjectFireReport BuildFullBuildingFireProtection(
             Document doc,
-            XYZ? clientPickedRiserFeet,
+            XYZ clientPickedRiserFeet,
             IList<MepFloorPlanItem> selectedFloors,
             IList<MepRoomModel> editedRoomsSnapshot,
             ArchScanResult scan,
@@ -150,10 +150,10 @@ namespace MepAutoBim.Revit.Engines
             }
 
             // 1) Resolve single aligned vertical 6" Fire Riser across ALL floors (Auto or Client Picked)
-            XYZ riserPt = (!opts.AutoDetectRiserLocation && clientPickedRiserFeet.HasValue)
-                ? clientPickedRiserFeet.Value
+            XYZ riserPt = (!opts.AutoDetectRiserLocation && clientPickedRiserFeet != null)
+                ? clientPickedRiserFeet
                 : ComputeOptimalBuildingRiserPointFeet(selectedFloors, scan);
-            report.RiserModeLabel = (!opts.AutoDetectRiserLocation && clientPickedRiserFeet.HasValue)
+            report.RiserModeLabel = (!opts.AutoDetectRiserLocation && clientPickedRiserFeet != null)
                 ? "Client-Picked Riser"
                 : "Auto-Aligned Multi-Floor Riser";
 

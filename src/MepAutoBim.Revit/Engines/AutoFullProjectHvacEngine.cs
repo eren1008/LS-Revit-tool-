@@ -711,8 +711,8 @@ namespace MepAutoBim.Revit.Engines
             }
 
             // Build Vertical CHWS & CHWR Pipe Risers + Per-Floor Horizontal Piping connecting EVERY Chilled Water FCU up to the Roof Chiller Plant!
-            XYZ? fcuChwsRiserRoofPtFt = null;
-            XYZ? fcuChwrRiserRoofPtFt = null;
+            XYZ fcuChwsRiserRoofPtFt = null;
+            XYZ fcuChwrRiserRoofPtFt = null;
             double fcuTotalChwGpm = placedChwFcus.Sum(f0 => f0.Gpm);
             if (placedChwFcus.Count > 0 && chwPipeType != null && chwsSys != null && chwrSys != null)
             {
@@ -982,7 +982,7 @@ namespace MepAutoBim.Revit.Engines
             Document doc, ViewPlan roofView, Level roofHostLevel, double roofElevMm,
             DuctType ductType, MechanicalSystemType supSys, MechanicalSystemType retSys,
             PipeType chwPipeType, PipingSystemType chwsSys, PipingSystemType chwrSys,
-            List<AhuShaftPlan> ahuPlans, XYZ? fcuChwsRiserRoofPtFt, XYZ? fcuChwrRiserRoofPtFt, double fcuTotalChwGpm,
+            List<AhuShaftPlan> ahuPlans, XYZ fcuChwsRiserRoofPtFt, XYZ fcuChwrRiserRoofPtFt, double fcuTotalChwGpm,
             List<RoofOduOrder> roofOduOrders,
             double bMinX, double bMaxX, double bMinY, double bMaxY,
             FullProjectHvacOptions opts, string runTag, FullProjectHvacReport report)
@@ -1171,7 +1171,7 @@ namespace MepAutoBim.Revit.Engines
 
         private static void BuildRoofChilledWaterHeaderAndBranches(
             Document doc, Level roofLvl, ElementId pipeTypeId, ElementId sysTypeId,
-            List<XYZ> chillerPtsFt, List<AhuShaftPlan> ahuPlans, XYZ? fcuRiserRoofPtFt, double fcuTotalGpm, bool isReturn,
+            List<XYZ> chillerPtsFt, List<AhuShaftPlan> ahuPlans, XYZ fcuRiserRoofPtFt, double fcuTotalGpm, bool isReturn,
             double mainHeaderDnMm, double headerYMm, double headerZMm, string runTag, FullProjectHvacReport report)
         {
             string sysLbl = isReturn ? "CHWR" : "CHWS";
@@ -1181,7 +1181,7 @@ namespace MepAutoBim.Revit.Engines
             var allXFt = new List<double>();
             allXFt.AddRange(chillerPtsFt.Select(p0 => p0.X));
             allXFt.AddRange(ahuPlans.Select(a0 => (isReturn ? a0.ChwrCoilPtFt.X : a0.ChwsCoilPtFt.X)));
-            if (fcuRiserRoofPtFt.HasValue) allXFt.Add(fcuRiserRoofPtFt.Value.X);
+            if (fcuRiserRoofPtFt != null) allXFt.Add(fcuRiserRoofPtFt.X);
             if (allXFt.Count == 0) return;
 
             double minX = allXFt.Min();
@@ -1231,9 +1231,9 @@ namespace MepAutoBim.Revit.Engines
             }
 
             // Connect the Vertical CHWS/CHWR FCU Riser top point cleanly into the Roof Main CHW Header!
-            if (fcuRiserRoofPtFt.HasValue && fcuTotalGpm > 0.5)
+            if (fcuRiserRoofPtFt != null && fcuTotalGpm > 0.5)
             {
-                XYZ rPt = fcuRiserRoofPtFt.Value;
+                XYZ rPt = fcuRiserRoofPtFt;
                 XYZ hNode = new XYZ(rPt.X, hYFt, hZFt);
                 XYZ rTopAtZ = new XYZ(rPt.X, rPt.Y, hZFt);
                 double fcuRiserDn = Math.Max(32.0, Math.Min(mainHeaderDnMm, EngineeringCodeCore.GetChilledWaterPipeDnMm(fcuTotalGpm)));

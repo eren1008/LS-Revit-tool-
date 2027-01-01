@@ -601,8 +601,8 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.ManualReleaseAbort, StandardMepFamilyKind.SmokeDetector,
                             StandardMepFamilyKind.HeatDetector, StandardMepFamilyKind.HornStrobeSiren);
 
-                        XYZ? pickedRiser = autoRiser
-                            ? (XYZ?)null
+                        XYZ pickedRiser = autoRiser
+                            ? null
                             : uidoc.Selection.PickPoint("Pick Aligned Multi-Floor Fire Riser Location");
 
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
