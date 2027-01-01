@@ -48,7 +48,9 @@ namespace MepAutoBim.Revit.Mapping
         RoofChillerUnit = 32,
         ChilledWaterPump = 33,
         RoofAirHandlingUnit = 34,
-        ChilledWaterFcu = 35
+        ChilledWaterFcu = 35,
+        ElevatorCab = 36,
+        CarEntryGate = 37
     }
 
     public class StandardFamilySpec
@@ -122,7 +124,9 @@ namespace MepAutoBim.Revit.Mapping
                 { StandardMepFamilyKind.RoofChillerUnit,          new StandardFamilySpec { Kind = StandardMepFamilyKind.RoofChillerUnit,          FamilyFileName = "MepAutoBim_Roof_Chiller_v7",       SymbolCode = "CH",   TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 4200, DepthMm = 2100, HeightMm = 2200, IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 20,  G = 95,  B = 185 } },
                 { StandardMepFamilyKind.ChilledWaterPump,         new StandardFamilySpec { Kind = StandardMepFamilyKind.ChilledWaterPump,         FamilyFileName = "MepAutoBim_CHW_Pump_v7",           SymbolCode = "CHWP", TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 1100, DepthMm = 650,  HeightMm = 750,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 15,  G = 135, B = 180 } },
                 { StandardMepFamilyKind.RoofAirHandlingUnit,      new StandardFamilySpec { Kind = StandardMepFamilyKind.RoofAirHandlingUnit,      FamilyFileName = "MepAutoBim_Roof_AHU_v7",           SymbolCode = "AHU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 3600, DepthMm = 1850, HeightMm = 1650, IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 32,  G = 148, B = 195 } },
-                { StandardMepFamilyKind.ChilledWaterFcu,          new StandardFamilySpec { Kind = StandardMepFamilyKind.ChilledWaterFcu,          FamilyFileName = "MepAutoBim_CHW_FCU_v7",            SymbolCode = "FCU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 1050, DepthMm = 560,  HeightMm = 280,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 16,  G = 142, B = 200 } }
+                { StandardMepFamilyKind.ChilledWaterFcu,          new StandardFamilySpec { Kind = StandardMepFamilyKind.ChilledWaterFcu,          FamilyFileName = "MepAutoBim_CHW_FCU_v7",            SymbolCode = "FCU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 1050, DepthMm = 560,  HeightMm = 280,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 16,  G = 142, B = 200 } },
+                { StandardMepFamilyKind.ElevatorCab,              new StandardFamilySpec { Kind = StandardMepFamilyKind.ElevatorCab,              FamilyFileName = "MepAutoBim_Elevator_Cab_v8",       SymbolCode = "ELEV", TargetCategory = BuiltInCategory.OST_GenericModel,        WidthMm = 1550, DepthMm = 1550, HeightMm = 2350, IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 70,  G = 115, B = 155 } },
+                { StandardMepFamilyKind.CarEntryGate,             new StandardFamilySpec { Kind = StandardMepFamilyKind.CarEntryGate,             FamilyFileName = "MepAutoBim_Car_Entry_Gate_v8",     SymbolCode = "GATE", TargetCategory = BuiltInCategory.OST_GenericModel,        WidthMm = 3600, DepthMm = 320,  HeightMm = 2750, IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 215, G = 145, B = 25  } }
             };
 
         public static StandardFamilySpec GetSpec(StandardMepFamilyKind kind) => Specs[kind];
@@ -1035,6 +1039,14 @@ namespace MepAutoBim.Revit.Mapping
                     {
                         BuildChilledWaterFcuGeometryAndConnectors(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
                     }
+                    else if (spec.Kind == StandardMepFamilyKind.ElevatorCab)
+                    {
+                        BuildElevatorCabGeometry(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+                    }
+                    else if (spec.Kind == StandardMepFamilyKind.CarEntryGate)
+                    {
+                        BuildCarEntryGateGeometry(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+                    }
                     else
                     {
                         BuildSimpleExtrusion(famDoc, spec);
@@ -1613,6 +1625,47 @@ namespace MepAutoBim.Revit.Mapping
                 }
             }
             catch { }
+        }
+
+        /// <summary>
+        /// Builds a realistic 3D Elevator Car (Cab + Steel Sling Frame + Sliding Door Panels + Counterweight Guide Rails).
+        /// </summary>
+        private static void BuildElevatorCabGeometry(Document famDoc, double wMm, double dMm, double hMm)
+        {
+            // Platform floor & ceiling slab
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, 0.0, wMm, dMm, 120.0);
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, hMm - 140.0, wMm, dMm, 140.0);
+            // Back & Side cab enclosure panels
+            CreateBoxExtrusion(famDoc, 0.0, -(dMm * 0.5) + 45.0, 120.0, wMm, 90.0, hMm - 260.0);
+            CreateBoxExtrusion(famDoc, -(wMm * 0.5) + 45.0, 0.0, 120.0, 90.0, dMm, hMm - 260.0);
+            CreateBoxExtrusion(famDoc, (wMm * 0.5) - 45.0, 0.0, 120.0, 90.0, dMm, hMm - 260.0);
+            // Front double-leaf sliding doors (+Y face) with center seam & top operator header
+            double doorW = (wMm - 320.0) * 0.5;
+            CreateBoxExtrusion(famDoc, -(doorW * 0.5) - 8.0, (dMm * 0.5) - 40.0, 120.0, doorW, 50.0, hMm - 380.0);
+            CreateBoxExtrusion(famDoc, (doorW * 0.5) + 8.0, (dMm * 0.5) - 40.0, 120.0, doorW, 50.0, hMm - 380.0);
+            CreateBoxExtrusion(famDoc, 0.0, (dMm * 0.5) - 45.0, hMm - 260.0, wMm, 110.0, 180.0);
+            // Top traction crosshead beam & side guide shoes
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, hMm, wMm + 120.0, 200.0, 160.0);
+            CreateBoxExtrusion(famDoc, -(wMm * 0.5) - 55.0, 0.0, 0.0, 90.0, 140.0, hMm + 160.0);
+            CreateBoxExtrusion(famDoc, (wMm * 0.5) + 55.0, 0.0, 0.0, 90.0, 140.0, hMm + 160.0);
+        }
+
+        /// <summary>
+        /// Builds a realistic 3D Vehicle Entry / Garage Gate Portal Frame (Side Jambs + Overhead Roller Drum Box + Clearance Beam).
+        /// </summary>
+        private static void BuildCarEntryGateGeometry(Document famDoc, double wMm, double dMm, double hMm)
+        {
+            double jambW = 180.0;
+            double headH = 320.0;
+            // Left & Right structural jamb columns
+            CreateBoxExtrusion(famDoc, -(wMm * 0.5) + (jambW * 0.5), 0.0, 0.0, jambW, dMm, hMm);
+            CreateBoxExtrusion(famDoc, (wMm * 0.5) - (jambW * 0.5), 0.0, 0.0, jambW, dMm, hMm);
+            // Top clearance header beam + overhead roller shutter hood box
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, hMm - headH, wMm, dMm + 60.0, headH);
+            CreateBoxExtrusion(famDoc, 0.0, 40.0, hMm - headH - 90.0, wMm - jambW * 2.0, 140.0, 90.0);
+            // Side protective bollards at base
+            CreateCylExtrusion(famDoc, -(wMm * 0.5) + 90.0, (dMm * 0.5) + 120.0, 0.0, 75.0, 950.0);
+            CreateCylExtrusion(famDoc, (wMm * 0.5) - 90.0, (dMm * 0.5) + 120.0, 0.0, 75.0, 950.0);
         }
 
         private static void BuildSimpleExtrusion(Document famDoc, StandardFamilySpec spec)

@@ -14,6 +14,7 @@ using MepAutoBim.Core.Models;
 using MepAutoBim.Revit.Engines;
 using MepAutoBim.Revit.Helpers;
 using MepAutoBim.Revit.Licensing;
+using MepAutoBim.Revit.Mapping;
 using MepAutoBim.Revit.Threading;
 using WpfBrushes = System.Windows.Media.Brushes;
 using WpfColor = System.Windows.Media.Color;
@@ -53,10 +54,10 @@ namespace MepAutoBim.Revit.UI
         {
             Title = $"MEP AUTO BIM — Arch Revit Create from CAD (v{LicenseConfig.CurrentVersion})";
             try { var ic = RibbonIconHelper.LoadIcon32("archcad"); if (ic != null) Icon = ic; } catch { }
-            Width = 900;
-            Height = 710;
-            MinWidth = 740;
-            MinHeight = 580;
+            Width = 930;
+            Height = 755;
+            MinWidth = 760;
+            MinHeight = 620;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = new WpfSolidColorBrush(WpfColor.FromRgb(22, 26, 32));
             Foreground = WpfBrushes.White;
@@ -168,10 +169,18 @@ namespace MepAutoBim.Revit.UI
             var chkRoof = MakeCheck("Create Roof Level & 25cm Concrete Roof Slab", true);
             var chkDoors = MakeCheck("Auto-place Doors from CAD Arcs", true);
             var chkRooms = MakeCheck("Auto-create Revit Rooms & match CAD Room Names", true);
+            var chkStairs = MakeCheck("Auto-build Stairs + Stairwell Slab Openings", true);
+            var chkElevs = MakeCheck("Auto-build Elevators + Shafts & Slab Openings", true);
+            var chkRamps = MakeCheck("Auto-build Vehicle Ramps (25cm Sloped) + Slab Openings", true);
+            var chkCarEntry = MakeCheck("Auto-build Car Entries / Garage Openings", true);
             var chkDelCad = MakeCheck("Delete raw CAD import after build (unchecked = hide underlay)", false);
             optWrap.Children.Add(chkRoof);
             optWrap.Children.Add(chkDoors);
             optWrap.Children.Add(chkRooms);
+            optWrap.Children.Add(chkStairs);
+            optWrap.Children.Add(chkElevs);
+            optWrap.Children.Add(chkRamps);
+            optWrap.Children.Add(chkCarEntry);
             optWrap.Children.Add(chkDelCad);
             bottomPanel.Children.Add(optWrap);
 
@@ -311,6 +320,10 @@ namespace MepAutoBim.Revit.UI
                     CreateRoofLevelAndSlab = chkRoof.IsChecked == true,
                     PlaceDoorsFromArcs = chkDoors.IsChecked == true,
                     CreateRoomsFromEnclosedWalls = chkRooms.IsChecked == true,
+                    CreateStairsAndOpenings = chkStairs.IsChecked == true,
+                    CreateElevatorsAndShafts = chkElevs.IsChecked == true,
+                    CreateVehicleRampsAndOpenings = chkRamps.IsChecked == true,
+                    CreateCarEntries = chkCarEntry.IsChecked == true,
                     RemoveRawCadImportAfterBuild = chkDelCad.IsChecked == true,
                     AutoOpen3DAndZoomExtents = chkOpen3DZoom.IsChecked == true,
                     AutoSaveStandaloneRvt = chkAutoSaveRvt.IsChecked == true,
@@ -327,6 +340,10 @@ namespace MepAutoBim.Revit.UI
                         MepStatusStrip.Start($"Arch from CAD: Building {floorsSnap.Count} floor(s)...");
                         try
                         {
+                            // Prebuild 3D Elevator Cab & Car Entry Gate families outside Transaction
+                            BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
+                                StandardMepFamilyKind.ElevatorCab, StandardMepFamilyKind.CarEntryGate);
+
                             ArchFromCadReport rep = null;
                             using (var tx = new Transaction(doc, "MEP AUTO BIM — Arch Revit Create from CAD"))
                             {
@@ -334,6 +351,13 @@ namespace MepAutoBim.Revit.UI
                                 MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                                 rep = AutoArchFromCadEngine.BuildRevitArchitectureFromCadFloors(doc, floorsSnap, opts);
                                 tx.Commit();
+                            }
+
+                            // Build native Revit Stairs via StairsEditScope cleanly OUTSIDE any open Transaction!
+                            if (opts.CreateStairsAndOpenings && rep != null && rep.PendingNativeStairs.Count > 0)
+                            {
+                                MepStatusStrip.Report($"Arch from CAD: Building {rep.PendingNativeStairs.Count} native Revit stair(s)...", 89);
+                                AutoArchFromCadEngine.BuildNativeRevitStairsPostTransaction(doc, rep);
                             }
 
                             MepStatusStrip.Report("Arch from CAD: Syncing new floors & rooms...", 92);
@@ -368,7 +392,7 @@ namespace MepAutoBim.Revit.UI
                             }
 
                             if (rep != null)
-                                SetStatus($"✅ Arch Created: {rep.FloorsCreated} Floor(s) | {rep.LevelsCreated} Level(s) | {rep.WallsCreated} Walls | {rep.SlabsCreated} Slabs ({slabMm:0}mm) | {rep.DoorsPlaced} Doors | {rep.RoomsCreated} Rooms ({rep.RoomsNamedFromCad} CAD-named){saveSuffix}");
+                                SetStatus($"✅ Arch Created: {rep.FloorsCreated} Flr | {rep.WallsCreated} Walls | {rep.SlabsCreated} Slabs | {rep.DoorsPlaced} Doors | {rep.StairsCreated} Stairs | {rep.ElevatorsCreated} Elev | {rep.RampsCreated} Ramps | {rep.CarEntriesCreated} CarEntries | {rep.StairOpeningsCut + rep.ElevatorShaftOpeningsCut + rep.RampOpeningsCut} Openings | {rep.RoomsCreated} Rooms{saveSuffix}");
                         }
                         catch { runFailed = true; throw; }
                         finally { MepStatusStrip.Complete(runFailed ? "Arch from CAD failed" : "Arch from CAD Completed!", runFailed); }
