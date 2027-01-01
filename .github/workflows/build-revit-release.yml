@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release Version (e.g. 1.4.0)'
+        description: 'Release Version (e.g. 1.6.0)'
         required: true
-        default: '1.4.0'
+        default: '1.6.0'
       release_notes:
         description: 'Release Notes (ما الجديد في الإصدار)'
         required: false
@@ -56,6 +56,7 @@ jobs:
           $issPath = "Installer/MepRevitInstaller.iss"
           $iss = Get-Content $issPath -Raw -Encoding UTF8
           $iss = $iss -replace '#define MyAppVersion "[^"]*"', "#define MyAppVersion `"$ver`""
+          $iss = $iss -replace '#define MyManifestUrl "[^"]*"', "#define MyManifestUrl `"$manifestUrl`""
           Set-Content $issPath $iss -Encoding UTF8
 
       - name: Build All Revit Versions (2020-2027) & Package Silent Hot-Update ZIPs
