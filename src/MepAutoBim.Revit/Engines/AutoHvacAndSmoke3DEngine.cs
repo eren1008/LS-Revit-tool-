@@ -21,7 +21,8 @@ namespace MepAutoBim.Revit.Engines
     public enum HvacSystemArchitecture
     {
         CentralAhuDucted = 0,   // نظام مركزي (Air Handling Unit — صاج سبلاي + ريتيرن مركزي)
-        DuctedSplitPerRoom = 1  // نظام اسبليت دكتد (ماكينة مستقلة لكل غرفة بالـ TR أو ACH)
+        DuctedSplitPerRoom = 1, // نظام اسبليت دكتد (ماكينة مستقلة لكل غرفة بالـ TR أو ACH)
+        WallMountedSplitAc = 2  // نظام الاسبليت الجداري العادي (وحدة داخلية IDU + وحدة خارجية ODU | حد أقصى 3 طن للوحدة)
     }
 
     public enum HvacReturnMode
@@ -73,6 +74,8 @@ namespace MepAutoBim.Revit.Engines
         public int SubMainsCreated { get; set; }
         public int RoomsServed { get; set; }
         public int DuctedSplitUnitsPlaced { get; set; }
+        public int WallSplitIndoorUnitsPlaced { get; set; }
+        public int WallSplitOutdoorUnitsPlaced { get; set; }
         public double TotalCoolingTons { get; set; }
         public int TerminalsPlaced { get; set; }
         public int ReturnGrillesPlaced { get; set; }
@@ -93,9 +96,11 @@ namespace MepAutoBim.Revit.Engines
 
         public string ToSummaryString()
         {
-            string unitLine = DuctedSplitUnitsPlaced > 0
-                ? $"• ماكينات الاسبليت الدكتد (Ducted Split): {DuctedSplitUnitsPlaced} ماكينة  |  إجمالي التبريد: {TotalCoolingTons:0.0} TR\n"
-                : "";
+            string unitLine = "";
+            if (DuctedSplitUnitsPlaced > 0)
+                unitLine += $"• ماكينات الاسبليت الدكتد (Ducted Split): {DuctedSplitUnitsPlaced} ماكينة  |  إجمالي التبريد: {TotalCoolingTons:0.0} TR\n";
+            if (WallSplitIndoorUnitsPlaced > 0)
+                unitLine += $"• وحدات الاسبليت العادي (حد أقصى 3 طن/وحدة): {WallSplitIndoorUnitsPlaced} داخلية (IDU) + {WallSplitOutdoorUnitsPlaced} خارجية (ODU)  |  إجمالي التبريد: {TotalCoolingTons:0.0} TR\n";
             string msg =
                 $"النظام: {ModeLabel}  |  التشغيل: {RunTag}\n" +
                 $"• الأدوار: {LevelsProcessed}  |  الغرف: {RoomsServed}  |  الخطوط الفرعية (Sub-Mains): {SubMainsCreated}\n" +
@@ -144,6 +149,8 @@ namespace MepAutoBim.Revit.Engines
         {
             if (opts.SystemArchitecture == HvacSystemArchitecture.DuctedSplitPerRoom)
                 return BuildDuctedSplitPerRoomNetwork(doc, selectedFloors, editedRoomsFromGrid, scan, opts, runSession);
+            if (opts.SystemArchitecture == HvacSystemArchitecture.WallMountedSplitAc)
+                return BuildWallMountedSplitAcNetwork(doc, selectedFloors, editedRoomsFromGrid, scan, opts, runSession);
 
             string connLbl = opts.TerminalConnection == TerminalConnectionMode.RigidDuct
                 ? "Rigid"
@@ -952,6 +959,217 @@ namespace MepAutoBim.Revit.Engines
 
             wallPtMm = ctr;
             return true;
+        }
+
+        /// <summary>
+        /// محرك الاسبليت الجداري العادي (Wall-Mounted Split AC — وحدة داخلية IDU + وحدة خارجية ODU):
+        /// • يحسب الحمل الحراري بنفس طرق التكييف (TR تلقائي +25% أمان / TR يدوي / ACH)
+        /// • يلتزم بحد أقصى صارم 3.0 TR لكل وحدة! إذا زاد حمل الغرفة عن 3 طن يوزعه تلقائياً على وحدتين أو أكثر!
+        /// • يضع الوحدة الداخلية على أطول جدار خالٍ في الغرفة (ارتفاع 2.35 م) ويضع الوحدة الخارجية على أقرب واجهة خارجية للمبنى!
+        /// </summary>
+        public static Hvac3DReport BuildWallMountedSplitAcNetwork(
+            Document doc,
+            IList<MepFloorPlanItem> selectedFloors,
+            IList<MepRoomModel> editedRoomsFromGrid,
+            ArchScanResult scan,
+            Hvac3DOptions opts,
+            DedicatedRunSession runSession = null)
+        {
+            var report = new Hvac3DReport
+            {
+                ModeLabel = "Wall-Mounted Split AC (IDU + ODU | Max 3.0 TR/Unit)",
+                RunTag = runSession != null ? runSession.RunTag : "HV-AC"
+            };
+
+            if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
+            {
+                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                return report;
+            }
+
+            if (scan == null)
+                scan = RevitArchScanner.ScanSelectedLevels(doc, selectedFloors);
+
+            var roomOverrides = BuildRoomOverrideLookup(editedRoomsFromGrid);
+            var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
+
+            foreach (var fp in orderedFloors)
+            {
+                Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
+                if (lvl == null) continue;
+                report.LevelsProcessed++;
+
+                ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
+                OrthogonalRouterHelper.EnsureFineDetailOnProjectViews(doc, floorView);
+
+                var levelRooms = scan.Rooms.Where(r0 => r0.LevelElementId == fp.LevelElementId).ToList();
+                var levelDoors = scan.Doors.Where(d0 => d0.LevelElementId == fp.LevelElementId).ToList();
+                double floorZMm = fp.ElevationM * 1000.0;
+
+                // حدود المبنى الخارجية لوضع الوحدات الخارجية (ODU) خارج الواجهة الأقرب لكل غرفة
+                double bMinX = double.MaxValue, bMinY = double.MaxValue, bMaxX = double.MinValue, bMaxY = double.MinValue;
+                foreach (var r0 in levelRooms)
+                {
+                    if (r0.OuterBoundary == null || !r0.OuterBoundary.IsValid) continue;
+                    r0.OuterBoundary.GetBounds(out double rx1, out double ry1, out double rx2, out double ry2);
+                    if (rx1 < bMinX) bMinX = rx1;
+                    if (ry1 < bMinY) bMinY = ry1;
+                    if (rx2 > bMaxX) bMaxX = rx2;
+                    if (ry2 > bMaxY) bMaxY = ry2;
+                }
+
+                var placedOduPtsMm = new List<MepPt2D>();
+
+                foreach (var rm in levelRooms)
+                {
+                    ApplyRoomOverrides(rm, roomOverrides);
+                    if (rm.Activity == RoomActivityKind.StairEnclosure || rm.Activity == RoomActivityKind.Toilet || rm.Activity == RoomActivityKind.Parking)
+                        continue;
+                    if (rm.OuterBoundary == null || !rm.OuterBoundary.IsValid) continue;
+
+                    double roomCfm = ComputeRoomDesignCfm(rm, opts, out double roomTr);
+                    if (roomTr < 0.35 && roomCfm < 150.0) continue;
+
+                    // قاعدة الحد الأقصى الصارم: 3.0 TR لكل وحدة اسبليت جداري! لو زاد عن 3 طن يركّب وحدتين أو أكثر تلقائياً!
+                    EngineeringCodeCore.SplitWallAcLoad(Math.Max(1.0, roomTr), 3.0, out int unitCount, out double trPerUnit);
+                    if (unitCount <= 0) continue;
+
+                    report.RoomsServed++;
+                    report.TotalCoolingTons += unitCount * trPerUnit;
+                    report.TotalCfm += unitCount * trPerUnit * opts.CfmPerTon;
+
+                    // اختيار أطول جدار خالٍ في الغرفة لتركيب الوحدات الداخلية عليه بانتظام (ارتفاع 2.35 م)
+                    var polyPts = rm.OuterBoundary.Points;
+                    MepPt2D bestA = polyPts[0], bestB = polyPts[1];
+                    double bestLen = 0.0;
+                    for (int i = 0; i < polyPts.Count; i++)
+                    {
+                        var a = polyPts[i]; var b = polyPts[(i + 1) % polyPts.Count];
+                        double ln = a.DistanceTo(b);
+                        var mid = new MepPt2D((a.X + b.X) * 0.5, (a.Y + b.Y) * 0.5);
+                        bool hasDoor = levelDoors.Any(d0 => d0.LocationMm.To2D().DistanceTo(mid) < 1200.0);
+                        double effScore = hasDoor ? (ln * 0.45) : ln;
+                        if (effScore > bestLen) { bestLen = effScore; bestA = a; bestB = b; }
+                    }
+
+                    double segLen = Math.Max(100.0, bestA.DistanceTo(bestB));
+                    double dx = (bestB.X - bestA.X) / segLen, dy = (bestB.Y - bestA.Y) / segLen;
+                    var n1 = new MepPt2D(-dy, dx);
+                    var n2 = new MepPt2D(dy, -dx);
+                    var segMid = new MepPt2D((bestA.X + bestB.X) * 0.5, (bestA.Y + bestB.Y) * 0.5);
+                    var inward = rm.OuterBoundary.ContainsPoint(new MepPt2D(segMid.X + n1.X * 200.0, segMid.Y + n1.Y * 200.0)) ? n1 : n2;
+                    double iduRot = Math.Atan2(dy, dx);
+                    double iduZFt = RevitUnitHelper.MmToFeet(floorZMm + Math.Min(2350.0, rm.CeilingHeightMm - 380.0));
+                    double oduZFt = RevitUnitHelper.MmToFeet(floorZMm + 200.0);
+
+                    for (int u = 0; u < unitCount; u++)
+                    {
+                        double frac = (u + 0.5) / unitCount;
+                        var iduPtMm = new MepPt2D(
+                            bestA.X + frac * (bestB.X - bestA.X) + inward.X * 140.0,
+                            bestA.Y + frac * (bestB.Y - bestA.Y) + inward.Y * 140.0);
+
+                        XYZ iduXyz = new XYZ(RevitUnitHelper.MmToFeet(iduPtMm.X), RevitUnitHelper.MmToFeet(iduPtMm.Y), iduZFt);
+                        int pairIdx = report.WallSplitIndoorUnitsPlaced + 1;
+
+                        if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                            doc, floorView, StandardMepFamilyKind.WallSplitIndoorUnit, "",
+                            iduXyz, lvl, iduRot, $"AC-IDU-{fp.LevelName}-{pairIdx:00}",
+                            $"Wall Split IDU {trPerUnit:0.#} TR ({u + 1}/{unitCount}) | {rm.RoomName} | Total {roomTr:0.#} TR",
+                            report.RunTag) != null)
+                            report.WallSplitIndoorUnitsPlaced++;
+
+                        // وضع الوحدة الخارجية (ODU) على أقرب واجهة خارجية للمبنى مع إزاحة 650 مم للخارج ومنع تداخلها مع أي ODU أخرى
+                        MepPt2D oduPtMm = PickNearestExteriorOduPoint(iduPtMm, bMinX, bMinY, bMaxX, bMaxY, placedOduPtsMm, out double oduRot);
+                        placedOduPtsMm.Add(oduPtMm);
+
+                        XYZ oduXyz = new XYZ(RevitUnitHelper.MmToFeet(oduPtMm.X), RevitUnitHelper.MmToFeet(oduPtMm.Y), oduZFt);
+                        if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                            doc, floorView, StandardMepFamilyKind.WallSplitOutdoorUnit, "",
+                            oduXyz, lvl, oduRot, $"AC-ODU-{fp.LevelName}-{pairIdx:00}",
+                            $"Wall Split ODU {trPerUnit:0.#} TR → AC-IDU-{fp.LevelName}-{pairIdx:00} ({rm.RoomName})",
+                            report.RunTag) != null)
+                            report.WallSplitOutdoorUnitsPlaced++;
+
+                        // خط نحاس متعامد 90° على المسقط الـ 2D يربط الوحدة الداخلية بوحدتها الخارجية بوضوح
+                        if (floorView != null)
+                            DrawOrthogonalRefrigerantLink2D(doc, floorView, iduPtMm, oduPtMm, floorZMm);
+                    }
+                }
+
+                if (runSession != null && runSession.ByLevelId.TryGetValue(fp.LevelElementId, out DedicatedFloorOutput outSh) && !string.IsNullOrEmpty(outSh.SheetNumber))
+                    report.CreatedSheets.Add($"{outSh.SheetNumber} — {outSh.SheetName}");
+            }
+
+            report.EstimatedEspPa = 0.0;
+            return report;
+        }
+
+        private static MepPt2D PickNearestExteriorOduPoint(
+            MepPt2D iduMm, double minX, double minY, double maxX, double maxY, List<MepPt2D> existingOdus, out double rotRad)
+        {
+            double dLeft = Math.Abs(iduMm.X - minX);
+            double dRight = Math.Abs(maxX - iduMm.X);
+            double dBot = Math.Abs(iduMm.Y - minY);
+            double dTop = Math.Abs(maxY - iduMm.Y);
+
+            double minD = Math.Min(Math.Min(dLeft, dRight), Math.Min(dBot, dTop));
+            MepPt2D cand;
+            MepPt2D stepDir;
+
+            if (Math.Abs(minD - dLeft) < 1.0)
+            {
+                cand = new MepPt2D(minX - 650.0, iduMm.Y);
+                stepDir = new MepPt2D(0.0, 1100.0);
+                rotRad = Math.PI * 0.5;
+            }
+            else if (Math.Abs(minD - dRight) < 1.0)
+            {
+                cand = new MepPt2D(maxX + 650.0, iduMm.Y);
+                stepDir = new MepPt2D(0.0, 1100.0);
+                rotRad = -Math.PI * 0.5;
+            }
+            else if (Math.Abs(minD - dBot) < 1.0)
+            {
+                cand = new MepPt2D(iduMm.X, minY - 650.0);
+                stepDir = new MepPt2D(1100.0, 0.0);
+                rotRad = 0.0;
+            }
+            else
+            {
+                cand = new MepPt2D(iduMm.X, maxY + 650.0);
+                stepDir = new MepPt2D(1100.0, 0.0);
+                rotRad = Math.PI;
+            }
+
+            for (int k = 0; k < 25; k++)
+            {
+                if (existingOdus.All(e0 => e0.DistanceTo(cand) >= 950.0)) break;
+                cand = new MepPt2D(cand.X + stepDir.X, cand.Y + stepDir.Y);
+            }
+            return cand;
+        }
+
+        private static void DrawOrthogonalRefrigerantLink2D(Document doc, ViewPlan view, MepPt2D iduMm, MepPt2D oduMm, double zMm)
+        {
+            try
+            {
+                var ogs = new OverrideGraphicSettings();
+                ogs.SetProjectionLineColor(new Color(0, 145, 210));
+                ogs.SetProjectionLineWeight(3);
+
+                double zFt = RevitUnitHelper.MmToFeet(zMm);
+                var pts = OrthogonalRouterHelper.BuildManhattanPath2D(iduMm, oduMm, horizontalFirst: true, tolMm: 40.0);
+                for (int i = 0; i < pts.Count - 1; i++)
+                {
+                    if (pts[i].DistanceTo(pts[i + 1]) < 60.0) continue;
+                    DetailCurve dc = doc.Create.NewDetailCurve(view, Line.CreateBound(
+                        new XYZ(RevitUnitHelper.MmToFeet(pts[i].X), RevitUnitHelper.MmToFeet(pts[i].Y), zFt),
+                        new XYZ(RevitUnitHelper.MmToFeet(pts[i + 1].X), RevitUnitHelper.MmToFeet(pts[i + 1].Y), zFt)));
+                    if (dc != null) view.SetElementOverrides(dc.Id, ogs);
+                }
+            }
+            catch { }
         }
 
         public static Hvac3DReport BuildSmokeExtract3DNetwork(

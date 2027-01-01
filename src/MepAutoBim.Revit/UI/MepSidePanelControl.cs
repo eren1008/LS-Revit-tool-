@@ -52,6 +52,7 @@ namespace MepAutoBim.Revit.UI
 
         private readonly TextBlock _lblStatus;
         private readonly DataGrid _dgHvacAch;
+        private readonly DataGrid _dgCleanAgent;
 
         public MepSidePanelControl()
         {
@@ -113,6 +114,7 @@ namespace MepAutoBim.Revit.UI
             dock.Children.Add(footer);
 
             _dgHvacAch = BuildHvacAchGrid();
+            _dgCleanAgent = BuildCleanAgentGrid();
 
             var mainTabs = new TabControl
             {
@@ -122,6 +124,7 @@ namespace MepAutoBim.Revit.UI
             };
 
             mainTabs.Items.Add(MakeTab("Fire", BuildSystemWithArchSubTab("Fire Fighting 3D", BuildFireDesignContent(), MepSystemSheetKind.FireFighting)));
+            mainTabs.Items.Add(MakeTab("Other Sys", BuildSystemWithArchSubTab("أنظمة أخرى — CO2 / FM-200 / Novec 1230", BuildCleanAgentDesignContent(), MepSystemSheetKind.CleanAgentSuppression)));
             mainTabs.Items.Add(MakeTab("HVAC", BuildSystemWithArchSubTab("HVAC & Smoke 3D", BuildHvacDesignContent(), MepSystemSheetKind.HvacSupply, MepSystemSheetKind.SmokeExtract)));
             mainTabs.Items.Add(MakeTab("Alarm", BuildSystemWithArchSubTab("Fire Alarm, EL & EXIT", BuildAlarmDesignContent(), MepSystemSheetKind.FireAlarmAndLighting)));
             mainTabs.Items.Add(MakeTab("Life Safety", BuildSystemWithArchSubTab("Life Safety BIM", BuildLifeSafetyDesignContent(), MepSystemSheetKind.LifeSafety)));
@@ -409,11 +412,20 @@ namespace MepAutoBim.Revit.UI
             AddParamRow(pg, 6, "منسوب الماسورة العمومية 6\" Main Level (m | 0=Auto):", txtMainPipeLvl);
             sp.Children.Add(WrapDarkCard(pg));
 
-            var chkFhc = MakeCheck("توزيع صناديق الحريق FHC في الطرقات (30m + DN65)", true);
-            var chkZcv = MakeCheck("وضع ZCV + TDV + PRV + Breeching Inlet", true);
+            var cmbFhcPipe = new WpfComboBox { Height = 26, Margin = new Thickness(0, 2, 0, 5) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbFhcPipe);
+            cmbFhcPipe.Items.Add("ماسورة فرع صندوق الحريق FHC (100 GPM): 2 بوصة (50 mm — افتراضي)");
+            cmbFhcPipe.Items.Add("ماسورة فرع صندوق الحريق FHC (100 GPM): 1.5 بوصة (40 mm)");
+            cmbFhcPipe.SelectedIndex = 0;
+            sp.Children.Add(cmbFhcPipe);
+
+            var chkFhc = MakeCheck("توزيع صناديق FHC تلقائياً في الطرقات (تغطية أسوأ مسار 30م + سحب قبل ZCV)", true);
+            var chkExt = MakeCheck("توزيع طفايات الحريق في الطرقات (كل 22م + تلقائياً داخل أي غرفة > 22م)", true);
+            var chkZcv = MakeCheck("وضع TDV في أبعد نقطة + PRV للأبراج العالية فقط (بدون صندوق ZCV أمام الرايزر)", false);
             var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) لكل دور (الدبلكيت والـ 3D لكل دور يعملان دائماً)", true);
             var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
             sp.Children.Add(chkFhc);
+            sp.Children.Add(chkExt);
             sp.Children.Add(chkZcv);
             sp.Children.Add(chkSheet);
             sp.Children.Add(chkReplace);
@@ -437,7 +449,12 @@ namespace MepAutoBim.Revit.UI
                     OverrideMainPipeLevelM = ParseNonNegDouble(txtMainPipeLvl.Text, 0.0),
                     GenerateSprinklers = true,
                     GenerateFhcNetwork = chkFhc.IsChecked == true,
-                    PlaceZcvTdvPrvBreeching = chkZcv.IsChecked == true
+                    GenerateFireExtinguishers = chkExt.IsChecked == true,
+                    FhcBranchDnMm = cmbFhcPipe.SelectedIndex == 1 ? 40.0 : 50.0,
+                    FhcCoverageSpacingM = 30.0,
+                    ExtinguisherMaxTravelM = 22.0,
+                    PlaceZcvTdvPrvBreeching = chkZcv.IsChecked == true,
+                    ExcludedCleanAgentRoomIds = new HashSet<long>(_rooms.Where(r0 => r0.IsCleanAgentRoom).Select(r0 => r0.SourceElementId))
                 };
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
@@ -454,7 +471,7 @@ namespace MepAutoBim.Revit.UI
                         BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
                             StandardMepFamilyKind.PendentSprinkler, StandardMepFamilyKind.FireHoseCabinet,
                             StandardMepFamilyKind.ZoneControlValve, StandardMepFamilyKind.TestDrainValve,
-                            StandardMepFamilyKind.PressureReducingValve, StandardMepFamilyKind.BreechingInlet);
+                            StandardMepFamilyKind.PressureReducingValve, StandardMepFamilyKind.FireExtinguisher);
 
                         XYZ riserPt = uidoc.Selection.PickPoint("اختر نقطة الرايزر (Fire Riser Location)");
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
@@ -494,6 +511,157 @@ namespace MepAutoBim.Revit.UI
             return WrapScroll(sp);
         }
 
+        private UIElement BuildCleanAgentDesignContent()
+        {
+            var sp = new StackPanel { Margin = new Thickness(8) };
+            sp.Children.Add(MakeTitle("أنظمة الإطفاء الأخرى — CO2 / FM-200 / Novec 1230 (حساب أوتوماتيك + 3D + تقرير)"));
+            sp.Children.Add(new TextBlock
+            {
+                Text = "اختر الغرف الخدمية/الكهربائية من الجدول أدناه وحدّد نوع الغاز (وعدّل ارتفاع الغرفة إذا رغبت — المساحة محسوبة تلقائياً)؛ سيتم استثناء هذه الغرف تلقائياً من رشاشات المياه:",
+                FontSize = 10.6, TextWrapping = TextWrapping.Wrap,
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(185, 205, 225)),
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+
+            sp.Children.Add(_dgCleanAgent);
+
+            var chkReserve = MakeCheck("إضافة أسطوانات احتياطية 100% (Main + Reserve Cylinder Bank)", false);
+            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) + مسقط 2D و 3D منعزل للأنظمة الغازية", true);
+            var chkReplace = MakeCheck("حذف المحاولة السابقة لأنظمة الغاز قبل إعادة الرسم", false);
+            sp.Children.Add(chkReserve);
+            sp.Children.Add(chkSheet);
+            sp.Children.Add(chkReplace);
+
+            sp.Children.Add(MakeBtn("🟣 Generate 3D CO2 / FM-200 / Novec System + Report", WpfColor.FromRgb(148, 52, 165), () =>
+            {
+                if (!RevitLicenseGuard.EnsureAuthorized()) return;
+                var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
+                if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل من تابة Arch أولاً."); return; }
+
+                var editedSnap = _rooms.ToList();
+                if (!editedSnap.Any(r0 => r0.IsCleanAgentRoom))
+                {
+                    SetStatus("⚠️ اختر غرفة واحدة على الأقل بنظام CO2 أو FM-200 أو Novec 1230 من عمود System في الجدول.");
+                    return;
+                }
+
+                var opts = new CleanAgentOptions
+                {
+                    AmbientTempC = 22.0,
+                    IncludeReserveCylinders = chkReserve.IsChecked == true,
+                    AutoOpenHtmlReport = true
+                };
+                bool createSheet = chkSheet.IsChecked == true;
+                bool replaceOld = chkReplace.IsChecked == true;
+
+                SetStatus("جاري حساب وتوليد أنظمة الإطفاء الغازية 3D (الأسطوانات + النوزلات + المواسير + كواشف Cross-Zone + اللوحة)...");
+                RevitExternalEventDispatcher.Enqueue(
+                    "Generate 3D Clean Agent Suppression Systems",
+                    (app, doc) =>
+                    {
+                        var uidoc = app.ActiveUIDocument;
+                        if (uidoc == null) return;
+
+                        BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
+                            StandardMepFamilyKind.GasCylinderBank, StandardMepFamilyKind.GasDischargeNozzle,
+                            StandardMepFamilyKind.GasReleasingPanel, StandardMepFamilyKind.ManualReleaseAbort,
+                            StandardMepFamilyKind.SmokeDetector, StandardMepFamilyKind.HeatDetector,
+                            StandardMepFamilyKind.HornStrobeSiren);
+
+                        var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
+
+                        DedicatedRunSession session = null;
+                        CleanAgent3DReport rep = null;
+
+                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Clean Agent Suppression 3D + Sheet"))
+                        {
+                            tx.Start();
+                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.CleanAgentSuppression, new DedicatedOutputOptions
+                            {
+                                CreateDedicatedFloorPlanAndTemplate = true,
+                                CreatePerFloor3DViews = true,
+                                CreatePrintSheet = createSheet,
+                                IsolateFromBaseArchPlan = true,
+                                OpenEditablePlanFirst = true,
+                                DeletePreviousRunsOfSameSystem = replaceOld
+                            }, scan);
+
+                            rep = AutoCleanAgentSuppressionEngine.BuildCleanAgent3DSystems(doc, checkedFloors, editedSnap, scan, opts, session);
+
+                            if (session != null)
+                                AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
+
+                            tx.Commit();
+                        }
+
+                        if (session != null)
+                            AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
+
+                        if (rep != null)
+                        {
+                            TaskDialog.Show("MEP AUTO BIM — Clean Agent Suppression Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
+                            SetStatus($"✅ أنظمة الغاز ({rep.RunTag}): {rep.RoomsProtected} غرفة | {rep.CylindersPlaced} أسطوانة | {rep.NozzlesPlaced} نوزل | SD={rep.SmokeDetectorsPlaced}+HD={rep.HeatDetectorsPlaced}.");
+                        }
+                    },
+                    wrapInTransaction: false,
+                    onDone: null,
+                    onError: ex => SetStatus("❌ " + ex.Message));
+            }));
+
+            sp.Children.Add(MakeBtn("📄 إصدار التقرير الهندسي الكامل فقط (Export Report HTML/PDF)", WpfColor.FromRgb(40, 132, 118), () =>
+            {
+                var editedSnap = _rooms.ToList();
+                var calcs = AutoCleanAgentSuppressionEngine.ComputeRoomCalculationsOnly(editedSnap, new CleanAgentOptions
+                {
+                    AmbientTempC = 22.0,
+                    IncludeReserveCylinders = chkReserve.IsChecked == true,
+                    AutoOpenHtmlReport = true
+                });
+                if (calcs.Count == 0)
+                {
+                    SetStatus("⚠️ اختر غرفة واحدة على الأقل بنظام CO2 أو FM-200 أو Novec 1230 من الجدول أولاً.");
+                    return;
+                }
+                string path = AutoCleanAgentSuppressionEngine.ExportCleanAgentHtmlReport(calcs, openInBrowser: true);
+                SetStatus($"✅ تم إصدار وفتح التقرير الهندسي على سطح المكتب: {System.IO.Path.GetFileName(path)}");
+            }));
+
+            sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.CleanAgentSuppression));
+            return WrapScroll(sp);
+        }
+
+        private DataGrid BuildCleanAgentGrid()
+        {
+            var dg = new DataGrid
+            {
+                ItemsSource = _rooms,
+                AutoGenerateColumns = false,
+                CanUserAddRows = false,
+                IsReadOnly = false,
+                Height = 205,
+                GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
+                FontSize = 10.8,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            WpfDarkThemeHelper.ApplyDarkDataGridTheme(dg);
+            var txtStyle = WpfDarkThemeHelper.CreateDarkTextElementStyle();
+            var editStyle = WpfDarkThemeHelper.CreateDarkEditingTextBoxStyle();
+
+            dg.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 42, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star), IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "m²", Binding = new System.Windows.Data.Binding("AreaM2") { StringFormat = "0.0" }, Width = 42, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "H(m)", Binding = new System.Windows.Data.Binding("CustomRoomHeightM") { StringFormat = "0.00", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 42, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Vol", Binding = new System.Windows.Data.Binding("RoomVolumeM3") { StringFormat = "0.0" }, Width = 44, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn
+            {
+                Header = "System",
+                ItemsSource = Enum.GetValues(typeof(SuppressionSystemKind)),
+                SelectedItemBinding = new System.Windows.Data.Binding("SuppressionAgent") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged },
+                Width = 92
+            });
+            return dg;
+        }
+
         private UIElement BuildHvacDesignContent()
         {
             var sp = new StackPanel { Margin = new Thickness(8) };
@@ -504,6 +672,7 @@ namespace MepAutoBim.Revit.UI
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbSysArch);
             cmbSysArch.Items.Add("نوع السيستم: نظام مركزي — Central AHU Ducted (Supply + Return)");
             cmbSysArch.Items.Add("نوع السيستم: اسبليت دكتد — Ducted Split Unit per Room (ماكينة لكل غرفة)");
+            cmbSysArch.Items.Add("نوع السيستم: اسبليت جداري عادي — Wall-Mounted Split AC (IDU + ODU | حد أقصى 3 طن)");
             cmbSysArch.SelectedIndex = 0;
             sp.Children.Add(cmbSysArch);
 
@@ -579,7 +748,7 @@ namespace MepAutoBim.Revit.UI
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
                 if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل من تابة Arch أولاً."); return; }
 
-                var sysArch = cmbSysArch.SelectedIndex == 1 ? HvacSystemArchitecture.DuctedSplitPerRoom : HvacSystemArchitecture.CentralAhuDucted;
+                var sysArch = cmbSysArch.SelectedIndex == 2 ? HvacSystemArchitecture.WallMountedSplitAc : (cmbSysArch.SelectedIndex == 1 ? HvacSystemArchitecture.DuctedSplitPerRoom : HvacSystemArchitecture.CentralAhuDucted);
                 var retMode = (HvacReturnMode)Math.Max(0, Math.Min(3, cmbReturnMode.SelectedIndex));
                 var szMode = (HvacLoadSizingMode)Math.Max(0, Math.Min(2, cmbSizingMode.SelectedIndex));
 
@@ -602,9 +771,11 @@ namespace MepAutoBim.Revit.UI
                 bool replaceOld = chkReplace.IsChecked == true;
                 var editedRoomsSnapshot = _rooms.ToList();
 
-                SetStatus(sysArch == HvacSystemArchitecture.DuctedSplitPerRoom
-                    ? "جاري توزيع ماكينات الاسبليت الدكتد + السبلاي والريتيرن لكل غرفة تلقائياً..."
-                    : "اضغط في المسقط لتحديد نقطة دخول الصاج الرئيسي / AHU...");
+                SetStatus(sysArch == HvacSystemArchitecture.WallMountedSplitAc
+                    ? "جاري توزيع وحدات الاسبليت الجداري العادي (IDU + ODU بحد أقصى 3 طن/وحدة) لكل غرفة..."
+                    : (sysArch == HvacSystemArchitecture.DuctedSplitPerRoom
+                        ? "جاري توزيع ماكينات الاسبليت الدكتد + السبلاي والريتيرن لكل غرفة تلقائياً..."
+                        : "اضغط في المسقط لتحديد نقطة دخول الصاج الرئيسي / AHU..."));
 
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate HVAC 3D Network",
@@ -616,10 +787,11 @@ namespace MepAutoBim.Revit.UI
                         BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
                             StandardMepFamilyKind.SupplyDiffuser, StandardMepFamilyKind.ReturnGrille,
                             StandardMepFamilyKind.LowReturnGrille, StandardMepFamilyKind.DuctedSplitUnit,
-                            StandardMepFamilyKind.VolumeDamperVcd, StandardMepFamilyKind.FireSmokeDamperFsd);
+                            StandardMepFamilyKind.VolumeDamperVcd, StandardMepFamilyKind.FireSmokeDamperFsd,
+                            StandardMepFamilyKind.WallSplitIndoorUnit, StandardMepFamilyKind.WallSplitOutdoorUnit);
                         if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
-                        XYZ ahuPt = sysArch == HvacSystemArchitecture.DuctedSplitPerRoom
+                        XYZ ahuPt = sysArch != HvacSystemArchitecture.CentralAhuDucted
                             ? XYZ.Zero
                             : uidoc.Selection.PickPoint("اختر نقطة بداية الصاج الرئيسي (AHU / Shaft Location)");
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
@@ -646,7 +818,7 @@ namespace MepAutoBim.Revit.UI
                         if (rep != null)
                         {
                             TaskDialog.Show("MEP AUTO BIM — HVAC 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
-                            SetStatus($"✅ التكييف 3D ({rep.RunTag}): {rep.TerminalsPlaced} سبلاي | {rep.ReturnGrillesPlaced} ريتيرن | {rep.DuctedSplitUnitsPlaced} ماكينة ({rep.TotalCfm:0} CFM).");
+                            SetStatus($"✅ التكييف 3D ({rep.RunTag}): سبلاي={rep.TerminalsPlaced} | ريتيرن={rep.ReturnGrillesPlaced} | دكتد={rep.DuctedSplitUnitsPlaced} | اسبليت={rep.WallSplitIndoorUnitsPlaced}+{rep.WallSplitOutdoorUnitsPlaced} ({rep.TotalCoolingTons:0.#} TR).");
                         }
                     },
                     wrapInTransaction: false,

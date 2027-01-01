@@ -36,7 +36,14 @@ namespace MepAutoBim.Revit.Mapping
         StandingPerson = 20,
         ReturnGrille = 21,
         LowReturnGrille = 22,
-        DuctedSplitUnit = 23
+        DuctedSplitUnit = 23,
+        FireExtinguisher = 24,
+        GasCylinderBank = 25,
+        GasDischargeNozzle = 26,
+        GasReleasingPanel = 27,
+        ManualReleaseAbort = 28,
+        WallSplitIndoorUnit = 29,
+        WallSplitOutdoorUnit = 30
     }
 
     public class StandardFamilySpec
@@ -98,7 +105,14 @@ namespace MepAutoBim.Revit.Mapping
                 { StandardMepFamilyKind.StandingPerson,       new StandardFamilySpec { Kind = StandardMepFamilyKind.StandingPerson,       FamilyFileName = "MepAutoBim_Standing_Person_v3",    SymbolCode = "MAN",  TargetCategory = BuiltInCategory.OST_Entourage,           WidthMm = 440,  DepthMm = 280, HeightMm = 1720, IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*RPC*Male*.rfa", "*RPC*Female*.rfa", "*Person*.rfa" }, R = 30,  G = 144, B = 255 } },
                 { StandardMepFamilyKind.ReturnGrille,         new StandardFamilySpec { Kind = StandardMepFamilyKind.ReturnGrille,         FamilyFileName = "MepAutoBim_Return_Grille_v4",      SymbolCode = "RCD",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 600,  DepthMm = 600, HeightMm = 140,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Return*Diffuser*Round*.rfa", "*Return*Diffuser*.rfa" }, R = 16,  G = 175, B = 115 } },
                 { StandardMepFamilyKind.LowReturnGrille,      new StandardFamilySpec { Kind = StandardMepFamilyKind.LowReturnGrille,      FamilyFileName = "MepAutoBim_Low_Return_Grille_v4",  SymbolCode = "LRG",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 140,  DepthMm = 600, HeightMm = 300,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 14,  G = 155, B = 125 } },
-                { StandardMepFamilyKind.DuctedSplitUnit,      new StandardFamilySpec { Kind = StandardMepFamilyKind.DuctedSplitUnit,      FamilyFileName = "MepAutoBim_Ducted_Split_FCU_v4",   SymbolCode = "DS",   TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 950,  DepthMm = 550, HeightMm = 280,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 25,  G = 110, B = 215 } }
+                { StandardMepFamilyKind.DuctedSplitUnit,      new StandardFamilySpec { Kind = StandardMepFamilyKind.DuctedSplitUnit,      FamilyFileName = "MepAutoBim_Ducted_Split_FCU_v4",   SymbolCode = "DS",   TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 950,  DepthMm = 550, HeightMm = 280,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 25,  G = 110, B = 215 } },
+                { StandardMepFamilyKind.FireExtinguisher,     new StandardFamilySpec { Kind = StandardMepFamilyKind.FireExtinguisher,     FamilyFileName = "MepAutoBim_Fire_Extinguisher_v4",  SymbolCode = "FE",   TargetCategory = BuiltInCategory.OST_SpecialityEquipment, WidthMm = 170,  DepthMm = 170, HeightMm = 560,  IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Fire*Extinguisher*.rfa" }, R = 225, G = 28,  B = 28  } },
+                { StandardMepFamilyKind.GasCylinderBank,      new StandardFamilySpec { Kind = StandardMepFamilyKind.GasCylinderBank,      FamilyFileName = "MepAutoBim_Gas_Cylinder_v4",       SymbolCode = "CYL",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 280,  DepthMm = 280, HeightMm = 1480, IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 195, G = 35,  B = 45  } },
+                { StandardMepFamilyKind.GasDischargeNozzle,   new StandardFamilySpec { Kind = StandardMepFamilyKind.GasDischargeNozzle,   FamilyFileName = "MepAutoBim_Gas_Nozzle_v4",         SymbolCode = "NZL",  TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 90,   DepthMm = 90,  HeightMm = 110,  IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 185, G = 45,  B = 195 } },
+                { StandardMepFamilyKind.GasReleasingPanel,    new StandardFamilySpec { Kind = StandardMepFamilyKind.GasReleasingPanel,    FamilyFileName = "MepAutoBim_Gas_Panel_v4",          SymbolCode = "GRCP", TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 450,  DepthMm = 140, HeightMm = 550,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 215, G = 35,  B = 45  } },
+                { StandardMepFamilyKind.ManualReleaseAbort,   new StandardFamilySpec { Kind = StandardMepFamilyKind.ManualReleaseAbort,   FamilyFileName = "MepAutoBim_Manual_Release_v4",     SymbolCode = "MRS",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 180,  DepthMm = 65,  HeightMm = 120,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 235, G = 165, B = 20  } },
+                { StandardMepFamilyKind.WallSplitIndoorUnit,  new StandardFamilySpec { Kind = StandardMepFamilyKind.WallSplitIndoorUnit,  FamilyFileName = "MepAutoBim_Wall_Split_IDU_v4",     SymbolCode = "IDU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 1050, DepthMm = 240, HeightMm = 310,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 30,  G = 140, B = 225 } },
+                { StandardMepFamilyKind.WallSplitOutdoorUnit, new StandardFamilySpec { Kind = StandardMepFamilyKind.WallSplitOutdoorUnit, FamilyFileName = "MepAutoBim_Split_ODU_v4",          SymbolCode = "ODU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 850,  DepthMm = 340, HeightMm = 680,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 60,  G = 110, B = 165 } }
             };
 
         public static StandardFamilySpec GetSpec(StandardMepFamilyKind kind) => Specs[kind];
@@ -126,7 +140,10 @@ namespace MepAutoBim.Revit.Mapping
                 kind == StandardMepFamilyKind.ZoneControlValve ||
                 kind == StandardMepFamilyKind.TestDrainValve ||
                 kind == StandardMepFamilyKind.PressureReducingValve ||
-                kind == StandardMepFamilyKind.BreechingInlet;
+                kind == StandardMepFamilyKind.BreechingInlet ||
+                kind == StandardMepFamilyKind.FireExtinguisher ||
+                kind == StandardMepFamilyKind.GasCylinderBank ||
+                kind == StandardMepFamilyKind.GasDischargeNozzle;
 
             if (isFireKind)
             {
@@ -550,6 +567,26 @@ namespace MepAutoBim.Revit.Mapping
                     {
                         BuildDuctedSplitUnitGeometryAndConnectors(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
                     }
+                    else if (spec.Kind == StandardMepFamilyKind.FireExtinguisher)
+                    {
+                        BuildFireExtinguisherGeometry(famDoc);
+                    }
+                    else if (spec.Kind == StandardMepFamilyKind.GasCylinderBank)
+                    {
+                        BuildGasCylinderGeometryAndConnector(famDoc);
+                    }
+                    else if (spec.Kind == StandardMepFamilyKind.GasDischargeNozzle)
+                    {
+                        BuildGasNozzleGeometryAndConnector(famDoc);
+                    }
+                    else if (spec.Kind == StandardMepFamilyKind.WallSplitIndoorUnit)
+                    {
+                        BuildWallSplitIduGeometry(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+                    }
+                    else if (spec.Kind == StandardMepFamilyKind.WallSplitOutdoorUnit)
+                    {
+                        BuildWallSplitOduGeometry(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+                    }
                     else
                     {
                         BuildSimpleExtrusion(famDoc, spec);
@@ -716,6 +753,79 @@ namespace MepAutoBim.Revit.Mapping
                 }
             }
             catch { }
+        }
+
+        private static void BuildFireExtinguisherGeometry(Document famDoc)
+        {
+            // أسطوانة طفاية الحريق (Ø 160mm × 440mm) + عنق علوي + مقبض تشغيل + خرطوم جانبي
+            CreateCylExtrusion(famDoc, 0.0, 0.0, 0.0, 80.0, 440.0);
+            CreateCylExtrusion(famDoc, 0.0, 0.0, 440.0, 28.0, 55.0);
+            CreateBoxExtrusion(famDoc, 48.0, 0.0, 475.0, 110.0, 24.0, 40.0);
+            CreateCylExtrusion(famDoc, -88.0, 0.0, 160.0, 11.0, 310.0);
+        }
+
+        private static void BuildGasCylinderGeometryAndConnector(Document famDoc)
+        {
+            // أسطوانة غاز CO2 / FM-200 / Novec 1230 (Ø 267mm × 1320mm) + عنق وصمام علوي + PipeConnector
+            CreateCylExtrusion(famDoc, 0.0, 0.0, 0.0, 134.0, 1320.0);
+            CreateCylExtrusion(famDoc, 0.0, 0.0, 1320.0, 55.0, 85.0);
+            Extrusion outlet = CreateCylExtrusion(famDoc, 0.0, 0.0, 1405.0, 22.0, 75.0);
+            try
+            {
+                famDoc.Regenerate();
+                Reference topFace = FindPlanarFaceRef(outlet, XYZ.BasisZ);
+                if (topFace != null)
+                {
+                    ConnectorElement c = ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.FireProtectOther, topFace);
+                    if (c != null)
+                    {
+                        Parameter pRad = c.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                        if (pRad != null && !pRad.IsReadOnly) pRad.Set(RevitUnitHelper.MmToFeet(20.0));
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void BuildGasNozzleGeometryAndConnector(Document famDoc)
+        {
+            // نوزل تفريغ غاز 360° (لوحة سقف + عنق توصيل علوي بكونكتور DN25 + رأس تفريغ نحاسي مثقوب)
+            CreateCylExtrusion(famDoc, 0.0, 0.0, 0.0, 45.0, 6.0);
+            Extrusion inlet = CreateCylExtrusion(famDoc, 0.0, 0.0, 6.0, 16.0, 55.0);
+            CreateCylExtrusion(famDoc, 0.0, 0.0, -48.0, 26.0, 48.0);
+            CreateCylExtrusion(famDoc, 0.0, 0.0, -56.0, 32.0, 8.0);
+            try
+            {
+                famDoc.Regenerate();
+                Reference topFace = FindPlanarFaceRef(inlet, XYZ.BasisZ);
+                if (topFace != null)
+                {
+                    ConnectorElement c = ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.FireProtectOther, topFace);
+                    if (c != null)
+                    {
+                        Parameter pRad = c.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                        if (pRad != null && !pRad.IsReadOnly) pRad.Set(RevitUnitHelper.MmToFeet(12.5));
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void BuildWallSplitIduGeometry(Document famDoc, double wMm, double dMm, double hMm)
+        {
+            // وحدة اسبليت جدارية داخلية أنيقة (جسم رئيسي + شفة مخرج الهواء السفلي)
+            double halfH = hMm * 0.5;
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, -halfH, wMm, dMm, hMm);
+            CreateBoxExtrusion(famDoc, 0.0, (dMm * 0.5) + 12.0, -halfH + 18.0, wMm - 70.0, 24.0, 48.0);
+        }
+
+        private static void BuildWallSplitOduGeometry(Document famDoc, double wMm, double dMm, double hMm)
+        {
+            // وحدة تكثيف خارجية (جسم المكثف + إطار مروحة أمامي + قواعد تثبيت سفلية)
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, 40.0, wMm, dMm, hMm - 40.0);
+            CreateBoxExtrusion(famDoc, -wMm * 0.36, 0.0, 0.0, 120.0, dMm + 60.0, 40.0);
+            CreateBoxExtrusion(famDoc, wMm * 0.36, 0.0, 0.0, 120.0, dMm + 60.0, 40.0);
+            CreateBoxExtrusion(famDoc, -wMm * 0.14, (dMm * 0.5) + 15.0, 140.0, 420.0, 30.0, 420.0);
         }
 
         private static void BuildSimpleExtrusion(Document famDoc, StandardFamilySpec spec)

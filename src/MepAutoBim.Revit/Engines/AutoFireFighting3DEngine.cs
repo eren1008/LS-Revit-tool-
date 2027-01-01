@@ -23,12 +23,16 @@ namespace MepAutoBim.Revit.Engines
 
         public bool GenerateSprinklers { get; set; } = true;
         public bool GenerateFhcNetwork { get; set; } = true;
-        public bool PlaceZcvTdvPrvBreeching { get; set; } = true;
-        public double NetworkOffsetAboveCeilingMm { get; set; } = 380.0; // إزاحة افتراضية فوق السقف إذا كان منسوب العمومي = 0
-        public double OverrideSprinklerCeilingLevelM { get; set; } = 0.0; // منسوب السقف / الرشاشات (مثال: 2.80 م | 0=تلقائي من السقف المعماري)
-        public double OverrideMainPipeLevelM { get; set; } = 0.0;         // منسوب الماسورة العمومية 6" (أعلى ليفل — مثال: 3.50 أو 4.00 م | 0=تلقائي)
+        public bool GenerateFireExtinguishers { get; set; } = true;
+        public bool PlaceZcvTdvPrvBreeching { get; set; } = false; // إزالة الزون كنترول/الفانة العشوائية في البداية افتراضياً
+        public double NetworkOffsetAboveCeilingMm { get; set; } = 380.0;
+        public double OverrideSprinklerCeilingLevelM { get; set; } = 0.0;
+        public double OverrideMainPipeLevelM { get; set; } = 0.0;
         public double FhcMountingHeightMm { get; set; } = 1350.0;
-        public double FhcCoverageSpacingM { get; set; } = 30.0;
+        public double FhcCoverageSpacingM { get; set; } = 30.0;   // مسافة تغطية صندوق الحريق لأسوأ نقطة = 30 م (100 GPM)
+        public double FhcBranchDnMm { get; set; } = 50.0;         // قطر فرع الصندوق: 50 مم (2") أو 40 مم (1.5")
+        public double ExtinguisherMaxTravelM { get; set; } = 22.0; // مسافة تغطية طفاية الحريق = 22 م (وطفاية داخل الغرف > 22 م)
+        public HashSet<long> ExcludedCleanAgentRoomIds { get; set; } = new HashSet<long>();
     }
 
     public class FireNetwork3DReport
@@ -39,6 +43,8 @@ namespace MepAutoBim.Revit.Engines
         public int SprinklersPlaced { get; set; }
         public int SprinklersConnected { get; set; }
         public int FhcPlaced { get; set; }
+        public int ExtinguishersPlaced { get; set; }
+        public int CleanAgentRoomsSkipped { get; set; }
         public int PipesCreated { get; set; }
         public int ElbowsCreated { get; set; }
         public int TeesCreated { get; set; }
@@ -53,7 +59,8 @@ namespace MepAutoBim.Revit.Engines
             string msg =
                 $"رقم التشغيل (Run): {RunTag}  |  الأدوار المنفَّذة: {LevelsProcessed}\n" +
                 $"• الخطوط الفرعية (Sub-Mains): {SubMainsCreated}  |  الرشاشات: {SprinklersPlaced} (مربوطة فعلياً بـ TAB: {SprinklersConnected})\n" +
-                $"• صناديق الحريق (FHC): {FhcPlaced}  |  المواسير (Pipe.Create): {PipesCreated}\n" +
+                $"• صناديق الحريق في الطرقات (FHC — 30m): {FhcPlaced}  |  طفايات الحريق (22m): {ExtinguishersPlaced}\n" +
+                $"• المواسير (Pipe.Create): {PipesCreated}  |  غرف معفاة لأنظمة الغاز: {CleanAgentRoomsSkipped}\n" +
                 $"• القطع الأصلية: كيعان={ElbowsCreated} | مشتركات Tee={TeesCreated} | تقاطعات Cross={CrossesCreated} | مساليب={TransitionsCreated}\n" +
                 $"• الملحقات (ZCV / TDV / PRV / Breeching): {AccessoriesPlaced}";
             if (CreatedSheets.Count > 0)
@@ -159,17 +166,7 @@ namespace MepAutoBim.Revit.Engines
                 floorNetZFt.Add(RevitUnitHelper.MmToFeet(fp.ElevationM * 1000.0 + effMainH));
             }
 
-            // Breeching Inlet في أسفل الرايزر
-            Level baseLevel = doc.GetElement(RevitUnitHelper.MakeId(orderedFloors[0].LevelElementId)) as Level;
-            if (baseLevel != null && opts.PlaceZcvTdvPrvBreeching)
-            {
-                ViewPlan baseView = runSession != null ? runSession.GetViewForLevel(orderedFloors[0].LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
-                XYZ breechPt = new XYZ(riserXFt, riserYFt, RevitUnitHelper.MmToFeet((botElevM * 1000.0) + 1200.0));
-                if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
-                    doc, baseView, StandardMepFamilyKind.BreechingInlet, profile.BreechingInletFamily,
-                    breechPt, baseLevel, 0.0, "FDC-01", "Breeching Inlet / Siamese", runTag) != null)
-                    report.AccessoriesPlaced++;
-            }
+            // تم إزالة الصندوق/الفانة العشوائية أسفل الرايزر — شبكة FHC تتفرع مباشرة قبل الزون كنترول من الرايزر 6"
 
             double prevRiserTopZFt = RevitUnitHelper.MmToFeet((botElevM * 1000.0) - 200.0);
             Pipe prevRiserSeg = null;
@@ -216,15 +213,9 @@ namespace MepAutoBim.Revit.Engines
                     }
                 }
 
-                // A) ZCV + PRV
+                // A) PRV فقط للأبراج العالية عند التفعيل (وتم إزالة ZCV العشوائية أمام الرايزر)
                 if (opts.PlaceZcvTdvPrvBreeching)
                 {
-                    XYZ zcvPt = new XYZ(riserXFt + RevitUnitHelper.MmToFeet(450.0), riserYFt, netZFt);
-                    if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
-                        doc, floorView, StandardMepFamilyKind.ZoneControlValve, profile.ZoneControlValveFamily,
-                        zcvPt, lvl, 0.0, $"ZCV-{fp.LevelName}", "Zone Control Valve Assembly", runTag) != null)
-                        report.AccessoriesPlaced++;
-
                     double distFromTopM = topElevM - fp.ElevationM;
                     if (EngineeringCodeCore.RequiresFhcPrv(totalFloors, distFromTopM))
                     {
@@ -242,6 +233,11 @@ namespace MepAutoBim.Revit.Engines
                     var placedNodes = new List<PlacedSprinklerNode>();
                     foreach (var rm in levelRooms)
                     {
+                        if (rm.IsCleanAgentRoom || (opts.ExcludedCleanAgentRoomIds != null && opts.ExcludedCleanAgentRoomIds.Contains(rm.SourceElementId)))
+                        {
+                            report.CleanAgentRoomsSkipped++;
+                            continue;
+                        }
                         if (rm.Activity == RoomActivityKind.ElectricalOrMech) continue;
                         var grid = EngineeringCodeCore.ComputeUniformAlignedGrid(rm.OuterBoundary, maxSxM, maxSyM, levelCols, 300.0);
                         double ceilZMm = opts.OverrideSprinklerCeilingLevelM > 1.5 ? (floorZMm + opts.OverrideSprinklerCeilingLevelM * 1000.0) : (rm.LevelElevationMm + rm.CeilingHeightMm);
@@ -287,42 +283,57 @@ namespace MepAutoBim.Revit.Engines
                     }
                 }
 
-                // C) شبكة صناديق الحريق FHC على الجدران المقفولة للطرقات + مواسير DN65 مربوطة بـ Elbow
-                if (opts.GenerateFhcNetwork)
+                // C) شبكة صناديق الحريق FHC الذكية (اكتشاف تلقائي للطرقات الرئيسية + تغطية أسوأ مسار 30م + سحب قبل الزون كنترول من الرايزر 6"!)
+                var levelWalls = scan.Walls.Where(w0 => w0.LevelElementId == fp.LevelElementId).ToList();
+                var levelDoors = scan.Doors.Where(d0 => d0.LevelElementId == fp.LevelElementId).ToList();
+                var mainCorridors = DiscoverMainCorridors(levelRooms, levelWalls);
+
+                if (opts.GenerateFhcNetwork && levelRooms.Count > 0)
                 {
-                    var corridors = levelRooms.Where(r0 => r0.Activity == RoomActivityKind.Corridor || r0.Activity == RoomActivityKind.Lobby).ToList();
-                    var levelWalls = scan.Walls.Where(w0 => w0.LevelElementId == fp.LevelElementId).ToList();
-                    var levelDoors = scan.Doors.Where(d0 => d0.LevelElementId == fp.LevelElementId).ToList();
+                    var fhcLocs = ComputeOptimalCorridorLocationsByWorstCaseReach(
+                        mainCorridors, levelRooms, levelWalls, levelDoors, opts.FhcCoverageSpacingM, placeInLargeRoomsIfUnreachable: false);
 
-                    var fhcLocs = ComputeFhcLocationsOnCorridorWalls(corridors, levelWalls, levelDoors, opts.FhcCoverageSpacingM);
                     double fhcZFt = RevitUnitHelper.MmToFeet(floorZMm + opts.FhcMountingHeightMm);
-                    double fhcMainZFt = netZFt + RevitUnitHelper.MmToFeet(180.0);
+                    // خط FHC يأخذ من الرايزر الرئيسي 6" قبل الـ ZCV (أعلى منسوب الشبكة بـ 180 مم لعزل مساره عن الرشاشات تماماً!)
+                    double fhcHeaderZFt = netZFt + RevitUnitHelper.MmToFeet(180.0);
+                    double fhcBranchDn = (opts.FhcBranchDnMm >= 38.0 && opts.FhcBranchDnMm <= 65.0) ? opts.FhcBranchDnMm : 50.0;
 
+                    var placedFhcPtsFt = new List<XYZ>();
                     foreach (var loc in fhcLocs)
                     {
-                        XYZ fhcPt = new XYZ(RevitUnitHelper.MmToFeet(loc.X), RevitUnitHelper.MmToFeet(loc.Y), fhcZFt);
+                        XYZ fhcPt = new XYZ(RevitUnitHelper.MmToFeet(loc.PtMm.X), RevitUnitHelper.MmToFeet(loc.PtMm.Y), fhcZFt);
                         if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
                             doc, floorView, StandardMepFamilyKind.FireHoseCabinet, profile.FireHoseCabinetFamily,
-                            fhcPt, lvl, 0.0, $"FHC-{fp.LevelName}-{report.FhcPlaced + 1:00}",
-                            "Fire Hose Cabinet DN65 (NFPA 14)", runTag) != null)
+                            fhcPt, lvl, loc.RotRad, $"FHC-{fp.LevelName}-{report.FhcPlaced + 1:00}",
+                            $"Fire Hose Cabinet 100 GPM (DN{fhcBranchDn:0} | 30m Corridor Coverage | Upstream of ZCV)", runTag) != null)
                             report.FhcPlaced++;
+                        placedFhcPtsFt.Add(fhcPt);
+                    }
 
-                        XYZ topRiserNode = new XYZ(riserXFt, riserYFt, fhcMainZFt);
-                        XYZ topFhcNode = new XYZ(fhcPt.X, fhcPt.Y, fhcMainZFt);
+                    if (placedFhcPtsFt.Count > 0)
+                    {
+                        BuildDedicatedFhcPipingNetworkUpstreamOfZcv(
+                            doc, lvl, sysTypeId, pipeTypeId, curRiserIn,
+                            riserXFt, riserYFt, fhcHeaderZFt, placedFhcPtsFt, fhcBranchDn, runTag, report);
+                    }
+                }
 
-                        // مسار متعامد 90° صارم لخط صندوق الحريق DN65 (يمشي X ثم كوع 90° ثم Y ثم كوع 90° نازل للصندوق — بدون أي ميل!)
-                        XYZ fhcCorner = new XYZ(topFhcNode.X, topRiserNode.Y, fhcMainZFt);
-                        Pipe pLegX = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, topRiserNode, fhcCorner, 65.0, runTag, "FHC Feed X DN65");
-                        Pipe pLegY = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, fhcCorner, topFhcNode, 65.0, runTag, "FHC Feed Y DN65");
-                        Pipe pDrop = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, topFhcNode, fhcPt, 65.0, runTag, "FHC Drop DN65");
-                        if (pLegX != null) report.PipesCreated++;
-                        if (pLegY != null) report.PipesCreated++;
-                        if (pDrop != null) report.PipesCreated++;
-                        if (pLegX != null && pLegY != null && MepNetworkConnectivityHelper.TryConnectElbowAt(doc, pLegX, pLegY, fhcCorner))
-                            report.ElbowsCreated++;
-                        Pipe lastHorz = pLegY ?? pLegX;
-                        if (lastHorz != null && pDrop != null && MepNetworkConnectivityHelper.TryConnectElbowAt(doc, lastHorz, pDrop, topFhcNode))
-                            report.ElbowsCreated++;
+                // D) توزيع طفايات الحريق الذكي (في الطرقات كل 22 م + تلقائياً داخل أي غرفة طولها/أبعد مسارها > 22 م!)
+                if (opts.GenerateFireExtinguishers && levelRooms.Count > 0)
+                {
+                    var extLocs = ComputeOptimalCorridorLocationsByWorstCaseReach(
+                        mainCorridors, levelRooms, levelWalls, levelDoors, opts.ExtinguisherMaxTravelM, placeInLargeRoomsIfUnreachable: true);
+
+                    double extZFt = RevitUnitHelper.MmToFeet(floorZMm + 1100.0); // تركيب جداري على ارتفاع 1.10 م
+                    foreach (var eloc in extLocs)
+                    {
+                        XYZ extPt = new XYZ(RevitUnitHelper.MmToFeet(eloc.PtMm.X), RevitUnitHelper.MmToFeet(eloc.PtMm.Y), extZFt);
+                        string scopeNote = eloc.IsInsideLargeRoom ? "Inside Large Room (>22m)" : "Corridor Coverage (<=22m)";
+                        if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                            doc, floorView, StandardMepFamilyKind.FireExtinguisher, "",
+                            extPt, lvl, eloc.RotRad, $"FE-{fp.LevelName}-{report.ExtinguishersPlaced + 1:00}",
+                            $"Fire Extinguisher ABC 6kg (NFPA 10 | {scopeNote})", runTag) != null)
+                            report.ExtinguishersPlaced++;
                     }
                 }
 
@@ -932,44 +943,330 @@ namespace MepAutoBim.Revit.Engines
             return false;
         }
 
-        private static List<MepPt2D> ComputeFhcLocationsOnCorridorWalls(
-            List<MepRoomModel> corridors, List<MepWallModel> levelWalls, List<MepDoorModel> levelDoors, double maxSpacingM)
+        private struct CorridorDevicePlacement
         {
-            var result = new List<MepPt2D>();
-            double maxDistMm = Math.Max(15000.0, maxSpacingM * 1000.0);
+            public MepPt2D PtMm;
+            public double RotRad;
+            public bool IsInsideLargeRoom;
+        }
 
+        /// <summary>
+        /// اكتشاف تلقائي ذكي للطرقات والممرات الرئيسية (حتى لو لم تُسمَّ Corridor في المعماري!):
+        /// يعتمد على الاسم (Corridor/Lobby) + نسبة الاستطالة الهندسية + عدد الغرف المجاورة المتصلة بالممر
+        /// </summary>
+        private static List<MepRoomModel> DiscoverMainCorridors(List<MepRoomModel> levelRooms, List<MepWallModel> levelWalls)
+        {
+            var corridors = levelRooms
+                .Where(r0 => r0.Activity == RoomActivityKind.Corridor || r0.Activity == RoomActivityKind.Lobby)
+                .ToList();
+
+            if (corridors.Count > 0) return corridors;
+
+            // خطة ذكية: اكتشاف الممر تلقائياً من شكل الغرفة (مستطيل ممتد بنسبة >= 2.1) أو من مشاركته الجدران مع >= 3 غرف أخرى
+            foreach (var rm in levelRooms)
+            {
+                if (rm.OuterBoundary == null || !rm.OuterBoundary.IsValid) continue;
+                rm.OuterBoundary.GetBounds(out double x1, out double y1, out double x2, out double y2);
+                double w = Math.Max(100.0, x2 - x1);
+                double h = Math.Max(100.0, y2 - y1);
+                double aspect = Math.Max(w, h) / Math.Min(w, h);
+
+                int sharedNeighbors = levelRooms.Count(other =>
+                    other != rm &&
+                    other.BoundingWallIds.Any(wid => rm.BoundingWallIds.Contains(wid)));
+
+                if (aspect >= 2.1 || sharedNeighbors >= 3)
+                    corridors.Add(rm);
+            }
+
+            if (corridors.Count == 0 && levelRooms.Count > 0)
+            {
+                // كآخر بديل: نختار الفراغ الأكثر مركزية وتلامساً مع باقي الغرف
+                var central = levelRooms
+                    .OrderByDescending(r0 => levelRooms.Count(o => o != r0 && o.OuterBoundary.GetCentroid().DistanceTo(r0.OuterBoundary.GetCentroid()) < 15000.0))
+                    .FirstOrDefault();
+                if (central != null) corridors.Add(central);
+            }
+
+            return corridors;
+        }
+
+        /// <summary>
+        /// خوارزمية تغطية أسوأ مسار (Worst-Case Reach Optimizer — 30m لـ FHC و 22m للطفايات):
+        /// 1) تستخرج أبعد الزوايا (Worst-Case Points) في جميع الغرف
+        /// 2) تولّد نقاطاً مرشحة على جدران الطرقات الرئيسية فقط (بعيداً عن الأبواب)
+        /// 3) تختار الموقع على جدار الطرقة الذي يغطي أبعد غرفة داخل المسافة المطلوبة (مثلاً 30 م) مع إزاحته لأقصى مسافة تغطي أكبر عدد من الغرف المجاورة
+        /// 4) للطفايات فقط: أي غرفة طولها/قطرها > 22 م أو أبعد نقطة فيها > 22 م من الطرقة تأخذ طفاية إضافية داخلها!
+        /// </summary>
+        private static List<CorridorDevicePlacement> ComputeOptimalCorridorLocationsByWorstCaseReach(
+            List<MepRoomModel> corridors,
+            List<MepRoomModel> allLevelRooms,
+            List<MepWallModel> levelWalls,
+            List<MepDoorModel> levelDoors,
+            double maxReachM,
+            bool placeInLargeRoomsIfUnreachable)
+        {
+            var chosen = new List<CorridorDevicePlacement>();
+            double maxReachMm = Math.Max(10000.0, maxReachM * 1000.0);
+
+            // 1) جمع نقاط أسوأ مسار من جميع الغرف (الزوايا الداخلية + المركز)
+            var demandPoints = new List<(MepPt2D PtMm, MepRoomModel Room)>();
+            foreach (var rm in allLevelRooms)
+            {
+                if (rm.OuterBoundary == null || !rm.OuterBoundary.IsValid) continue;
+                var ctr = rm.OuterBoundary.GetCentroid();
+                demandPoints.Add((ctr, rm));
+                foreach (var v in rm.OuterBoundary.Points)
+                    demandPoints.Add((new MepPt2D(v.X + (ctr.X - v.X) * 0.08, v.Y + (ctr.Y - v.Y) * 0.08), rm));
+            }
+            if (demandPoints.Count == 0) return chosen;
+
+            // 2) توليد نقاط مرشحة صالحة على جدران الطرقات الرئيسية فقط (وليس داخل الغرف!)
+            var corridorCandidates = new List<(MepPt2D PtMm, double RotRad)>();
             foreach (var cor in corridors)
             {
-                var corWalls = levelWalls
-                    .Where(w0 => cor.BoundingWallIds.Contains(w0.SourceElementId) || w0.Role == WallRoleKind.CorridorWall)
-                    .OrderByDescending(w0 => w0.LengthMm)
-                    .ToList();
-
-                if (corWalls.Count == 0)
+                if (cor.OuterBoundary == null || !cor.OuterBoundary.IsValid) continue;
+                var pts = cor.OuterBoundary.Points;
+                for (int i = 0; i < pts.Count; i++)
                 {
-                    result.Add(cor.OuterBoundary.GetCentroid());
-                    continue;
-                }
+                    var a = pts[i];
+                    var b = pts[(i + 1) % pts.Count];
+                    double segLen = a.DistanceTo(b);
+                    if (segLen < 1200.0) continue;
 
-                foreach (var w in corWalls)
-                {
-                    if (w.LengthMm < 1200.0) continue;
-                    int segs = Math.Max(1, (int)Math.Ceiling(w.LengthMm / maxDistMm));
-                    for (int s = 0; s < segs; s++)
+                    double dx = (b.X - a.X) / segLen, dy = (b.Y - a.Y) / segLen;
+                    var n1 = new MepPt2D(-dy, dx);
+                    var n2 = new MepPt2D(dy, -dx);
+                    var mid = new MepPt2D((a.X + b.X) * 0.5, (a.Y + b.Y) * 0.5);
+                    var inward = cor.OuterBoundary.ContainsPoint(new MepPt2D(mid.X + n1.X * 150.0, mid.Y + n1.Y * 150.0)) ? n1 : n2;
+                    double rot = Math.Atan2(inward.Y, inward.X);
+
+                    int steps = Math.Max(1, (int)Math.Floor(segLen / 1600.0));
+                    for (int s = 0; s < steps; s++)
                     {
-                        double t = (s + 0.5) / segs;
-                        var cand = new MepPt2D(
-                            w.StartMm.X + t * (w.EndMm.X - w.StartMm.X),
-                            w.StartMm.Y + t * (w.EndMm.Y - w.StartMm.Y));
-
-                        bool tooCloseToDoor = levelDoors.Any(d0 => d0.LocationMm.To2D().DistanceTo(cand) < 1100.0);
-                        bool tooCloseToExisting = result.Any(ex0 => ex0.DistanceTo(cand) < Math.Min(12000.0, maxDistMm * 0.65));
-                        if (!tooCloseToDoor && !tooCloseToExisting)
-                            result.Add(cand);
+                        double t = (s + 0.5) / steps;
+                        var cand = new MepPt2D(a.X + t * (b.X - a.X) + inward.X * 80.0, a.Y + t * (b.Y - a.Y) + inward.Y * 80.0);
+                        bool nearDoor = levelDoors != null && levelDoors.Any(d0 => d0.LocationMm.To2D().DistanceTo(cand) < 1100.0);
+                        if (!nearDoor)
+                            corridorCandidates.Add((cand, rot));
                     }
                 }
             }
-            return result;
+
+            if (corridorCandidates.Count == 0)
+            {
+                foreach (var cor in corridors)
+                {
+                    if (cor.OuterBoundary != null && cor.OuterBoundary.IsValid)
+                        corridorCandidates.Add((cor.OuterBoundary.GetCentroid(), 0.0));
+                }
+            }
+            if (corridorCandidates.Count == 0) return chosen;
+
+            // مسافة المسار الفعلي المتعامد (Manhattan Travel Distance ≈ مسار الخرطوم الحقيقي حول الجدران)
+            Func<MepPt2D, MepPt2D, double> travelDistMm = (p1, p2) => Math.Abs(p1.X - p2.X) + Math.Abs(p1.Y - p2.Y);
+
+            var uncovered = new List<(MepPt2D PtMm, MepRoomModel Room)>(demandPoints);
+            int guard = 0;
+
+            while (uncovered.Count > 0 && guard < 18)
+            {
+                guard++;
+                // إيجاد النقطة الأكثر تطرفاً (الأبعد عن مركز المبنى / الطرقة) لنضمن تغطيتها أولاً بأفضل نقطة على جدار الطرقة
+                var corCenter = corridorCandidates[0].PtMm;
+                var farthestUncovered = uncovered.OrderByDescending(u0 => travelDistMm(u0.PtMm, corCenter)).First();
+
+                // كل نقاط الطرقة التي تصل لأبعد نقطة ضمن مسافة maxReachMm (مثلاً <= 30 م)
+                // نختار منها النقطة التي تغطي أكبر عدد من النقاط غير المغطاة (وبالتعادل: الأبعد عن الزاوية حتى نستغل كامل الـ 30 م!)
+                var feasible = corridorCandidates
+                    .Where(c0 => travelDistMm(c0.PtMm, farthestUncovered.PtMm) <= maxReachMm &&
+                                 chosen.All(ex0 => ex0.PtMm.DistanceTo(c0.PtMm) > 3500.0))
+                    .ToList();
+
+                (MepPt2D PtMm, double RotRad) picked;
+                if (feasible.Count > 0)
+                {
+                    picked = feasible
+                        .OrderByDescending(c0 => uncovered.Count(u0 => travelDistMm(c0.PtMm, u0.PtMm) <= maxReachMm))
+                        .ThenByDescending(c0 => travelDistMm(c0.PtMm, farthestUncovered.PtMm))
+                        .First();
+                }
+                else
+                {
+                    // إذا كانت أبعد غرفة تتعدى المسافة من كل نقاط الطرقة نختار أقرب نقطة على جدار الطرقة لها
+                    picked = corridorCandidates
+                        .OrderBy(c0 => travelDistMm(c0.PtMm, farthestUncovered.PtMm))
+                        .First();
+                }
+
+                chosen.Add(new CorridorDevicePlacement { PtMm = picked.PtMm, RotRad = picked.RotRad, IsInsideLargeRoom = false });
+
+                int before = uncovered.Count;
+                uncovered.RemoveAll(u0 => travelDistMm(picked.PtMm, u0.PtMm) <= maxReachMm);
+                if (uncovered.Count == before)
+                {
+                    // إزالة نقاط الغرفة التي تقع خارج مدى الطرقة حتى لا يدخل في حلقة غير منتهية (وسيعالجها فحص الغرف الكبيرة للطفايات)
+                    uncovered.RemoveAll(u0 => u0.Room == farthestUncovered.Room);
+                }
+            }
+
+            // فحص إضافي للطفايات فقط: أي غرفة طولها/قطرها > 22 م أو أبعد زاوية فيها > 22 م من أقرب طفاية في الطرقة -> نضع طفاية داخلها!
+            if (placeInLargeRoomsIfUnreachable)
+            {
+                var corridorIds = new HashSet<long>(corridors.Select(c0 => c0.SourceElementId));
+                foreach (var rm in allLevelRooms)
+                {
+                    if (corridorIds.Contains(rm.SourceElementId) || rm.Activity == RoomActivityKind.Toilet || rm.Activity == RoomActivityKind.StairEnclosure)
+                        continue;
+                    if (rm.OuterBoundary == null || !rm.OuterBoundary.IsValid) continue;
+
+                    rm.OuterBoundary.GetBounds(out double x1, out double y1, out double x2, out double y2);
+                    double roomSpanMm = Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+                    double worstDistFromCorridorExt = chosen.Count > 0
+                        ? rm.OuterBoundary.Points.Max(v0 => chosen.Min(c0 => travelDistMm(c0.PtMm, v0)))
+                        : double.MaxValue;
+
+                    if (roomSpanMm > maxReachMm || worstDistFromCorridorExt > maxReachMm)
+                    {
+                        // وضع طفاية على جدار واضح داخل الغرفة
+                        var pts = rm.OuterBoundary.Points;
+                        var bestA = pts[0]; var bestB = pts[1];
+                        double bestLen = 0.0;
+                        for (int i = 0; i < pts.Count; i++)
+                        {
+                            var a = pts[i]; var b = pts[(i + 1) % pts.Count];
+                            double ln = a.DistanceTo(b);
+                            if (ln > bestLen) { bestLen = ln; bestA = a; bestB = b; }
+                        }
+                        var ctr = rm.OuterBoundary.GetCentroid();
+                        var mid = new MepPt2D((bestA.X + bestB.X) * 0.5, (bestA.Y + bestB.Y) * 0.5);
+                        double dx = ctr.X - mid.X, dy = ctr.Y - mid.Y;
+                        double dLen = Math.Max(1.0, Math.Sqrt(dx * dx + dy * dy));
+                        var inPt = new MepPt2D(mid.X + (dx / dLen) * 140.0, mid.Y + (dy / dLen) * 140.0);
+                        chosen.Add(new CorridorDevicePlacement
+                        {
+                            PtMm = inPt,
+                            RotRad = Math.Atan2(dy, dx),
+                            IsInsideLargeRoom = true
+                        });
+                    }
+                }
+            }
+
+            return chosen;
+        }
+
+        /// <summary>
+        /// شبكة مواسير صناديق الحريق المستقلة (Upstream of ZCV — سحب مباشر من الرايزر الرئيسي 6"):
+        /// • صندوق واحد: خط متعامد 90° مباشر (DN50 / DN40) من الرايزر حتى الصندوق
+        /// • صندوقين أو أكثر: خط Sub-Main مخصص لـ FHC (DN100 / DN65) يمتد في الطرقة، ومنه تفريعات 90° (DN50=2" أو DN40=1.5") بـ Tees حقيقية لكل صندوق 100 GPM!
+        /// </summary>
+        private static void BuildDedicatedFhcPipingNetworkUpstreamOfZcv(
+            Document doc,
+            Level lvl,
+            ElementId sysTypeId,
+            ElementId pipeTypeId,
+            Pipe riserPipe,
+            double riserXFt,
+            double riserYFt,
+            double fhcHeaderZFt,
+            List<XYZ> fhcPtsFt,
+            double branchDnMm,
+            string runTag,
+            FireNetwork3DReport report)
+        {
+            if (fhcPtsFt == null || fhcPtsFt.Count == 0) return;
+
+            XYZ riserTapNode = new XYZ(riserXFt, riserYFt, fhcHeaderZFt);
+            double subMainDnMm = fhcPtsFt.Count >= 2 ? 100.0 : branchDnMm; // 4" (100mm) للـ Sub-Main عندما يغذي صندوقين فأكثر، أو DN50/40 لصندوق واحد
+
+            // مسار رئيسي في الطرقة على محور Y المتوسط لصناديق الحريق
+            double corridorSpineYFt = fhcPtsFt.Average(p0 => p0.Y);
+            var orderedFhc = fhcPtsFt.OrderBy(p0 => Math.Abs(p0.X - riserXFt)).ToList();
+
+            // 1) خط تغذية عمودي/أفقي 90° من الرايزر 6" (قبل ZCV) إلى محور ممر الصناديق (corridorSpineYFt)
+            XYZ riserClearStart = new XYZ(riserXFt, riserYFt + (corridorSpineYFt >= riserYFt ? 1.0 : -1.0) * RevitUnitHelper.MmToFeet(110.0), fhcHeaderZFt);
+            XYZ spineEntryPt = new XYZ(riserXFt, corridorSpineYFt, fhcHeaderZFt);
+            Pipe riserToSpine = null;
+            if (Math.Abs(corridorSpineYFt - riserYFt) > RevitUnitHelper.MmToFeet(220.0))
+            {
+                riserToSpine = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, riserClearStart, spineEntryPt, subMainDnMm, runTag, $"FHC Main Feed DN{subMainDnMm:0} (Upstream of ZCV)");
+                if (riserToSpine != null) report.PipesCreated++;
+            }
+
+            // 2) خط الـ FHC Sub-Main المستمر داخل الطرقة ليغطي جميع الصناديق من أدنى X إلى أقصى X
+            double minX = Math.Min(riserXFt, orderedFhc.Min(p0 => p0.X));
+            double maxX = Math.Max(riserXFt, orderedFhc.Max(p0 => p0.X));
+            var fhcSpineSegments = new List<Pipe>();
+
+            if (maxX - minX > RevitUnitHelper.MmToFeet(180.0))
+            {
+                Pipe spine = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id,
+                    new XYZ(minX, corridorSpineYFt, fhcHeaderZFt),
+                    new XYZ(maxX, corridorSpineYFt, fhcHeaderZFt),
+                    subMainDnMm, runTag, $"FHC Corridor Sub-Main DN{subMainDnMm:0}");
+                if (spine != null)
+                {
+                    report.PipesCreated++;
+                    fhcSpineSegments.Add(spine);
+                }
+            }
+
+            doc.Regenerate();
+
+            // ربط riserToSpine بخط الـ FHC Sub-Main بـ Tee أو Elbow
+            if (riserToSpine != null && fhcSpineSegments.Count > 0)
+            {
+                if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, fhcSpineSegments, riserToSpine, spineEntryPt, out bool asElb))
+                {
+                    if (asElb) report.ElbowsCreated++;
+                    else report.TeesCreated++;
+                }
+            }
+
+            // 3) من خط الـ FHC Sub-Main: إخراج فرع مستقل لكل صندوق (1.5" = 40mm أو 2" = 50mm) بـ Tee حقيقي ← Arm-Over 90° ← كوع نازل للصندوق (1.35م)!
+            foreach (XYZ fhcPt in orderedFhc)
+            {
+                XYZ spineNode = new XYZ(fhcPt.X, corridorSpineYFt, fhcHeaderZFt);
+                XYZ topDropNode = new XYZ(fhcPt.X, fhcPt.Y, fhcHeaderZFt);
+                double dy = fhcPt.Y - corridorSpineYFt;
+
+                Pipe dropPipe = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id,
+                    new XYZ(fhcPt.X, fhcPt.Y, fhcHeaderZFt - RevitUnitHelper.MmToFeet(55.0)),
+                    fhcPt, branchDnMm, runTag, $"FHC Drop DN{branchDnMm:0}");
+                if (dropPipe != null) report.PipesCreated++;
+
+                Pipe branchToSpine = dropPipe;
+
+                if (Math.Abs(dy) > RevitUnitHelper.MmToFeet(160.0))
+                {
+                    double signArm = dy >= 0.0 ? 1.0 : -1.0;
+                    Pipe armPipe = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id,
+                        new XYZ(fhcPt.X, corridorSpineYFt + signArm * RevitUnitHelper.MmToFeet(75.0), fhcHeaderZFt),
+                        topDropNode, branchDnMm, runTag, $"FHC Branch DN{branchDnMm:0}");
+                    if (armPipe != null)
+                    {
+                        report.PipesCreated++;
+                        branchToSpine = armPipe;
+                        if (dropPipe != null)
+                        {
+                            doc.Regenerate();
+                            if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, armPipe, dropPipe, topDropNode))
+                                report.ElbowsCreated++;
+                        }
+                    }
+                }
+
+                if (branchToSpine != null && fhcSpineSegments.Count > 0)
+                {
+                    doc.Regenerate();
+                    if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, fhcSpineSegments, branchToSpine, spineNode, out bool asElb))
+                    {
+                        if (asElb) report.ElbowsCreated++;
+                        else report.TeesCreated++;
+                    }
+                }
+            }
         }
 
         private static List<List<PlacedSprinklerNode>> GroupIntoRowsMm(List<PlacedSprinklerNode> pts, double tolMm)

@@ -27,6 +27,35 @@ namespace MepAutoBim.Core.Calculators
     /// المحرك الحسابي الموحد للأكواد (NFPA 13 / 14 / 72 / 92 / 101 + SBC 201 / 501 / 801 + SMACNA + BS 5266)
     /// يشمل معادلات الرشاشات، FHC، التكييف SMACNA/ACH، مسار S-Pattern للإنذار، إنارة الطوارئ، والسلامة المعمارية
     /// </summary>
+
+    public class CleanAgentDesignResult
+    {
+        public string RoomName { get; set; } = "";
+        public string LevelName { get; set; } = "";
+        public SuppressionSystemKind Agent { get; set; }
+        public string AgentDisplayName { get; set; } = "";
+        public string CodeStandard { get; set; } = "";
+        public double AreaM2 { get; set; }
+        public double HeightM { get; set; }
+        public double VolumeM3 { get; set; }
+        public double DesignConcentrationPct { get; set; }
+        public double SpecificVolumeOrFactor { get; set; }
+        public double TotalAgentWeightKg { get; set; }
+        public double CylinderCapacityKg { get; set; }
+        public double CylinderSizeLiters { get; set; }
+        public int MainCylinderCount { get; set; }
+        public int ReserveCylinderCount { get; set; }
+        public int TotalCylinderCount => MainCylinderCount + ReserveCylinderCount;
+        public int DischargeTimeSec { get; set; }
+        public int NozzleCount { get; set; }
+        public double HeaderPipeDnMm { get; set; }
+        public double BranchPipeDnMm { get; set; }
+        public int SmokeDetectorCount { get; set; }
+        public int HeatDetectorCount { get; set; }
+        public string ReleasingPanelSpec { get; set; } = "";
+        public string InstallationNotesAr { get; set; } = "";
+    }
+
     public static class EngineeringCodeCore
     {
         public static RoomActivityKind ClassifyRoomActivity(string roomName)
@@ -471,6 +500,143 @@ namespace MepAutoBim.Core.Calculators
                 }
             }
             return actualMaxSepM >= requiredSepM;
+        }
+
+        /// <summary>
+        /// تقسيم الحمل التبريدي لوحدات الاسبليت الجداري العادي بحد أقصى 3.0 طن لكل وحدة!
+        /// إذا زاد الحمل عن 3 طن يوزعه تلقائياً على وحدتين أو أكثر (مثال: 4.5 طن → 2 وحدة × 2.5 طن)
+        /// </summary>
+        public static void SplitWallAcLoad(double totalTr, double maxTrPerUnit, out int unitCount, out double trPerUnit)
+        {
+            double cap = Math.Max(1.0, maxTrPerUnit);
+            if (totalTr <= 0.1)
+            {
+                unitCount = 0;
+                trPerUnit = 0.0;
+                return;
+            }
+
+            unitCount = Math.Max(1, (int)Math.Ceiling(totalTr / cap));
+            double rawEach = totalTr / unitCount;
+            double[] stdSizes = { 1.0, 1.5, 2.0, 2.5, 3.0 };
+            trPerUnit = 3.0;
+            foreach (double sz in stdSizes)
+            {
+                if (rawEach <= sz + 0.05)
+                {
+                    trPerUnit = sz;
+                    break;
+                }
+            }
+            if (trPerUnit > cap) trPerUnit = cap;
+        }
+
+        /// <summary>
+        /// الحساب الهندسي الكامل لأنظمة الإطفاء الغازية (CO2 / FM-200 / Novec 1230) وفق NFPA 12 و NFPA 2001 و SBC 801:
+        /// يحسب الحجم، كمية الغاز (كجم)، عدد وحجم الأسطوانات، عدد النوزلات، أقطار المواسير، كواشف الـ Cross-Zone (دخان + حرارة)، ولوحة الإطفاء!
+        /// </summary>
+        public static CleanAgentDesignResult CalculateCleanAgentSuppression(
+            string roomName,
+            string levelName,
+            SuppressionSystemKind agent,
+            double areaM2,
+            double heightM,
+            double ambientTempC = 22.0,
+            bool includeReserveBank = false)
+        {
+            double effArea = Math.Max(2.0, areaM2);
+            double effHeight = Math.Max(2.0, heightM);
+            double vol = effArea * effHeight;
+
+            var res = new CleanAgentDesignResult
+            {
+                RoomName = roomName ?? "Room",
+                LevelName = levelName ?? "",
+                Agent = agent,
+                AreaM2 = effArea,
+                HeightM = effHeight,
+                VolumeM3 = vol
+            };
+
+            if (agent == SuppressionSystemKind.CO2)
+            {
+                res.AgentDisplayName = "CO2 Total Flooding System";
+                res.CodeStandard = "NFPA 12 / SBC 801";
+                res.DesignConcentrationPct = 50.0; // Deep-seated / Electrical rooms
+                res.SpecificVolumeOrFactor = 1.60; // kg/m³ (NFPA 12 Table for 50% Electrical hazard)
+                res.TotalAgentWeightKg = Math.Ceiling(vol * res.SpecificVolumeOrFactor * 1.10);
+                res.CylinderCapacityKg = 45.0;
+                res.CylinderSizeLiters = 67.5;
+                res.MainCylinderCount = Math.Max(1, (int)Math.Ceiling(res.TotalAgentWeightKg / res.CylinderCapacityKg));
+                res.DischargeTimeSec = 60;
+                res.NozzleCount = Math.Max(1, (int)Math.Ceiling(effArea / 36.0));
+                res.HeaderPipeDnMm = res.MainCylinderCount >= 4 ? 50.0 : (res.MainCylinderCount >= 2 ? 40.0 : 25.0);
+                res.BranchPipeDnMm = 25.0;
+                res.ReleasingPanelSpec = "CO2 Gas Releasing Panel (Cross-Zone) + 30s Pre-Discharge Delay + Lock-Off Valve";
+                res.InstallationNotesAr =
+                    "تركيب مواسير فولاذ غير ملحوم Schedule 80 (ASTM A106 Gr.B) مع نوزلات 360° في السقف، " +
+                    "وأسطوانات CO2 سعة 45 كجم مربوطة على Manifold مع Check Valve لكل أسطوانة، " +
+                    "وربط كهربائي مع لوحة إطفاء CO2 بنظام Cross-Zone (دخان + حرارة) + مفتاح إطلاق يدوي + مفتاح إلغاء (Abort) + سرينة تحذير وإغلاق دامبرات التكييف FSD تلقائياً.";
+            }
+            else if (agent == SuppressionSystemKind.FM200)
+            {
+                res.AgentDisplayName = "FM-200 (HFC-227ea) Clean Agent";
+                res.CodeStandard = "NFPA 2001 / SBC 801";
+                res.DesignConcentrationPct = 7.5; // Class A/C Electrical & Server Rooms
+                double sFactor = 0.1269 + (0.000513 * ambientTempC);
+                res.SpecificVolumeOrFactor = sFactor;
+                double rawW = (vol / sFactor) * (res.DesignConcentrationPct / (100.0 - res.DesignConcentrationPct));
+                res.TotalAgentWeightKg = Math.Ceiling(rawW * 1.05); // +5% piping & safety allowance
+
+                // اختيار سعة الأسطوانة المثالية (Fill Density <= 1.0 kg/L)
+                if (res.TotalAgentWeightKg <= 50.0) { res.CylinderSizeLiters = 52.0; res.CylinderCapacityKg = 50.0; }
+                else if (res.TotalAgentWeightKg <= 80.0) { res.CylinderSizeLiters = 80.0; res.CylinderCapacityKg = 80.0; }
+                else if (res.TotalAgentWeightKg <= 105.0) { res.CylinderSizeLiters = 106.0; res.CylinderCapacityKg = 105.0; }
+                else { res.CylinderSizeLiters = 140.0; res.CylinderCapacityKg = 140.0; }
+
+                res.MainCylinderCount = Math.Max(1, (int)Math.Ceiling(res.TotalAgentWeightKg / res.CylinderCapacityKg));
+                res.DischargeTimeSec = 10;
+                res.NozzleCount = Math.Max(1, (int)Math.Ceiling(effArea / 45.0));
+                res.HeaderPipeDnMm = res.TotalAgentWeightKg > 150.0 ? 65.0 : (res.TotalAgentWeightKg > 70.0 ? 50.0 : 40.0);
+                res.BranchPipeDnMm = res.NozzleCount > 1 ? 32.0 : 25.0;
+                res.ReleasingPanelSpec = "FM-200 Addressable Releasing Panel (Cross-Zone) + 30s Countdown + Solenoid Actuator";
+                res.InstallationNotesAr =
+                    "تركيب مواسير Schedule 40/80 مجلفنة أو سوداء غير ملحومة بتركيبات 3000# مع نوزلات FM-200 (360°) بتغطية لا تتجاوز 9×9 م، " +
+                    "وأسطوانات مضغوطة بالنيتروجين (25/42 bar) مع مفتاح ضغط ومؤشر مستوى، واختبار إحكام الغرفة (Door Fan Integrity Test) وتركيب Pressure Relief Damper، " +
+                    "وربطها بلوحة الإطفاء (Cross-Zone: كاشف دخان + كاشف حرارة) مع Manual Release و Abort Switch و Warning Horn/Strobe.";
+            }
+            else // Novec 1230 (FK-5-1-12)
+            {
+                res.AgentDisplayName = "Novec 1230 (FK-5-1-12) Clean Agent";
+                res.CodeStandard = "NFPA 2001 / SBC 801";
+                res.DesignConcentrationPct = 5.0; // Class A/C Clean Agent
+                double sFactor = 0.0664 + (0.000274 * ambientTempC);
+                res.SpecificVolumeOrFactor = sFactor;
+                double rawW = (vol / sFactor) * (res.DesignConcentrationPct / (100.0 - res.DesignConcentrationPct));
+                res.TotalAgentWeightKg = Math.Ceiling(rawW * 1.05);
+
+                if (res.TotalAgentWeightKg <= 55.0) { res.CylinderSizeLiters = 52.0; res.CylinderCapacityKg = 55.0; }
+                else if (res.TotalAgentWeightKg <= 88.0) { res.CylinderSizeLiters = 80.0; res.CylinderCapacityKg = 88.0; }
+                else if (res.TotalAgentWeightKg <= 115.0) { res.CylinderSizeLiters = 106.0; res.CylinderCapacityKg = 115.0; }
+                else { res.CylinderSizeLiters = 140.0; res.CylinderCapacityKg = 150.0; }
+
+                res.MainCylinderCount = Math.Max(1, (int)Math.Ceiling(res.TotalAgentWeightKg / res.CylinderCapacityKg));
+                res.DischargeTimeSec = 10;
+                res.NozzleCount = Math.Max(1, (int)Math.Ceiling(effArea / 45.0));
+                res.HeaderPipeDnMm = res.TotalAgentWeightKg > 160.0 ? 65.0 : (res.TotalAgentWeightKg > 75.0 ? 50.0 : 40.0);
+                res.BranchPipeDnMm = res.NozzleCount > 1 ? 32.0 : 25.0;
+                res.ReleasingPanelSpec = "Novec 1230 Releasing Control Panel (Cross-Zone) + 30s Delay + Solenoid Actuator";
+                res.InstallationNotesAr =
+                    "تركيب مواسير فولاذ غير ملحوم Schedule 40/80 مع نوزلات Novec 1230 (360°) بتفريغ كامل خلال 10 ثوانٍ، " +
+                    "وأسطوانات Novec 1230 صديقة للبيئة مع صمام تفريغ كهربائي/يدوي ومقياس ضغط، وإغلاق دامبرات التكييف FSD وتركيب Pressure Relief Vent، " +
+                    "وربطها بلوحة إنذار وإطفاء Cross-Zone (كواشف دخان + كواشف حرارة) مع Manual Release و Abort Switch ولافتات تحذير.";
+            }
+
+            res.ReserveCylinderCount = includeReserveBank ? res.MainCylinderCount : 0;
+            // كواشف Cross-Zone (بحد أدنى كاشفَي دخان + كاشفَي حرارة في الغرفة أو حسب المساحة)
+            res.SmokeDetectorCount = Math.Max(2, (int)Math.Ceiling(effArea / 40.0));
+            res.HeatDetectorCount = Math.Max(2, (int)Math.Ceiling(effArea / 30.0));
+            return res;
         }
 
         private static bool IsBlocked(MepPt2D pt, List<MepPolygon2D> obstacles, double clrMm)

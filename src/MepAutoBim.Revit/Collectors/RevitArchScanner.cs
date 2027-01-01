@@ -321,6 +321,8 @@ namespace MepAutoBim.Revit.Collectors
                     AreaM2 = areaM2 > 0.1 ? areaM2 : polys[0].ComputeAreaM2(),
                     SuggestedAch = EngineeringCodeCore.GetSuggestedAch(act),
                     SuggestedTr = EngineeringCodeCore.ComputeSuggestedCoolingTr(act, areaM2, 25.0),
+                    CustomRoomHeightM = Math.Round(defaultCeilMm / 1000.0, 2),
+                    SuppressionAgent = act == RoomActivityKind.ElectricalOrMech ? SuppressionSystemKind.CO2 : SuppressionSystemKind.WaterSprinklers,
                     SuggestedDetectorCode = EngineeringCodeCore.GetSuggestedDetectorCode(act),
                     OccupantLoadCount = EngineeringCodeCore.ComputeOccupantLoad(act, areaM2)
                 };
@@ -562,6 +564,7 @@ namespace MepAutoBim.Revit.Collectors
                 if (bestClear > 0.0)
                 {
                     rm.CeilingHeightMm = bestClear;
+                    rm.CustomRoomHeightM = Math.Round(bestClear / 1000.0, 2);
                     rm.HasDetectedCeiling = true;
                 }
             }

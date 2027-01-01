@@ -23,6 +23,14 @@ namespace MepAutoBim.Core.Models
         Clinic = 13
     }
 
+    public enum SuppressionSystemKind
+    {
+        WaterSprinklers = 0, // رشاشات مياه عادية (NFPA 13)
+        CO2 = 1,             // غاز ثاني أكسيد الكربون CO2 (NFPA 12 — غرف الكهرباء والمولدات)
+        FM200 = 2,           // غاز FM-200 / HFC-227ea (NFPA 2001 — غرف السيرفرات والاتصالات)
+        Novec1230 = 3        // غاز Novec 1230 / FK-5-1-12 (NFPA 2001 — غرف التحكم والمعدات الحساسة)
+    }
+
     public enum WallRoleKind
     {
         InteriorPartition = 0,
@@ -255,6 +263,8 @@ namespace MepAutoBim.Core.Models
         private double _suggestedAch = 6.0;
         private double _suggestedTr = 2.0;
         private bool _useTrSizing = false;
+        private SuppressionSystemKind _suppressionAgent = SuppressionSystemKind.WaterSprinklers;
+        private double _customRoomHeightM = 3.0;
 
         public long SourceElementId { get; set; }
         public long LevelElementId { get; set; }
@@ -326,6 +336,34 @@ namespace MepAutoBim.Core.Models
         public double CalculatedCfm => UseTrSizing
             ? (SuggestedTr * 400.0)
             : ((AreaM2 * (CeilingHeightMm / 1000.0) * SuggestedAch / 3600.0) * 2118.88);
+
+        public SuppressionSystemKind SuppressionAgent
+        {
+            get => _suppressionAgent;
+            set
+            {
+                if (_suppressionAgent == value) return;
+                _suppressionAgent = value;
+                OnPropertyChanged(nameof(SuppressionAgent));
+                OnPropertyChanged(nameof(IsCleanAgentRoom));
+            }
+        }
+
+        public double CustomRoomHeightM
+        {
+            get => _customRoomHeightM > 0.5 ? _customRoomHeightM : (CeilingHeightMm / 1000.0);
+            set
+            {
+                double v = Math.Max(1.8, Math.Min(15.0, value));
+                if (Math.Abs(_customRoomHeightM - v) < 1e-4) return;
+                _customRoomHeightM = v;
+                OnPropertyChanged(nameof(CustomRoomHeightM));
+                OnPropertyChanged(nameof(RoomVolumeM3));
+            }
+        }
+
+        public double RoomVolumeM3 => AreaM2 * CustomRoomHeightM;
+        public bool IsCleanAgentRoom => SuppressionAgent != SuppressionSystemKind.WaterSprinklers;
 
         public string SuggestedDetectorCode { get; set; } = "SD";
         public int OccupantLoadCount { get; set; } = 1;

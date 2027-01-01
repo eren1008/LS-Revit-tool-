@@ -15,7 +15,8 @@ namespace MepAutoBim.Revit.Helpers
         HvacSupply = 1,
         SmokeExtract = 2,
         FireAlarmAndLighting = 3,
-        LifeSafety = 4
+        LifeSafety = 4,
+        CleanAgentSuppression = 5
     }
 
     public class DedicatedOutputOptions
@@ -121,6 +122,7 @@ namespace MepAutoBim.Revit.Helpers
                 case MepSystemSheetKind.SmokeExtract: return "SM";
                 case MepSystemSheetKind.FireAlarmAndLighting: return "FA";
                 case MepSystemSheetKind.LifeSafety: return "LS";
+                case MepSystemSheetKind.CleanAgentSuppression: return "GS";
                 default: return "MEP";
             }
         }
@@ -134,6 +136,7 @@ namespace MepAutoBim.Revit.Helpers
                 case MepSystemSheetKind.SmokeExtract: return "SMOKE EXTRACT";
                 case MepSystemSheetKind.FireAlarmAndLighting: return "FIRE ALARM & EL";
                 case MepSystemSheetKind.LifeSafety: return "LIFE SAFETY";
+                case MepSystemSheetKind.CleanAgentSuppression: return "OTHER FIRE SYSTEMS (GAS)";
                 default: return "MEP AUTO BIM";
             }
         }
@@ -147,6 +150,7 @@ namespace MepAutoBim.Revit.Helpers
                 case MepSystemSheetKind.SmokeExtract: return "MEP_AUTO_TEMPLATE_SMOKE";
                 case MepSystemSheetKind.FireAlarmAndLighting: return "MEP_AUTO_TEMPLATE_ALARM";
                 case MepSystemSheetKind.LifeSafety: return "MEP_AUTO_TEMPLATE_LIFESAFETY";
+                case MepSystemSheetKind.CleanAgentSuppression: return "MEP_AUTO_TEMPLATE_GAS";
                 default: return "MEP_AUTO_TEMPLATE_GENERAL";
             }
         }
@@ -160,6 +164,7 @@ namespace MepAutoBim.Revit.Helpers
                 case MepSystemSheetKind.SmokeExtract: return "MEP_AUTO_3D_TEMPLATE_SMOKE";
                 case MepSystemSheetKind.FireAlarmAndLighting: return "MEP_AUTO_3D_TEMPLATE_ALARM";
                 case MepSystemSheetKind.LifeSafety: return "MEP_AUTO_3D_TEMPLATE_LIFESAFETY";
+                case MepSystemSheetKind.CleanAgentSuppression: return "MEP_AUTO_3D_TEMPLATE_GAS";
                 default: return "MEP_AUTO_3D_TEMPLATE_GENERAL";
             }
         }
@@ -1298,6 +1303,23 @@ namespace MepAutoBim.Revit.Helpers
                     };
                     break;
 
+                case MepSystemSheetKind.CleanAgentSuppression:
+                    systemColor = new Color(185, 45, 195); // بنفسجي مميز لأنظمة الغاز (CO2 / FM-200 / Novec 1230)
+                    showCats = new[]
+                    {
+                        BuiltInCategory.OST_PipeCurves, BuiltInCategory.OST_PipeFitting, BuiltInCategory.OST_PipeAccessory,
+                        BuiltInCategory.OST_Sprinklers, BuiltInCategory.OST_MechanicalEquipment, BuiltInCategory.OST_SpecialityEquipment,
+                        BuiltInCategory.OST_FireAlarmDevices, BuiltInCategory.OST_Lines, BuiltInCategory.OST_DetailComponents, BuiltInCategory.OST_TextNotes
+                    };
+                    hideCats = new[]
+                    {
+                        BuiltInCategory.OST_Ceilings,
+                        BuiltInCategory.OST_DuctCurves, BuiltInCategory.OST_DuctFitting, BuiltInCategory.OST_DuctAccessory,
+                        BuiltInCategory.OST_DuctTerminal, BuiltInCategory.OST_FlexDuctCurves,
+                        BuiltInCategory.OST_LightingFixtures
+                    };
+                    break;
+
                 default:
                     systemColor = new Color(20, 165, 80);
                     showCats = new[]
@@ -1358,6 +1380,7 @@ namespace MepAutoBim.Revit.Helpers
             if (name.StartsWith("MEP-SM", StringComparison.OrdinalIgnoreCase) || name.StartsWith("3D-SM", StringComparison.OrdinalIgnoreCase)) { kind = MepSystemSheetKind.SmokeExtract; return true; }
             if (name.StartsWith("MEP-FA", StringComparison.OrdinalIgnoreCase) || name.StartsWith("3D-FA", StringComparison.OrdinalIgnoreCase)) { kind = MepSystemSheetKind.FireAlarmAndLighting; return true; }
             if (name.StartsWith("MEP-LS", StringComparison.OrdinalIgnoreCase) || name.StartsWith("3D-LS", StringComparison.OrdinalIgnoreCase)) { kind = MepSystemSheetKind.LifeSafety; return true; }
+            if (name.StartsWith("MEP-GS", StringComparison.OrdinalIgnoreCase) || name.StartsWith("3D-GS", StringComparison.OrdinalIgnoreCase)) { kind = MepSystemSheetKind.CleanAgentSuppression; return true; }
             return false;
         }
 
@@ -1494,6 +1517,7 @@ namespace MepAutoBim.Revit.Helpers
                 case MepSystemSheetKind.SmokeExtract: return 250;
                 case MepSystemSheetKind.FireAlarmAndLighting: return 300;
                 case MepSystemSheetKind.LifeSafety: return 400;
+                case MepSystemSheetKind.CleanAgentSuppression: return 150;
                 default: return 500;
             }
         }
