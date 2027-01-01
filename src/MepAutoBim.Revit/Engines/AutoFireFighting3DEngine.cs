@@ -103,14 +103,17 @@ namespace MepAutoBim.Revit.Engines
                 scan = RevitArchScanner.ScanSelectedLevels(doc, selectedFloors);
 
             var profile = FamilyMappingProfile.LoadOrDefault();
-            PipeType pipeType = ResolvePipeType(doc, profile.FirePipeTypeName);
+            PipeType basePipeType = ResolvePipeType(doc, profile.FirePipeTypeName);
             PipingSystemType sysType = ResolveFireSystemType(doc, profile.FirePipingSystemName);
 
-            if (pipeType == null || sysType == null)
+            if (basePipeType == null || sysType == null)
             {
                 report.Notes.Add("لم يتم العثور على PipeType أو PipingSystemType مناسب في المشروع.");
                 return report;
             }
+
+            // تجهيز PipeType مخصص للحريق بتيهات وكيعان ومساليب شاملة لجميع الأقطار (1" حتى 6") حتى لا يفشل أي Tee مقاس 1 بوصة!
+            PipeType pipeType = MepNetworkConnectivityHelper.EnsureAllSizeFirePipeType(doc, basePipeType);
 
             var rtCheck = RevitFamilyCatalogHelper.CheckPipeRoutingPreferences(doc, pipeType.Name);
             if (!rtCheck.IsComplete)
@@ -447,9 +450,10 @@ namespace MepAutoBim.Revit.Engines
         }
 
         /// <summary>
-        /// يبني نصف Sub-Main كخط واحد مستمر ثم يقسمه بدقة عند كل صف باستخدام PlumbingUtils.BreakCurve:
-        /// • صف بجهة واحدة -> Tee حقيقي (أو Elbow في آخر صف)
-        /// • صف بجهتين (4-Way): إذا وُجدت قطعة Cross في الـ PipeType يركّب Cross، وإلا يباعد الفرعين 260 مم ويركّب مشتركين Tee حقيقيين بدون أي فجوات!
+        /// يبني نصف Sub-Main كخط واحد مستمر (List<Pipe>) ثم يقسمه بدقة بـ BreakPipeAndConnectTeeInList + doc.Regenerate():
+        /// • يمنع تماماً تكرار خطوط البرانش (لا يوجد أي محاولة Cross فاشلة تترك خطوطاً مزدوجة!)
+        /// • عند وجود رشاشات يمين وشمال في نفس الصف: يركّب Tee للجهة اليمين عند rowY و Tee مستقل للجهة الشمال بإزاحة 300 مم على الـ Sub-Main
+        ///   (مع وصلة إزاحة نظيفة بجانب الـ Sub-Main ليمشي خط واحد مستقيم فوق كل رشاشات الجهة الشمال!)
         /// </summary>
         private static Pipe BuildConnectedSubMainHalf(
             Document doc,
@@ -468,46 +472,45 @@ namespace MepAutoBim.Revit.Engines
         {
             if (dirRows == null || dirRows.Count == 0) return null;
 
-            PipeType pType = doc.GetElement(pipeTypeId) as PipeType;
-            bool hasCrossInTemplate = MepNetworkConnectivityHelper.HasPipeCrossRule(pType);
-
             double subXFt = startNode.X;
             double netZFt = startNode.Z;
-            double staggerFt = RevitUnitHelper.MmToFeet(260.0);
+            double staggerFt = RevitUnitHelper.MmToFeet(300.0);
             double startTrimFt = RevitUnitHelper.MmToFeet(95.0);
 
-            // 1) تحديد نهاية الخط المستمر للـ Sub-Main عند أبعد صف (مع إضافة مسافة Stagger إن كان آخر صف بجهتين وبدون Cross)
+            // 1) تحديد آخر نقطة للـ Sub-Main (شاملة إزاحة 300 مم إن كان آخر صف فيه يمين وشمال)
             var lastRow = dirRows[dirRows.Count - 1];
-            double lastRowYFt = RevitUnitHelper.MmToFeet(lastRow.Average(p0 => p0.PtMm.Y));
-            bool lastHasBoth =
-                lastRow.Any(h0 => h0.PtMm.X >= subMainXMm - 30.0) &&
-                lastRow.Any(h0 => h0.PtMm.X < subMainXMm - 30.0);
-            double endYFt = lastRowYFt + ((lastHasBoth && !hasCrossInTemplate) ? signY * staggerFt : 0.0);
+            var lastRight = lastRow.Where(h0 => h0.PtMm.X >= subMainXMm - 30.0).ToList();
+            var lastLeft = lastRow.Where(h0 => h0.PtMm.X < subMainXMm - 30.0).ToList();
+            double lastRightYFt = lastRight.Count > 0 ? lastRight.Average(p0 => p0.TopConnectXyz.Y) : lastRow.Average(p0 => p0.TopConnectXyz.Y);
+            double lastLeftYFt = lastLeft.Count > 0 ? lastLeft.Average(p0 => p0.TopConnectXyz.Y) : lastRightYFt;
+            double lastTeeMaxYFt = lastRight.Count > 0 && lastLeft.Count > 0
+                ? (Math.Abs(lastLeftYFt - lastRightYFt) < staggerFt ? (lastRightYFt + signY * staggerFt) : (signY > 0 ? Math.Max(lastRightYFt, lastLeftYFt) : Math.Min(lastRightYFt, lastLeftYFt)))
+                : (lastRight.Count > 0 ? lastRightYFt : lastLeftYFt);
 
             double firstYFt = startNode.Y + signY * startTrimFt;
-            if (signY * (endYFt - firstYFt) < RevitUnitHelper.MmToFeet(120.0))
+            if (signY * (lastTeeMaxYFt - firstYFt) < RevitUnitHelper.MmToFeet(140.0))
                 firstYFt = startNode.Y;
 
             int totalSubHeads = dirRows.Sum(r0 => r0.Count);
             double autoSubDn = EngineeringCodeCore.GetFirePipeDnMm(Math.Max(1, totalSubHeads));
             double subDn = opts.SubMainDnMm > 20.0 ? Math.Max(opts.SubMainDnMm, Math.Min(opts.FeedMainDnMm, autoSubDn)) : autoSubDn;
 
-            // إنشاء Sub-Main واحد مستمر بالكامل (بدون أي فجوات مقصوصة مسبقاً!)
-            Pipe curSubPipe = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id,
+            // إنشاء Sub-Main واحد مستمر بالكامل داخل قائمة مقاطع subMainSegments
+            Pipe initialSub = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id,
                 new XYZ(subXFt, firstYFt, netZFt),
-                new XYZ(subXFt, endYFt, netZFt),
+                new XYZ(subXFt, lastTeeMaxYFt, netZFt),
                 subDn, runTag, $"Sub-Main DN{subDn:0}");
-            if (curSubPipe == null) return null;
+            if (initialSub == null) return null;
             report.PipesCreated++;
 
-            Pipe firstSubPipeForParent = curSubPipe;
+            var subMainSegments = new List<Pipe> { initialSub };
+            doc.Regenerate();
 
-            // 2) تقسيم الـ Sub-Main بدقة عند كل صف (من الأقرب إلى الأبعد) وتركيب Tees / Crosses / Elbows حقيقية!
+            // 2) لكل صف: بناء فرع اليمين (مرة واحدة فقط!) وفرع الشمال (مرة واحدة فقط!) وربط كل منهما بـ Tee حقيقي عبر BreakPipeAndConnectTeeInList!
             for (int r = 0; r < dirRows.Count; r++)
             {
                 var row = dirRows[r];
                 bool isLastRow = (r == dirRows.Count - 1);
-                double rowYFt = RevitUnitHelper.MmToFeet(row.Average(p0 => p0.PtMm.Y));
 
                 var rightHeads = row.Where(h0 => h0.PtMm.X >= subMainXMm - 30.0).OrderBy(h0 => h0.PtMm.X).ToList();
                 var leftHeads = row.Where(h0 => h0.PtMm.X < subMainXMm - 30.0).OrderByDescending(h0 => h0.PtMm.X).ToList();
@@ -515,107 +518,63 @@ namespace MepAutoBim.Revit.Engines
                 bool hasR = rightHeads.Count > 0;
                 bool hasL = leftHeads.Count > 0;
 
-                if (hasR && hasL && hasCrossInTemplate && !isLastRow)
-                {
-                    // الحالة المثالية: يوجد فاميلي Cross في القالب
-                    XYZ jNode = new XYZ(subXFt, rowYFt, netZFt);
-                    Pipe rightBr = BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, jNode, +1.0, rightHeads, maxBranchDn, runTag, report, ref farthestPt);
-                    Pipe leftBr = BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, jNode, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt);
+                double rightYFt = hasR ? rightHeads.Average(p0 => p0.TopConnectXyz.Y) : row.Average(p0 => p0.TopConnectXyz.Y);
+                double leftHeadsYFt = hasL ? leftHeads.Average(p0 => p0.TopConnectXyz.Y) : rightYFt;
 
-                    if (TryBreakPipeAndConnectCross(doc, curSubPipe, rightBr, leftBr, jNode, out Pipe nextSub))
-                    {
-                        report.CrossesCreated++;
-                        if (nextSub != null) curSubPipe = nextSub;
-                        continue;
-                    }
-                }
-
-                // الحالة المضمونة 100% في كل قوالب الريفت (حتى بدون Cross): ربط كل جهة بـ Tee مستقل نظيف عبر BreakCurve!
                 if (hasR)
                 {
-                    XYZ rNode = new XYZ(subXFt, rowYFt, netZFt);
-                    Pipe rightBr = BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, rNode, +1.0, rightHeads, maxBranchDn, runTag, report, ref farthestPt);
+                    XYZ rNode = new XYZ(subXFt, rightYFt, netZFt);
+                    Pipe rightBr = BuildConnectedBranchSide(
+                        doc, lvl, sysTypeId, pipeTypeId, rNode, rightYFt, +1.0, rightHeads, maxBranchDn, runTag, report, ref farthestPt);
                     if (rightBr != null)
                     {
-                        bool endsHere = isLastRow && !hasL;
-                        if (endsHere)
+                        doc.Regenerate();
+                        if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, subMainSegments, rightBr, rNode, out bool asElbow))
                         {
-                            if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, curSubPipe, rightBr, rNode))
-                                report.ElbowsCreated++;
-                        }
-                        else if (OrthogonalRouterHelper.BreakPipeAndConnectTee(doc, curSubPipe, rightBr, rNode, out Pipe upperPart))
-                        {
-                            report.TeesCreated++;
-                            if (upperPart != null) curSubPipe = upperPart;
-                        }
-                        else if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, curSubPipe, rightBr, rNode))
-                        {
-                            report.ElbowsCreated++;
+                            if (asElbow) report.ElbowsCreated++;
+                            else report.TeesCreated++;
                         }
                     }
                 }
 
                 if (hasL)
                 {
-                    // إذا وُجدت جهة يمين في نفس الصف نُزيح الـ Tee اليسار بمقدار 260 مم على الـ Sub-Main حتى يركب مشترك Tee ثانٍ نظيف 100%
-                    double leftYFt = hasR ? (rowYFt + signY * staggerFt) : rowYFt;
-                    XYZ lNode = new XYZ(subXFt, leftYFt, netZFt);
-                    Pipe leftBr = BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, lNode, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt);
+                    // لو اليمين والشمال قريبان جداً في Y (< 280mm): نزيح نقطة الـ Tee للشمال بمقدار 300 مم على الـ Sub-Main
+                    // ثم نعيد الخط إلى leftHeadsYFt فوراً بعد 260 مم من الـ Sub-Main ليمشي خط واحد مستقيم فوق كل رشاشات الشمال!
+                    double leftTeeYFt = (hasR && Math.Abs(leftHeadsYFt - rightYFt) < RevitUnitHelper.MmToFeet(280.0))
+                        ? (rightYFt + signY * staggerFt)
+                        : leftHeadsYFt;
+
+                    XYZ lNode = new XYZ(subXFt, leftTeeYFt, netZFt);
+                    Pipe leftBr = BuildConnectedBranchSide(
+                        doc, lvl, sysTypeId, pipeTypeId, lNode, leftHeadsYFt, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt);
                     if (leftBr != null)
                     {
-                        if (isLastRow)
+                        doc.Regenerate();
+                        if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, subMainSegments, leftBr, lNode, out bool asElbow))
                         {
-                            if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, curSubPipe, leftBr, lNode))
-                                report.ElbowsCreated++;
-                        }
-                        else if (OrthogonalRouterHelper.BreakPipeAndConnectTee(doc, curSubPipe, leftBr, lNode, out Pipe upperPart))
-                        {
-                            report.TeesCreated++;
-                            if (upperPart != null) curSubPipe = upperPart;
-                        }
-                        else if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, curSubPipe, leftBr, lNode))
-                        {
-                            report.ElbowsCreated++;
+                            if (asElbow) report.ElbowsCreated++;
+                            else report.TeesCreated++;
                         }
                     }
                 }
             }
 
-            return firstSubPipeForParent;
-        }
-
-        private static bool TryBreakPipeAndConnectCross(
-            Document doc, Pipe hostPipe, Pipe brA, Pipe brB, XYZ splitPt, out Pipe upperHalf)
-        {
-            upperHalf = null;
-            if (doc == null || hostPipe == null || brA == null || brB == null) return false;
-            try
-            {
-                LocationCurve lc = hostPipe.Location as LocationCurve;
-                if (lc == null || lc.Curve == null) return false;
-                XYZ proj = lc.Curve.Project(splitPt)?.XYZPoint ?? splitPt;
-                double minEdge = RevitUnitHelper.MmToFeet(80.0);
-                if (proj.DistanceTo(lc.Curve.GetEndPoint(0)) < minEdge || proj.DistanceTo(lc.Curve.GetEndPoint(1)) < minEdge)
-                    return false;
-
-                ElementId newId = PlumbingUtils.BreakCurve(doc, hostPipe.Id, proj);
-                Pipe second = doc.GetElement(newId) as Pipe;
-                if (second == null) return false;
-                upperHalf = second;
-                return MepNetworkConnectivityHelper.TryConnectCrossAt(doc, hostPipe, second, brA, brB, proj);
-            }
-            catch { return false; }
+            // إعادة أقرب مقطع Sub-Main إلى startNode لربطه بالـ Feed Main
+            return OrthogonalRouterHelper.FindSegmentContainingPoint(subMainSegments, new XYZ(subXFt, firstYFt, netZFt), out _) ?? initialSub;
         }
 
         /// <summary>
-        /// يبني خط برانش (يمين أو شمال الـ Sub-Main) متدرج الأقطار (50→40→32→25mm) مع Tee حقيقي عند كل رشاش وسطي و Elbow عند آخر رشاش + ربط الـ Drop بكونكتور الرشاش!
+        /// يبني خط برانش واحد مستقيم وموحد (متدرج الأقطار 2" → 1.5" → 1.25" → 1") بتقسيم فعلي بـ PlumbingUtils.BreakCurve
+        /// وتركيب Tee حقيقي (1" حتى 2") عند كل رشاش وسطي و Elbow عند آخر رشاش + ربط الـ Drop بكونكتور الرشاش!
         /// </summary>
         private static Pipe BuildConnectedBranchSide(
             Document doc,
             Level lvl,
             ElementId sysTypeId,
             ElementId pipeTypeId,
-            XYZ subNode,
+            XYZ subTeeNode,
+            double targetBranchYFt,
             double signX,
             List<PlacedSprinklerNode> sideHeads,
             double maxBranchDn,
@@ -625,96 +584,165 @@ namespace MepAutoBim.Revit.Engines
         {
             if (sideHeads == null || sideHeads.Count == 0) return null;
 
-            double rowYFt = subNode.Y;
-            double netZFt = subNode.Z;
-            double trimBrFt = RevitUnitHelper.MmToFeet(60.0);
-            double dropTopOffFt = RevitUnitHelper.MmToFeet(55.0);
+            double netZFt = subTeeNode.Z;
+            double subClearFt = RevitUnitHelper.MmToFeet(100.0);
+            double dropClearFt = RevitUnitHelper.MmToFeet(38.0);
             double armOverTolFt = RevitUnitHelper.MmToFeet(45.0);
 
-            var brSegs = new List<Pipe>();
-            var branchNodes = new List<XYZ>();
-            int rem = sideHeads.Count;
+            double firstHeadXFt = sideHeads[0].TopConnectXyz.X;
+            double distToFirstFt = signX * (firstHeadXFt - subTeeNode.X);
 
-            // 1) خط برانش مستقيم 100% على محور Y ثابت (rowYFt) يمر عبر الغرف دون أي ميل!
-            for (int k = 0; k < sideHeads.Count; k++)
+            // 1) معالجة إزاحة Stagger (300mm) بجانب الـ Sub-Main إن وُجدت ليعود الخط مستقيماً تماماً على targetBranchYFt
+            double startXFt = subTeeNode.X + signX * subClearFt;
+            double branchYFt = subTeeNode.Y;
+            Pipe entryPipeForSubMain = null;
+            Pipe prevZonePipe = null;
+            double firstDn = Math.Min(maxBranchDn, EngineeringCodeCore.GetFirePipeDnMm(sideHeads.Count));
+
+            if (Math.Abs(targetBranchYFt - subTeeNode.Y) > RevitUnitHelper.MmToFeet(60.0) &&
+                distToFirstFt > RevitUnitHelper.MmToFeet(650.0))
             {
-                var spk = sideHeads[k];
-                double xPrev = (k == 0) ? subNode.X : sideHeads[k - 1].TopConnectXyz.X;
-                double xCur = spk.TopConnectXyz.X;
-                bool isLast = (k == sideHeads.Count - 1);
+                double jogXFt = subTeeNode.X + signX * RevitUnitHelper.MmToFeet(340.0);
+                XYZ j1 = new XYZ(startXFt, subTeeNode.Y, netZFt);
+                XYZ j2 = new XYZ(jogXFt, subTeeNode.Y, netZFt);
+                XYZ j3 = new XYZ(jogXFt, targetBranchYFt, netZFt);
 
-                double span = Math.Abs(xCur - xPrev);
-                double sOff = (span > trimBrFt * 2.4) ? trimBrFt : 0.0;
-                double eOff = (!isLast && span > trimBrFt * 2.4) ? trimBrFt : 0.0;
-
-                XYZ p1 = new XYZ(xPrev + signX * sOff, rowYFt, netZFt);
-                XYZ p2 = new XYZ(xCur - signX * eOff, rowYFt, netZFt);
-
-                double brDn = Math.Min(maxBranchDn, EngineeringCodeCore.GetFirePipeDnMm(Math.Max(1, rem)));
-                Pipe bp = null;
-                if (p1.DistanceTo(p2) > RevitUnitHelper.MmToFeet(75.0))
+                Pipe pJogOut = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, j1, j2, firstDn, runTag, $"Branch Entry DN{firstDn:0}");
+                Pipe pJogShift = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, j2, j3, firstDn, runTag, $"Branch Offset DN{firstDn:0}");
+                if (pJogOut != null) report.PipesCreated++;
+                if (pJogShift != null) report.PipesCreated++;
+                if (pJogOut != null && pJogShift != null)
                 {
-                    bp = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, p1, p2, brDn, runTag, $"Branch DN{brDn:0}");
-                    if (bp != null) report.PipesCreated++;
+                    doc.Regenerate();
+                    if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, pJogOut, pJogShift, j2))
+                        report.ElbowsCreated++;
                 }
 
-                brSegs.Add(bp);
-                branchNodes.Add(new XYZ(xCur, rowYFt, netZFt));
-                rem--;
+                entryPipeForSubMain = pJogOut;
+                prevZonePipe = pJogShift;
+                startXFt = jogXFt;
+                branchYFt = targetBranchYFt;
             }
 
-            // 2) عند كل رشاش:
-            //    • إذا كان الرشاش مزاحاً في Y (في غرفة مجاورة): يخرج من خط البرانش بـ Tee أفقي 90° ← وصلة Arm-Over عمودية 90° ← كوع 90° نازل ← Drop DN25 ← كونكتور الرشاش!
-            //    • إذا كان الرشاش على نفس المحور Y: يخرج من خط البرانش بـ Tee رأسي (أو كوع لآخر رشاش) ← Drop DN25 ← كونكتور الرشاش!
+            // 2) تقسيم الرشاشات إلى نطاقات قطر متجانسة (مثلاً: أول رشاشين DN40 في ماسورة مستمرة واحدة، وآخر رشاشين DN25 في ماسورة مستمرة ثانية)
+            //    حتى لا يتصادم الـ Reducer مع أي Tee أبداً!
+            var zones = new List<(double DnMm, int StartIdx, int EndIdx)>();
+            int curStart = 0;
+            double curDn = Math.Min(maxBranchDn, EngineeringCodeCore.GetFirePipeDnMm(sideHeads.Count));
+            for (int k = 1; k < sideHeads.Count; k++)
+            {
+                int remHere = sideHeads.Count - k;
+                double nextDn = Math.Min(maxBranchDn, EngineeringCodeCore.GetFirePipeDnMm(remHere));
+                if (Math.Abs(nextDn - curDn) > 1.0)
+                {
+                    zones.Add((curDn, curStart, k - 1));
+                    curStart = k;
+                    curDn = nextDn;
+                }
+            }
+            zones.Add((curDn, curStart, sideHeads.Count - 1));
+
+            // 3) إنشاء ماسورة مستمرة واحدة لكل نطاق قطر وربط النطاقات معاً بـ Transition (Reducer) نظيف بين الرشاشات!
+            var branchSegments = new List<Pipe>();
+            double cursorXFt = startXFt;
+            double transPadAfterHeadFt = RevitUnitHelper.MmToFeet(200.0);
+            double transGapFt = RevitUnitHelper.MmToFeet(140.0);
+
+            for (int z = 0; z < zones.Count; z++)
+            {
+                var zn = zones[z];
+                bool isLastZone = (z == zones.Count - 1);
+                double lastHeadInZoneXFt = sideHeads[zn.EndIdx].TopConnectXyz.X;
+
+                double segEndXFt = lastHeadInZoneXFt;
+                if (!isLastZone)
+                {
+                    double nextHeadXFt = sideHeads[zn.EndIdx + 1].TopConnectXyz.X;
+                    double gapBetweenHeads = Math.Abs(nextHeadXFt - lastHeadInZoneXFt);
+                    if (gapBetweenHeads > RevitUnitHelper.MmToFeet(550.0))
+                        segEndXFt = lastHeadInZoneXFt + signX * transPadAfterHeadFt;
+                    else
+                        segEndXFt = (lastHeadInZoneXFt + nextHeadXFt) * 0.5;
+                }
+
+                double segStartXFt = cursorXFt;
+                if (z > 0 && Math.Abs(segEndXFt - cursorXFt) > transGapFt * 2.2)
+                    segStartXFt = cursorXFt + signX * transGapFt;
+
+                XYZ p1 = new XYZ(segStartXFt, branchYFt, netZFt);
+                XYZ p2 = new XYZ(segEndXFt, branchYFt, netZFt);
+
+                Pipe zonePipe = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, p1, p2, zn.DnMm, runTag, $"Branch DN{zn.DnMm:0}");
+                if (zonePipe != null)
+                {
+                    report.PipesCreated++;
+                    branchSegments.Add(zonePipe);
+                    if (entryPipeForSubMain == null) entryPipeForSubMain = zonePipe;
+
+                    if (prevZonePipe != null)
+                    {
+                        doc.Regenerate();
+                        if (z == 0)
+                        {
+                            // الربط مع وصلة الإزاحة بجانب الـ Sub-Main بكوع 90°
+                            if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, prevZonePipe, zonePipe, p1))
+                                report.ElbowsCreated++;
+                        }
+                        else
+                        {
+                            // الربط بين نطاقي قطر مختلفين بمسلوب Reducer أصلي
+                            XYZ transMid = new XYZ((cursorXFt + segStartXFt) * 0.5, branchYFt, netZFt);
+                            if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevZonePipe, zonePipe, transMid))
+                                report.TransitionsCreated++;
+                        }
+                    }
+
+                    prevZonePipe = zonePipe;
+                    cursorXFt = segEndXFt;
+                }
+            }
+
+            if (branchSegments.Count == 0) return entryPipeForSubMain;
+            doc.Regenerate();
+
+            // 4) عند كل رشاش:
+            //    • رشاش وسطي -> تقسيم الماسورة المستمرة بدقة بـ BreakPipeAndConnectTeeInList + doc.Regenerate() + NewTeeFitting (1"–2" Tee حقيقي!)
+            //    • آخر رشاش -> ربط مباشر بكوع 90° أصلي (NewElbowFitting)!
             for (int k = 0; k < sideHeads.Count; k++)
             {
                 var spk = sideHeads[k];
-                XYZ bNode = branchNodes[k];
                 XYZ spkTop = spk.TopConnectXyz;
+                XYZ bNode = new XYZ(spkTop.X, branchYFt, netZFt);
                 bool isLast = (k == sideHeads.Count - 1);
 
-                Pipe bIn = brSegs[k];
-                Pipe bOut = (!isLast && k + 1 < brSegs.Count) ? brSegs[k + 1] : null;
-
-                double dyFt = spkTop.Y - rowYFt;
+                double dyFt = spkTop.Y - branchYFt;
                 bool needsArmOver = Math.Abs(dyFt) > armOverTolFt;
 
                 Pipe drop = null;
+                Pipe connectToBranchPipe = null;
+
                 if (needsArmOver)
                 {
                     double signArmY = dyFt >= 0.0 ? 1.0 : -1.0;
-                    double armStartOff = Math.Abs(dyFt) > trimBrFt * 2.2 ? trimBrFt : 0.0;
-                    XYZ armStart = new XYZ(bNode.X, rowYFt + signArmY * armStartOff, netZFt);
+                    double armClear = Math.Abs(dyFt) > RevitUnitHelper.MmToFeet(110.0) ? RevitUnitHelper.MmToFeet(42.0) : 0.0;
+                    XYZ armStart = new XYZ(bNode.X, branchYFt + signArmY * armClear, netZFt);
                     XYZ armEnd = new XYZ(bNode.X, spkTop.Y, netZFt);
 
                     Pipe armPipe = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, armStart, armEnd, 25.0, runTag, "Sprinkler Arm-Over 90° DN25");
                     if (armPipe != null)
                     {
                         report.PipesCreated++;
+                        connectToBranchPipe = armPipe;
 
-                        // ربط الـ Arm-Over بخط البرانش بـ Tee أفقي حقيقي (أو كوع لآخر رشاش)
-                        if (bIn != null && bOut != null)
-                        {
-                            if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, bIn, bOut, armPipe, bNode))
-                                report.TeesCreated++;
-                            else if (OrthogonalRouterHelper.BreakPipeAndConnectTee(doc, bIn, armPipe, bNode, out _))
-                                report.TeesCreated++;
-                        }
-                        else if (bIn != null && isLast)
-                        {
-                            if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, bIn, armPipe, bNode))
-                                report.ElbowsCreated++;
-                        }
-
-                        // Drop رأسي DN25 من نهاية الـ Arm-Over مباشرةً إلى الرشاش + كوع 90°
-                        XYZ dropTop = new XYZ(armEnd.X, armEnd.Y, netZFt - dropTopOffFt);
+                        XYZ dropTop = new XYZ(armEnd.X, armEnd.Y, netZFt - dropClearFt);
                         XYZ dropBot = new XYZ(armEnd.X, armEnd.Y, spkTop.Z);
-                        if (dropTop.Z > dropBot.Z + RevitUnitHelper.MmToFeet(50.0))
+                        if (dropTop.Z > dropBot.Z + RevitUnitHelper.MmToFeet(45.0))
                         {
                             drop = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, dropTop, dropBot, 25.0, runTag, "Sprinkler Drop DN25");
                             if (drop != null)
                             {
                                 report.PipesCreated++;
+                                doc.Regenerate();
                                 if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, armPipe, drop, armEnd))
                                     report.ElbowsCreated++;
                             }
@@ -723,33 +751,39 @@ namespace MepAutoBim.Revit.Engines
                 }
                 else
                 {
-                    XYZ dropTop = new XYZ(bNode.X, rowYFt, netZFt - dropTopOffFt);
-                    XYZ dropBot = new XYZ(bNode.X, rowYFt, spkTop.Z);
-                    if (dropTop.Z > dropBot.Z + RevitUnitHelper.MmToFeet(50.0))
+                    XYZ dropTop = new XYZ(bNode.X, branchYFt, netZFt - dropClearFt);
+                    XYZ dropBot = new XYZ(bNode.X, branchYFt, spkTop.Z);
+                    if (dropTop.Z > dropBot.Z + RevitUnitHelper.MmToFeet(45.0))
                     {
                         drop = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, dropTop, dropBot, 25.0, runTag, "Sprinkler Drop DN25");
-                        if (drop != null) report.PipesCreated++;
-                    }
-
-                    if (bIn != null && bOut != null && drop != null)
-                    {
-                        if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, bIn, bOut, drop, bNode))
-                            report.TeesCreated++;
-                        else if (OrthogonalRouterHelper.BreakPipeAndConnectTee(doc, bIn, drop, bNode, out _))
-                            report.TeesCreated++;
-                    }
-                    else if (bIn != null && drop != null && isLast)
-                    {
-                        if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, bIn, drop, bNode))
-                            report.ElbowsCreated++;
-                    }
-                    else if (bIn != null && bOut != null)
-                    {
-                        if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, bIn, bOut, bNode))
-                            report.TransitionsCreated++;
+                        if (drop != null)
+                        {
+                            report.PipesCreated++;
+                            connectToBranchPipe = drop;
+                        }
                     }
                 }
 
+                if (connectToBranchPipe != null)
+                {
+                    doc.Regenerate();
+                    if (isLast)
+                    {
+                        Pipe endSeg = OrthogonalRouterHelper.FindSegmentContainingPoint(branchSegments, bNode, out _) ?? branchSegments[branchSegments.Count - 1];
+                        if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, endSeg, connectToBranchPipe, bNode))
+                            report.ElbowsCreated++;
+                    }
+                    else
+                    {
+                        if (OrthogonalRouterHelper.BreakPipeAndConnectTeeInList(doc, branchSegments, connectToBranchPipe, bNode, out bool asElbow))
+                        {
+                            if (asElbow) report.ElbowsCreated++;
+                            else report.TeesCreated++;
+                        }
+                    }
+                }
+
+                // ربط أسفل الـ Drop فعلياً بكونكتور الرشاش لعمل TAB على كامل النظام!
                 if (drop != null && spk.PipeConnector != null)
                 {
                     if (MepNetworkConnectivityHelper.ConnectCurveToElementConnector(doc, drop, spk.PipeConnector))
@@ -759,7 +793,7 @@ namespace MepAutoBim.Revit.Engines
                 farthestPt = bNode;
             }
 
-            return brSegs.FirstOrDefault(p0 => p0 != null);
+            return entryPipeForSubMain;
         }
 
         private static bool ConnectFourWayPipeJunction(
@@ -895,12 +929,17 @@ namespace MepAutoBim.Revit.Engines
         private static PipeType ResolvePipeType(Document doc, string preferredName)
         {
             var all = new FilteredElementCollector(doc).OfClass(typeof(PipeType)).Cast<PipeType>().ToList();
+            var dedicated = all.FirstOrDefault(x0 => string.Equals(x0.Name, "MEP AUTO BIM - Fire Protection", StringComparison.OrdinalIgnoreCase));
+            if (dedicated != null) return dedicated;
             if (!string.IsNullOrWhiteSpace(preferredName))
             {
                 var exact = all.FirstOrDefault(x0 => string.Equals(x0.Name, preferredName, StringComparison.OrdinalIgnoreCase));
                 if (exact != null) return exact;
             }
-            return all.FirstOrDefault(x0 => x0.Name.IndexOf("fire", StringComparison.OrdinalIgnoreCase) >= 0) ?? all.FirstOrDefault();
+            return all.FirstOrDefault(x0 => x0.Name.IndexOf("fire", StringComparison.OrdinalIgnoreCase) >= 0)
+                ?? all.FirstOrDefault(x0 => x0.Name.IndexOf("standard", StringComparison.OrdinalIgnoreCase) >= 0)
+                ?? all.FirstOrDefault(x0 => x0.Name.IndexOf("default", StringComparison.OrdinalIgnoreCase) >= 0)
+                ?? all.FirstOrDefault();
         }
 
         private static PipingSystemType ResolveFireSystemType(Document doc, string preferredName)

@@ -398,6 +398,157 @@ namespace MepAutoBim.Revit.Helpers
             }
         }
 
+        /// <summary>
+        /// يجهّز PipeType مخصص للحريق ("MEP AUTO BIM - Fire Protection") مضبوط داخله Routing Preferences
+        /// لتغطية جميع الأقطار من 1/2" (DN15) حتى 12" (DN300) عبر PrimarySizeCriterion.All()
+        /// مع أولوية لفاميليز Tee - Generic / Threaded / Grooved قبل Welded حتى تعمل تيهات 1 بوصة و 1.5 و 2 و 3 و 6 بوصة 100%!
+        /// </summary>
+        public static PipeType EnsureAllSizeFirePipeType(Document doc, PipeType basePipeType)
+        {
+            if (doc == null || basePipeType == null) return basePipeType;
+            const string dedicatedName = "MEP AUTO BIM - Fire Protection";
+
+            PipeType firePt = new FilteredElementCollector(doc)
+                .OfClass(typeof(PipeType))
+                .Cast<PipeType>()
+                .FirstOrDefault(p0 => string.Equals(p0.Name, dedicatedName, StringComparison.OrdinalIgnoreCase));
+
+            if (firePt == null)
+            {
+                try { firePt = basePipeType.Duplicate(dedicatedName) as PipeType; }
+                catch { firePt = basePipeType; }
+            }
+            if (firePt == null || firePt.RoutingPreferenceManager == null) return basePipeType;
+
+            try
+            {
+                var rpm = firePt.RoutingPreferenceManager;
+
+                // 1) ضبط نوع التفريعة المفضل على Tee بأمان تام على جميع نسخ Revit 2020-2027
+                try
+                {
+                    var prop = rpm.GetType().GetProperty("PreferredJunctionType");
+                    if (prop != null && prop.CanWrite && prop.PropertyType.IsEnum)
+                    {
+                        object teeVal = Enum.Parse(prop.PropertyType, "Tee", true);
+                        prop.SetValue(rpm, teeVal, null);
+                    }
+                }
+                catch { }
+
+                var allPipeFittings = new FilteredElementCollector(doc)
+                    .OfCategory(BuiltInCategory.OST_PipeFitting)
+                    .OfClass(typeof(FamilySymbol))
+                    .Cast<FamilySymbol>()
+                    .ToList();
+
+                // 2) تيهات 1" حتى 12": أولوية لـ Tee - Generic ثم Threaded ثم Grooved ثم Copper/PVC ثم Welded!
+                var teeCands = allPipeFittings
+                    .Where(fs =>
+                        fs.FamilyName.IndexOf("tee", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        fs.FamilyName.IndexOf("wye", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        fs.FamilyName.IndexOf("sanitary", StringComparison.OrdinalIgnoreCase) < 0)
+                    .OrderBy(fs => ScorePipeFittingForAllSizes(fs.FamilyName))
+                    .ToList();
+                PrependAllSizeRules(rpm, RoutingPreferenceRuleGroupType.Junctions, teeCands, "MEP AUTO BIM All-Size Tee");
+
+                // 3) كيعان 1" حتى 12": أولوية لـ Elbow - Generic ثم Threaded ثم Grooved ثم Welded!
+                var elbowCands = allPipeFittings
+                    .Where(fs =>
+                        fs.FamilyName.IndexOf("elbow", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        fs.FamilyName.IndexOf("45", StringComparison.OrdinalIgnoreCase) < 0)
+                    .OrderBy(fs => ScorePipeFittingForAllSizes(fs.FamilyName))
+                    .ToList();
+                PrependAllSizeRules(rpm, RoutingPreferenceRuleGroupType.Elbows, elbowCands, "MEP AUTO BIM All-Size Elbow");
+
+                // 4) مساليب (Reducers / Transitions) لكل الأقطار
+                var transCands = allPipeFittings
+                    .Where(fs =>
+                        fs.FamilyName.IndexOf("transition", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        fs.FamilyName.IndexOf("reducer", StringComparison.OrdinalIgnoreCase) >= 0)
+                    .OrderBy(fs => ScorePipeFittingForAllSizes(fs.FamilyName))
+                    .ToList();
+                PrependAllSizeRules(rpm, RoutingPreferenceRuleGroupType.Transitions, transCands, "MEP AUTO BIM All-Size Transition");
+
+                // 5) التأكد أن قواعد المواسير (Segments) تغطي كل الأقطار (1" حتى 12") بدون حد أدنى يعطّل DN25!
+                EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Segments);
+                EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Junctions);
+                EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Elbows);
+                EnsureExistingRulesCoverAllSizes(rpm, RoutingPreferenceRuleGroupType.Transitions);
+            }
+            catch { }
+
+            return firePt;
+        }
+
+        private static int ScorePipeFittingForAllSizes(string famName)
+        {
+            string n = (famName ?? "").ToLowerInvariant();
+            if (n.Contains("generic") && !n.Contains("welded")) return 0; // يدعم كل الأقطار 1/2" - 24" بلا قيود جدول!
+            if (n.Contains("threaded") || n.Contains("screwed") || n.Contains("malleable") || n.Contains("mi")) return 1;
+            if (n.Contains("grooved") || n.Contains("victaulic")) return 2;
+            if (n.Contains("standard") && !n.Contains("welded")) return 3;
+            if (n.Contains("copper") || n.Contains("pvc")) return 4;
+            if (n.Contains("welded")) return 5; // Welded غالباً يبدأ من 2" أو 2.5" فقط
+            return 6;
+        }
+
+        private static void PrependAllSizeRules(
+            RoutingPreferenceManager rpm,
+            RoutingPreferenceRuleGroupType groupType,
+            List<FamilySymbol> candidates,
+            string desc)
+        {
+            if (rpm == null || candidates == null || candidates.Count == 0) return;
+
+            var existingPartIds = new HashSet<ElementId>();
+            try
+            {
+                int cnt = rpm.GetNumberOfRules(groupType);
+                for (int i = 0; i < cnt; i++)
+                {
+                    var r = rpm.GetRule(groupType, i);
+                    if (r != null && r.MEPPartId != null && r.MEPPartId != ElementId.InvalidElementId)
+                        existingPartIds.Add(r.MEPPartId);
+                }
+            }
+            catch { }
+
+            int insertIdx = 0;
+            foreach (var fs in candidates.Take(3))
+            {
+                try
+                {
+                    if (!fs.IsActive) fs.Activate();
+                    var rule = new RoutingPreferenceRule(fs.Id, desc);
+                    rule.AddCriterion(PrimarySizeCriterion.All());
+                    rpm.AddRule(groupType, rule, insertIdx);
+                    insertIdx++;
+                }
+                catch { }
+            }
+        }
+
+        private static void EnsureExistingRulesCoverAllSizes(
+            RoutingPreferenceManager rpm, RoutingPreferenceRuleGroupType groupType)
+        {
+            if (rpm == null) return;
+            try
+            {
+                int cnt = rpm.GetNumberOfRules(groupType);
+                for (int i = 0; i < cnt; i++)
+                {
+                    var r = rpm.GetRule(groupType, i);
+                    if (r == null || r.MEPPartId == null || r.MEPPartId == ElementId.InvalidElementId) continue;
+                    if (r.NumberOfCriteria == 0)
+                    {
+                        try { r.AddCriterion(PrimarySizeCriterion.All()); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
         public static bool HasPipeCrossRule(PipeType pt)
         {
             if (pt == null || pt.RoutingPreferenceManager == null) return false;

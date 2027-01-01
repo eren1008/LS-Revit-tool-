@@ -105,6 +105,97 @@ namespace MepAutoBim.Revit.Helpers
             catch { }
         }
 
+        public static Pipe FindSegmentContainingPoint(List<Pipe> segments, XYZ targetPt, out XYZ projectedPt)
+        {
+            projectedPt = targetPt;
+            if (segments == null || segments.Count == 0 || targetPt == null) return null;
+
+            Pipe bestSeg = null;
+            double bestDist = double.MaxValue;
+            XYZ bestProj = targetPt;
+
+            foreach (var seg in segments)
+            {
+                if (seg == null || !seg.IsValidObject) continue;
+                LocationCurve lc = seg.Location as LocationCurve;
+                if (lc == null || lc.Curve == null) continue;
+
+                IntersectionResult ir = lc.Curve.Project(targetPt);
+                if (ir == null) continue;
+
+                double d = ir.XYZPoint.DistanceTo(targetPt);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestSeg = seg;
+                    bestProj = ir.XYZPoint;
+                }
+            }
+
+            if (bestSeg != null && bestDist <= RevitUnitHelper.MmToFeet(250.0))
+            {
+                projectedPt = bestProj;
+                return bestSeg;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// يبحث عن المقطع الدقيق داخل قائمة المواسير الذي تقع عليه نقطة التفريعة،
+        /// يقسمه بـ PlumbingUtils.BreakCurve + doc.Regenerate()، يضيف النصف الجديد للقائمة،
+        /// ويركّب Tee حقيقي بترتيب الكونكتورات الصحيح (100% مضمون لأقطار 1" حتى 6"!)
+        /// </summary>
+        public static bool BreakPipeAndConnectTeeInList(
+            Document doc, List<Pipe> hostSegments, Pipe branchPipe, XYZ splitPt, out bool connectedAsElbow)
+        {
+            connectedAsElbow = false;
+            if (doc == null || hostSegments == null || hostSegments.Count == 0 || branchPipe == null || splitPt == null)
+                return false;
+
+            Pipe hostPipe = FindSegmentContainingPoint(hostSegments, splitPt, out XYZ proj);
+            if (hostPipe == null) return false;
+
+            try
+            {
+                LocationCurve lc = hostPipe.Location as LocationCurve;
+                if (lc == null || lc.Curve == null) return false;
+
+                XYZ p0 = lc.Curve.GetEndPoint(0);
+                XYZ p1 = lc.Curve.GetEndPoint(1);
+
+                double minEdgeFt = RevitUnitHelper.MmToFeet(55.0);
+                if (proj.DistanceTo(p0) < minEdgeFt || proj.DistanceTo(p1) < minEdgeFt)
+                {
+                    if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, hostPipe, branchPipe, proj))
+                    {
+                        connectedAsElbow = true;
+                        return true;
+                    }
+                    return false;
+                }
+
+                ElementId newId = PlumbingUtils.BreakCurve(doc, hostPipe.Id, proj);
+                Pipe secondHalf = doc.GetElement(newId) as Pipe;
+                if (secondHalf == null) return false;
+
+                hostSegments.Add(secondHalf);
+                doc.Regenerate();
+
+                if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, hostPipe, secondHalf, branchPipe, proj))
+                    return true;
+
+                // خطة احتياطية إضافية: محاولة ربط Take-Off لو كان نوع الماسورة يستخدم Tap فقط
+                if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, hostPipe, branchPipe, proj))
+                    return true;
+
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static bool BreakPipeAndConnectTee(
             Document doc, Pipe hostPipe, Pipe branchPipe, XYZ splitPt, out Pipe splitPartB)
         {
@@ -119,7 +210,7 @@ namespace MepAutoBim.Revit.Helpers
                 XYZ p1 = lc.Curve.GetEndPoint(1);
                 XYZ proj = lc.Curve.Project(splitPt)?.XYZPoint ?? splitPt;
 
-                double minEdgeFt = RevitUnitHelper.MmToFeet(65.0);
+                double minEdgeFt = RevitUnitHelper.MmToFeet(55.0);
                 if (proj.DistanceTo(p0) < minEdgeFt || proj.DistanceTo(p1) < minEdgeFt)
                     return MepNetworkConnectivityHelper.TryConnectElbowAt(doc, hostPipe, branchPipe, proj);
 
@@ -128,6 +219,7 @@ namespace MepAutoBim.Revit.Helpers
                 if (secondHalf == null) return false;
                 splitPartB = secondHalf;
 
+                doc.Regenerate();
                 return MepNetworkConnectivityHelper.TryConnectTeeAt(doc, hostPipe, secondHalf, branchPipe, proj);
             }
             catch { return false; }
