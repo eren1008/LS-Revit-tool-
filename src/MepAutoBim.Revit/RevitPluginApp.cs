@@ -219,12 +219,6 @@ namespace MepAutoBim.Revit
             try
             {
                 RevitExternalEventDispatcher.Initialize();
-                Document doc = commandData.Application.ActiveUIDocument?.Document;
-                if (doc == null || doc.IsFamilyDocument)
-                {
-                    TaskDialog.Show("MEP AUTO BIM", "Please open a Revit project first to create Architecture from CAD.");
-                    return Result.Cancelled;
-                }
                 ArchFromCadWindow.ShowOrActivate();
                 return Result.Succeeded;
             }

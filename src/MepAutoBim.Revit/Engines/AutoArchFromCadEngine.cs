@@ -23,6 +23,8 @@ namespace MepAutoBim.Revit.Engines
         public bool PlaceDoorsFromArcs { get; set; } = true;
         public bool CreateRoomsFromEnclosedWalls { get; set; } = true;
         public bool RemoveRawCadImportAfterBuild { get; set; } = false; // If false, hides CAD cleanly instead of deleting
+        public bool CreateCleanNewProject { get; set; } = true; // Creates a brand-new clean .rvt file completely isolated from any open Revit project!
+        public bool CleanUnusedTemplateLevels { get; set; } = true; // Removes leftover default template levels (e.g., Level 2) so only CAD floors + Roof remain
         public bool AutoOpen3DAndZoomExtents { get; set; } = true;
         public bool AutoSaveStandaloneRvt { get; set; } = true;
         public string SaveRvtFilePath { get; set; } = "";
@@ -166,6 +168,7 @@ namespace MepAutoBim.Revit.Engines
             double lastFloorHeightM = 3.6;
             List<MepPt2D> lastOuterBoundaryMm = null;
             var builtFloors = new List<BuiltFloorContext>();
+            var usedLevelIds = new HashSet<ElementId>();
             Level createdRoofLevel = null;
             Floor createdRoofSlab = null;
 
@@ -183,9 +186,10 @@ namespace MepAutoBim.Revit.Engines
                 double slabMm = spec.SlabThicknessMm > 100.0 ? spec.SlabThicknessMm : opts.ConcreteSlabThicknessMm;
                 double elevFt = RevitUnitHelper.MmToFeet(curElevM * 1000.0);
 
-                // 1) Create or reuse Level at exact F.F.L. elevation
-                Level lvl = FindOrCreateLevelAtElevation(doc, elevFt, spec.LevelName, out bool createdLvl);
+                // 1) Create or reuse Level at exact F.F.L. elevation (rename reused template level when building clean new project!)
+                Level lvl = FindOrCreateLevelAtElevation(doc, elevFt, spec.LevelName, out bool createdLvl, renameIfReused: opts.CleanUnusedTemplateLevels);
                 if (lvl == null) continue;
+                usedLevelIds.Add(lvl.Id);
                 if (createdLvl) report.LevelsCreated++;
                 report.FloorsCreated++;
                 report.CreatedLevelNames.Add($"{lvl.Name} ({curElevM:0.00} m)");
@@ -383,9 +387,10 @@ namespace MepAutoBim.Revit.Engines
             if (opts.CreateRoofLevelAndSlab && report.FloorsCreated > 0)
             {
                 double roofElevFt = RevitUnitHelper.MmToFeet(curElevM * 1000.0);
-                Level roofLvl = FindOrCreateLevelAtElevation(doc, roofElevFt, "Roof", out bool createdRoof);
+                Level roofLvl = FindOrCreateLevelAtElevation(doc, roofElevFt, "Roof", out bool createdRoof, renameIfReused: opts.CleanUnusedTemplateLevels);
                 if (roofLvl != null)
                 {
+                    usedLevelIds.Add(roofLvl.Id);
                     if (createdRoof) report.LevelsCreated++;
                     FindOrCreateFloorPlanForLevel(doc, roofLvl, floorPlanVft);
                     report.CreatedLevelNames.Add($"{roofLvl.Name} ({curElevM:0.00} m)");
@@ -412,6 +417,10 @@ namespace MepAutoBim.Revit.Engines
                     doc, builtFloors, createdRoofLevel, createdRoofSlab,
                     wallType, concreteSlabType, opts, report);
             }
+
+            // 10E) Remove leftover default template levels (e.g. Level 2 @ 4.0m) when creating a brand-new clean project
+            if (opts.CleanUnusedTemplateLevels && usedLevelIds.Count > 0)
+                RemoveUnusedDefaultTemplateLevels(doc, usedLevelIds);
 
             // 11) Prepare clean Architectural 3D Preview View ("3D - Arch from CAD") with Section Box off!
             if (opts.AutoOpen3DAndZoomExtents && report.FloorsCreated > 0)
@@ -560,6 +569,167 @@ namespace MepAutoBim.Revit.Engines
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Creates a 100% BRAND-NEW, CLEAN Revit Project (.rvt) from an installed Architectural/Metric .rte template
+        /// (completely isolated from any currently open Revit project!), saves it to requestedSavePath, closes the
+        /// background document, and opens it visibly in Revit via OpenAndActivateDocument so DWG import, StairsEditScope,
+        /// Rooms, and 3D Zoom Extents all execute cleanly on the brand-new file!
+        /// MUST be called OUTSIDE any Transaction!
+        /// </summary>
+        public static bool CreateAndOpenCleanProjectForCad(
+            UIApplication uiApp,
+            string requestedSavePath,
+            out UIDocument newUiDoc,
+            out string actualSavedPath,
+            out string errorMsg)
+        {
+            newUiDoc = null;
+            actualSavedPath = "";
+            errorMsg = "";
+
+            if (uiApp == null || uiApp.Application == null)
+            {
+                errorMsg = "Revit UIApplication is not available.";
+                return false;
+            }
+
+            Autodesk.Revit.ApplicationServices.Application app = uiApp.Application;
+            Document freshDoc = null;
+            try
+            {
+                string tplPath = FindBestArchitecturalTemplateRte(app);
+                if (!string.IsNullOrEmpty(tplPath) && File.Exists(tplPath))
+                {
+                    try { freshDoc = app.NewProjectDocument(tplPath); }
+                    catch { freshDoc = null; }
+                }
+
+                if (freshDoc == null)
+                    freshDoc = app.NewProjectDocument(UnitSystem.Metric);
+
+                if (freshDoc == null)
+                {
+                    errorMsg = "Revit could not initialize a new clean project document.";
+                    return false;
+                }
+
+                // Save the brand-new clean document to the requested .rvt file path first
+                if (!TrySaveStandaloneRvtFile(freshDoc, requestedSavePath, out actualSavedPath, out string saveErr))
+                {
+                    try { freshDoc.Close(false); } catch { }
+                    errorMsg = $"Could not save new clean .rvt file: {saveErr}";
+                    return false;
+                }
+
+                // Close background document handle BEFORE opening it visibly in Revit UI
+                try { freshDoc.Close(false); } catch { }
+                freshDoc = null;
+
+                // Open and activate the brand-new clean .rvt project (old open project stays 100% untouched!)
+                newUiDoc = uiApp.OpenAndActivateDocument(actualSavedPath);
+                if (newUiDoc == null || newUiDoc.Document == null)
+                {
+                    errorMsg = "Created clean .rvt file, but failed to activate it in Revit.";
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                try { freshDoc?.Close(false); } catch { }
+                errorMsg = ex.Message;
+                return false;
+            }
+        }
+
+        private static string FindBestArchitecturalTemplateRte(Autodesk.Revit.ApplicationServices.Application app)
+        {
+            var roots = new List<string>();
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(app.DefaultProjectTemplate) && File.Exists(app.DefaultProjectTemplate))
+                {
+                    string lowDef = app.DefaultProjectTemplate.ToLowerInvariant();
+                    if (lowDef.Contains("arch") || lowDef.Contains("defaultmetric") || lowDef.Contains("default_m"))
+                        return app.DefaultProjectTemplate;
+                }
+            }
+            catch { }
+
+            string ver = app?.VersionNumber ?? "";
+            string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (!string.IsNullOrEmpty(ver))
+                roots.Add(Path.Combine(progData, "Autodesk", $"RVT {ver}", "Templates"));
+
+            string[] years = { "2027", "2026", "2025", "2024", "2023", "2022", "2021", "2020" };
+            foreach (string y in years)
+                roots.Add(Path.Combine(progData, "Autodesk", $"RVT {y}", "Templates"));
+
+            string[] preferredGlobs =
+            {
+                "*DefaultMetric*.rte",
+                "*Architectural*Default*Metric*.rte",
+                "*Metric*Architectural*.rte",
+                "*Default-Metric*.rte",
+                "*Default_M*.rte",
+                "*Architectural*.rte",
+                "default.rte",
+                "*.rte"
+            };
+
+            foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!Directory.Exists(root)) continue;
+                foreach (string g in preferredGlobs)
+                {
+                    try
+                    {
+                        var hits = Directory.GetFiles(root, g, SearchOption.AllDirectories)
+                            .Where(p =>
+                            {
+                                string fn = Path.GetFileNameWithoutExtension(p).ToLowerInvariant();
+                                return !fn.Contains("struct") && !fn.Contains("plumb") && !fn.Contains("electr") && !fn.Contains("mech") && !fn.Contains("system");
+                            })
+                            .OrderByDescending(p => p.IndexOf("metric", StringComparison.OrdinalIgnoreCase) >= 0)
+                            .ThenByDescending(p => p.IndexOf("english", StringComparison.OrdinalIgnoreCase) >= 0)
+                            .ToList();
+                        if (hits.Count > 0) return hits[0];
+                    }
+                    catch { }
+                }
+            }
+
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(app.DefaultProjectTemplate) && File.Exists(app.DefaultProjectTemplate))
+                    return app.DefaultProjectTemplate;
+            }
+            catch { }
+
+            return "";
+        }
+
+        private static void RemoveUnusedDefaultTemplateLevels(Document doc, HashSet<ElementId> usedLevelIds)
+        {
+            if (doc == null || usedLevelIds == null || usedLevelIds.Count == 0) return;
+            try
+            {
+                var unusedLevels = new FilteredElementCollector(doc)
+                    .OfClass(typeof(Level))
+                    .Cast<Level>()
+                    .Where(lv => !usedLevelIds.Contains(lv.Id))
+                    .Select(lv => lv.Id)
+                    .ToList();
+
+                foreach (ElementId lid in unusedLevels)
+                {
+                    try { doc.Delete(lid); } catch { }
+                }
+            }
+            catch { }
         }
 
         /// <summary>
@@ -1007,12 +1177,26 @@ namespace MepAutoBim.Revit.Engines
         // =====================================================================
         // NATIVE REVIT LEVEL / VIEW / SLAB (250mm) / WALL / DOOR HELPERS
         // =====================================================================
-        private static Level FindOrCreateLevelAtElevation(Document doc, double elevFt, string desiredName, out bool created)
+        private static Level FindOrCreateLevelAtElevation(
+            Document doc, double elevFt, string desiredName, out bool created, bool renameIfReused = false)
         {
             created = false;
             var existingLevels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().ToList();
             Level match = existingLevels.FirstOrDefault(lv => Math.Abs(lv.Elevation - elevFt) < RevitUnitHelper.MmToFeet(50.0));
-            if (match != null) return match;
+            if (match != null)
+            {
+                if (renameIfReused && !string.IsNullOrWhiteSpace(desiredName) &&
+                    !string.Equals(match.Name, desiredName.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        bool nameTaken = existingLevels.Any(x => x.Id != match.Id && string.Equals(x.Name, desiredName.Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (!nameTaken) match.Name = desiredName.Trim();
+                    }
+                    catch { }
+                }
+                return match;
+            }
 
             try
             {

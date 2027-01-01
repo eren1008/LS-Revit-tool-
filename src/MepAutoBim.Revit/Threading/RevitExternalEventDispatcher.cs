@@ -9,6 +9,7 @@ namespace MepAutoBim.Revit.Threading
     {
         public string Title { get; set; }
         public bool WrapInTransaction { get; set; }
+        public bool AllowNoDocument { get; set; }
         public Action<UIApplication, Document> ExecuteBody { get; set; }
         public Action<string> OnDone { get; set; }
         public Action<Exception> OnError { get; set; }
@@ -36,7 +37,8 @@ namespace MepAutoBim.Revit.Threading
             Action<UIApplication, Document> executeBody,
             bool wrapInTransaction = false,
             Action<string> onDone = null,
-            Action<Exception> onError = null)
+            Action<Exception> onError = null,
+            bool allowNoDocument = false)
         {
             if (Instance == null || Instance._extEvent == null)
             {
@@ -48,6 +50,7 @@ namespace MepAutoBim.Revit.Threading
             {
                 Title = title ?? "MEP Auto Task",
                 WrapInTransaction = wrapInTransaction,
+                AllowNoDocument = allowNoDocument,
                 ExecuteBody = executeBody,
                 OnDone = onDone,
                 OnError = onError
@@ -64,7 +67,7 @@ namespace MepAutoBim.Revit.Threading
                 {
                     UIDocument uidoc = app?.ActiveUIDocument;
                     Document doc = uidoc?.Document;
-                    if (doc == null)
+                    if (doc == null && !task.AllowNoDocument)
                     {
                         task.OnDone?.Invoke("⚠️ Please open a Revit project first.");
                         continue;

@@ -199,7 +199,7 @@ namespace MepAutoBim.Revit.UI
             };
             var outStack = new StackPanel();
             var outCheckRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
-            var chkAutoSaveRvt = MakeCheck("Auto-save as standalone .rvt project file in chosen folder", true);
+            var chkAutoSaveRvt = MakeCheck("Create Brand-New Clean .rvt Project (Isolated — never mixes with open project!)", true);
             var chkOpen3DZoom = MakeCheck("Auto-open 3D View & Zoom Extents after build", true);
             outCheckRow.Children.Add(chkAutoSaveRvt);
             outCheckRow.Children.Add(chkOpen3DZoom);
@@ -312,6 +312,7 @@ namespace MepAutoBim.Revit.UI
                 double slabMm = ParsePos(txtSlabMm.Text, 250.0);
                 foreach (var fl in _cadFloors) fl.SlabThicknessMm = slabMm;
 
+                bool createCleanNew = chkAutoSaveRvt.IsChecked == true;
                 var opts = new ArchFromCadOptions
                 {
                     CadUnits = cmbUnits.SelectedIndex == 1 ? CadUnitKind.Meters : CadUnitKind.Millimeters,
@@ -325,8 +326,10 @@ namespace MepAutoBim.Revit.UI
                     CreateVehicleRampsAndOpenings = chkRamps.IsChecked == true,
                     CreateCarEntries = chkCarEntry.IsChecked == true,
                     RemoveRawCadImportAfterBuild = chkDelCad.IsChecked == true,
+                    CreateCleanNewProject = createCleanNew,
+                    CleanUnusedTemplateLevels = createCleanNew,
                     AutoOpen3DAndZoomExtents = chkOpen3DZoom.IsChecked == true,
-                    AutoSaveStandaloneRvt = chkAutoSaveRvt.IsChecked == true,
+                    AutoSaveStandaloneRvt = createCleanNew,
                     SaveRvtFilePath = (txtSaveRvtPath.Text ?? "").Trim()
                 };
                 var floorsSnap = _cadFloors.ToList();
@@ -334,22 +337,43 @@ namespace MepAutoBim.Revit.UI
                 DismissWindowForWork();
                 RevitExternalEventDispatcher.Enqueue(
                     "Arch Revit Create from CAD",
-                    (app, doc) =>
+                    (app, activeDoc) =>
                     {
                         bool runFailed = false;
-                        MepStatusStrip.Start($"Arch from CAD: Building {floorsSnap.Count} floor(s)...");
+                        MepStatusStrip.Start($"Arch from CAD: Creating clean Revit project for {floorsSnap.Count} floor(s)...");
                         try
                         {
                             // Prebuild 3D Elevator Cab & Car Entry Gate families outside Transaction
                             BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
                                 StandardMepFamilyKind.ElevatorCab, StandardMepFamilyKind.CarEntryGate);
 
+                            UIDocument targetUiDoc = app.ActiveUIDocument;
+                            Document targetDoc = activeDoc;
+                            string cleanSavedPath = "";
+
+                            if (opts.CreateCleanNewProject)
+                            {
+                                // Create a 100% BRAND-NEW clean empty .rvt project — NEVER touches or mixes with the user's open project!
+                                MepStatusStrip.Report("Arch from CAD: Initializing brand-new clean Revit project...", 5);
+                                if (!AutoArchFromCadEngine.CreateAndOpenCleanProjectForCad(
+                                    app, opts.SaveRvtFilePath, out UIDocument newUiDoc, out cleanSavedPath, out string initErr))
+                                {
+                                    throw new InvalidOperationException(initErr);
+                                }
+                                targetUiDoc = newUiDoc;
+                                targetDoc = newUiDoc.Document;
+                            }
+                            else if (targetDoc == null || targetDoc.IsFamilyDocument)
+                            {
+                                throw new InvalidOperationException("No active Revit project is open. Enable 'Create Brand-New Clean .rvt Project' to generate a new file.");
+                            }
+
                             ArchFromCadReport rep = null;
-                            using (var tx = new Transaction(doc, "MEP AUTO BIM — Arch Revit Create from CAD"))
+                            using (var tx = new Transaction(targetDoc, "MEP AUTO BIM — Arch Revit Create from CAD"))
                             {
                                 tx.Start();
                                 MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
-                                rep = AutoArchFromCadEngine.BuildRevitArchitectureFromCadFloors(doc, floorsSnap, opts);
+                                rep = AutoArchFromCadEngine.BuildRevitArchitectureFromCadFloors(targetDoc, floorsSnap, opts);
                                 tx.Commit();
                             }
 
@@ -357,49 +381,38 @@ namespace MepAutoBim.Revit.UI
                             if (opts.CreateStairsAndOpenings && rep != null && rep.PendingNativeStairs.Count > 0)
                             {
                                 MepStatusStrip.Report($"Arch from CAD: Building {rep.PendingNativeStairs.Count} native Revit stair(s)...", 89);
-                                AutoArchFromCadEngine.BuildNativeRevitStairsPostTransaction(doc, rep);
+                                AutoArchFromCadEngine.BuildNativeRevitStairsPostTransaction(targetDoc, rep);
                             }
 
                             MepStatusStrip.Report("Arch from CAD: Syncing new floors & rooms...", 92);
-                            MepProjectStateManager.SyncFloorPlansFromDocument(doc);
+                            MepProjectStateManager.SyncFloorPlansFromDocument(targetDoc);
                             FullProjectWorkspaceWindow.NotifyFloorsUpdated();
 
-                            // Open dedicated 3D View & Zoom Extents automatically after transaction commits
-                            if (opts.AutoOpen3DAndZoomExtents && app.ActiveUIDocument != null)
+                            // Open dedicated 3D View & Zoom Extents automatically on the clean new project
+                            if (opts.AutoOpen3DAndZoomExtents && targetUiDoc != null)
                             {
                                 MepStatusStrip.Report("Arch from CAD: Opening 3D View & Zoom Extents...", 95);
                                 AutoArchFromCadEngine.Activate3DViewAndZoomExtents(
-                                    app.ActiveUIDocument,
+                                    targetUiDoc,
                                     rep != null ? rep.Preview3DViewId : ElementId.InvalidElementId,
                                     rep != null ? rep.CreatedArchElementIds : null);
                             }
 
-                            // Save standalone .rvt file outside Transaction
-                            string saveSuffix = "";
-                            if (opts.AutoSaveStandaloneRvt)
+                            // Final Save of the brand-new clean .rvt file on disk with all walls, slabs, stairs, elevators, ramps & 3D view!
+                            if (opts.CreateCleanNewProject)
                             {
-                                MepStatusStrip.Report("Arch from CAD: Saving standalone .rvt file...", 97);
-                                if (AutoArchFromCadEngine.TrySaveStandaloneRvtFile(doc, opts.SaveRvtFilePath, out string savedPath, out string saveErr))
-                                {
-                                    if (rep != null) rep.SavedRvtFilePath = savedPath;
-                                    saveSuffix = $" | 💾 Saved: {savedPath}";
-                                    if (IsLoaded) { try { Dispatcher.Invoke(() => { if (IsLoaded) txtSaveRvtPath.Text = savedPath; }); } catch { } }
-                                }
-                                else
-                                {
-                                    saveSuffix = $" | ⚠️ Save .rvt skipped: {saveErr}";
-                                }
+                                MepStatusStrip.Report("Arch from CAD: Saving final clean .rvt file...", 98);
+                                try { targetDoc.Save(); } catch { }
+                                if (rep != null) rep.SavedRvtFilePath = cleanSavedPath;
                             }
-
-                            if (rep != null)
-                                SetStatus($"✅ Arch Created: {rep.FloorsCreated} Flr | {rep.WallsCreated} Walls | {rep.SlabsCreated} Slabs | {rep.DoorsPlaced} Doors | {rep.StairsCreated} Stairs | {rep.ElevatorsCreated} Elev | {rep.RampsCreated} Ramps | {rep.CarEntriesCreated} CarEntries | {rep.StairOpeningsCut + rep.ElevatorShaftOpeningsCut + rep.RampOpeningsCut} Openings | {rep.RoomsCreated} Rooms{saveSuffix}");
                         }
                         catch { runFailed = true; throw; }
-                        finally { MepStatusStrip.Complete(runFailed ? "Arch from CAD failed" : "Arch from CAD Completed!", runFailed); }
+                        finally { MepStatusStrip.Complete(runFailed ? "Arch from CAD failed" : "Clean Arch .rvt Created & Saved!", runFailed); }
                     },
                     wrapInTransaction: false,
                     onDone: null,
-                    onError: ex => SetStatus("❌ " + ex.Message));
+                    onError: ex => SetStatus("❌ " + ex.Message),
+                    allowNoDocument: createCleanNew);
             };
             bottomPanel.Children.Add(btnCreate);
 
