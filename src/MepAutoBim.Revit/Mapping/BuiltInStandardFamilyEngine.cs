@@ -85,7 +85,7 @@ namespace MepAutoBim.Revit.Mapping
             {
                 { StandardMepFamilyKind.PendentSprinkler,     new StandardFamilySpec { Kind = StandardMepFamilyKind.PendentSprinkler,     FamilyFileName = "MepAutoBim_Sprinkler_Pendent_v3",  SymbolCode = "SPK",  TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 64,   DepthMm = 64,  HeightMm = 95,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Sprinkler*Pendent*.rfa", "*Pendent*Sprinkler*.rfa", "*Sprinkler*.rfa" }, R = 220, G = 38,  B = 38  } },
                 { StandardMepFamilyKind.UprightSprinkler,     new StandardFamilySpec { Kind = StandardMepFamilyKind.UprightSprinkler,     FamilyFileName = "MepAutoBim_Sprinkler_Upright_v3",  SymbolCode = "SPKU", TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 64,   DepthMm = 64,  HeightMm = 95,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Sprinkler*Upright*.rfa", "*Upright*Sprinkler*.rfa" }, R = 200, G = 30,  B = 30  } },
-                { StandardMepFamilyKind.FireHoseCabinet,      new StandardFamilySpec { Kind = StandardMepFamilyKind.FireHoseCabinet,      FamilyFileName = "MepAutoBim_FHC_Cabinet_v5",        SymbolCode = "FHC",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 800,  DepthMm = 260, HeightMm = 800,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 220, G = 20,  B = 20  } },
+                { StandardMepFamilyKind.FireHoseCabinet,      new StandardFamilySpec { Kind = StandardMepFamilyKind.FireHoseCabinet,      FamilyFileName = "MepAutoBim_FHC_Cabinet_v6",        SymbolCode = "FHC",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 800,  DepthMm = 260, HeightMm = 800,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 220, G = 20,  B = 20  } },
                 { StandardMepFamilyKind.ZoneControlValve,     new StandardFamilySpec { Kind = StandardMepFamilyKind.ZoneControlValve,     FamilyFileName = "MepAutoBim_ZCV_Assembly_v3",       SymbolCode = "ZCV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 260,  DepthMm = 180, HeightMm = 200,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Gate*Valve*.rfa", "*Butterfly*Valve*.rfa" }, R = 220, G = 55,  B = 20  } },
                 { StandardMepFamilyKind.TestDrainValve,       new StandardFamilySpec { Kind = StandardMepFamilyKind.TestDrainValve,       FamilyFileName = "MepAutoBim_TDV_Valve_v3",          SymbolCode = "TDV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 160,  DepthMm = 120, HeightMm = 140,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Ball*Valve*.rfa", "*Drain*Valve*.rfa" }, R = 200, G = 80,  B = 20  } },
                 { StandardMepFamilyKind.PressureReducingValve,new StandardFamilySpec { Kind = StandardMepFamilyKind.PressureReducingValve,FamilyFileName = "MepAutoBim_PRV_Valve_v3",          SymbolCode = "PRV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 220,  DepthMm = 160, HeightMm = 180,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Pressure*Reducing*.rfa", "*PRV*.rfa" }, R = 190, G = 45,  B = 90  } },
@@ -536,6 +536,407 @@ namespace MepAutoBim.Revit.Mapping
                 overrideWidthMm: ductWidthMm, overrideDepthMm: ductHeightMm, draw2DSymbol: false);
         }
 
+        /// <summary>
+        /// Prebuilds multi-size Linear Slot Diffuser + Side Plenum Box families (1200 / 1500 / 1800 / 2400 mm)
+        /// for BOTH SupplyAir and ReturnAir so dimensions are always visible in Revit Properties and Return matches Supply!
+        /// </summary>
+        public static void PrebuildLinearSlotDiffuserVariants(RevitAppServices app)
+        {
+            if (app == null) return;
+            Directory.CreateDirectory(FamiliesCacheFolder);
+            string baseRft = LocateBestFamilyTemplate(app);
+            if (string.IsNullOrEmpty(baseRft)) return;
+
+            var variants = new[]
+            {
+                (LenMm: 1200, Slots: 2, CollarDiaMm: 200.0),
+                (LenMm: 1500, Slots: 2, CollarDiaMm: 200.0),
+                (LenMm: 1800, Slots: 3, CollarDiaMm: 250.0),
+                (LenMm: 2400, Slots: 3, CollarDiaMm: 250.0)
+            };
+
+            foreach (var v in variants)
+            {
+                foreach (bool isRet in new[] { false, true })
+                {
+                    string famName = GetLinearSlotVariantFamilyName(v.LenMm, v.Slots, isRet);
+                    string rfaPath = Path.Combine(FamiliesCacheFolder, famName + ".rfa");
+                    if (File.Exists(rfaPath) && new FileInfo(rfaPath).Length > 10000) continue;
+
+                    TryBuildLinearSlotVariantRfa(app, baseRft, famName, v.LenMm, v.Slots, v.CollarDiaMm, isRet, rfaPath);
+                }
+            }
+        }
+
+        public static string GetLinearSlotVariantFamilyName(int lenMm, int slotCount, bool isReturn)
+        {
+            string sysTag = isReturn ? "Return" : "Supply";
+            int widthMm = slotCount >= 3 ? 160 : 120;
+            return $"MepAutoBim_LSD_{lenMm}x{widthMm}_{slotCount}Slot_{sysTag}_v6";
+        }
+
+        public static Element PlaceMultiSizeLinearSlotDiffuser(
+            Document doc,
+            ViewPlan targetPlanView,
+            string mappedOverrideName,
+            XYZ locationFeet,
+            Level lvl,
+            double rotRad,
+            int lenMm,
+            int slotCount,
+            bool isReturn,
+            string mark,
+            string comments,
+            string runTag,
+            double flowCfm)
+        {
+            if (doc == null || lvl == null) return null;
+
+            // Snap to closest standard Linear Slot variant (1200 / 1500 / 1800 / 2400 mm)
+            int snapLen = lenMm <= 1350 ? 1200 : (lenMm <= 1650 ? 1500 : (lenMm <= 2100 ? 1800 : 2400));
+            int snapSlots = snapLen >= 1800 ? 3 : Math.Max(2, Math.Min(3, slotCount));
+            string famName = GetLinearSlotVariantFamilyName(snapLen, snapSlots, isReturn);
+            double ftLen = snapLen / 304.8;
+            int faceW = snapSlots >= 3 ? 160 : 120;
+            string sizeLabel = $"{snapLen}x{faceW}mm ({ftLen:0.#}ft, {snapSlots}-Slot {(isReturn ? "Return" : "Supply")})";
+
+            FamilySymbol chosenSym = null;
+            if (!IsBuiltInSelection(mappedOverrideName))
+            {
+                chosenSym = new FilteredElementCollector(doc)
+                    .OfClass(typeof(FamilySymbol))
+                    .Cast<FamilySymbol>()
+                    .FirstOrDefault(fs => string.Equals($"{fs.FamilyName} : {fs.Name}", mappedOverrideName, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (chosenSym == null)
+            {
+                chosenSym = new FilteredElementCollector(doc)
+                    .OfClass(typeof(FamilySymbol))
+                    .Cast<FamilySymbol>()
+                    .FirstOrDefault(fs => string.Equals(fs.FamilyName, famName, StringComparison.OrdinalIgnoreCase));
+
+                if (chosenSym == null)
+                {
+                    string rfaPath = Path.Combine(FamiliesCacheFolder, famName + ".rfa");
+                    if (File.Exists(rfaPath))
+                    {
+                        try
+                        {
+                            if (doc.LoadFamily(rfaPath, out Family fam) && fam != null)
+                            {
+                                ElementId sid = fam.GetFamilySymbolIds().FirstOrDefault();
+                                if (sid != null) chosenSym = doc.GetElement(sid) as FamilySymbol;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            if (chosenSym != null)
+            {
+                try
+                {
+                    if (!chosenSym.IsActive) chosenSym.Activate();
+                    FamilyInstance fi = doc.Create.NewFamilyInstance(locationFeet, chosenSym, lvl, StructuralType.NonStructural);
+                    if (fi != null)
+                    {
+                        try
+                        {
+                            Parameter pOff = fi.get_Parameter(BuiltInParameter.INSTANCE_ELEVATION_PARAM)
+                                ?? fi.get_Parameter(BuiltInParameter.INSTANCE_FREE_HOST_OFFSET_PARAM);
+                            if (pOff != null && !pOff.IsReadOnly) pOff.Set(locationFeet.Z - lvl.Elevation);
+                        }
+                        catch { }
+
+                        if (Math.Abs(rotRad) > 1e-4)
+                        {
+                            Line axis = Line.CreateBound(locationFeet, locationFeet + XYZ.BasisZ);
+                            ElementTransformUtils.RotateElement(doc, fi.Id, axis, rotRad);
+                        }
+
+                        if (flowCfm > 0.0)
+                        {
+                            double internalFlow = RevitUnitHelper.CfmToInternalFlow(flowCfm);
+                            Parameter fp = fi.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM)
+                                ?? fi.LookupParameter("Flow")
+                                ?? fi.LookupParameter("Airflow");
+                            if (fp != null && !fp.IsReadOnly) fp.Set(internalFlow);
+                        }
+
+                        try
+                        {
+                            Parameter pm = fi.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
+                            if (pm != null && !pm.IsReadOnly) pm.Set(mark ?? (isReturn ? "LRD" : "LSD"));
+                        }
+                        catch { }
+
+                        AutoSheetAndViewManager.StampElementRunTag(fi, runTag, $"{sizeLabel} | {comments}");
+                        return fi;
+                    }
+                }
+                catch { }
+            }
+
+            return PlaceStandardMepElement(
+                doc, targetPlanView, StandardMepFamilyKind.LinearSlotDiffuserPlenum, mappedOverrideName,
+                locationFeet, lvl, rotRad, mark, $"{sizeLabel} | {comments}", runTag, flowCfm: flowCfm);
+        }
+
+        private static bool TryBuildLinearSlotVariantRfa(
+            RevitAppServices app, string rftPath, string famName, int lenMm, int slotCount, double collarDiaMm, bool isReturn, string outRfaPath)
+        {
+            Document famDoc = null;
+            try
+            {
+                famDoc = app.NewFamilyDocument(rftPath);
+                if (famDoc == null) return false;
+
+                using (var tx = new Transaction(famDoc, $"Build {famName}"))
+                {
+                    tx.Start();
+                    try
+                    {
+                        Category cat = famDoc.Settings.Categories.get_Item(BuiltInCategory.OST_DuctTerminal);
+                        if (cat != null) famDoc.OwnerFamily.FamilyCategory = cat;
+                    }
+                    catch { }
+
+                    double faceW = slotCount >= 3 ? 160.0 : 120.0;
+                    double boxDepth = faceW + 40.0;
+                    double boxH = 240.0;
+
+                    // 1) Ceiling linear slot flange (Z = 0..24mm)
+                    CreateBoxExtrusion(famDoc, 0.0, 0.0, 0.0, lenMm, faceW, 24.0);
+                    // 2) Insulated Plenum Box directly above slot (Z = 24..264mm)
+                    CreateBoxExtrusion(famDoc, 0.0, 0.0, 24.0, lenMm - 40.0, boxDepth, boxH);
+
+                    // 3) Side Round Spigot Collar on +Y face of Plenum Box (Ø 200mm or Ø 250mm)
+                    double collarRadFt = RevitUnitHelper.MmToFeet(collarDiaMm * 0.5);
+                    double collarCenterZFt = RevitUnitHelper.MmToFeet(24.0 + boxH * 0.5);
+                    double boxSideYFt = RevitUnitHelper.MmToFeet(boxDepth * 0.5);
+                    double collarLenFt = RevitUnitHelper.MmToFeet(85.0);
+
+                    try
+                    {
+                        Plane sidePlane = Plane.CreateByNormalAndOrigin(XYZ.BasisY, new XYZ(0.0, boxSideYFt, collarCenterZFt));
+                        SketchPlane sp = SketchPlane.Create(famDoc, sidePlane);
+                        var arr = new CurveArray();
+                        arr.Append(Arc.Create(new XYZ(collarRadFt, boxSideYFt, collarCenterZFt), new XYZ(-collarRadFt, boxSideYFt, collarCenterZFt), new XYZ(0.0, boxSideYFt, collarCenterZFt + collarRadFt)));
+                        arr.Append(Arc.Create(new XYZ(-collarRadFt, boxSideYFt, collarCenterZFt), new XYZ(collarRadFt, boxSideYFt, collarCenterZFt), new XYZ(0.0, boxSideYFt, collarCenterZFt - collarRadFt)));
+                        var loops = new CurveArrArray();
+                        loops.Append(arr);
+
+                        Extrusion sideCollar = famDoc.FamilyCreate.NewExtrusion(true, loops, sp, collarLenFt);
+                        famDoc.Regenerate();
+
+                        Reference sideFaceRef = FindPlanarFaceRef(sideCollar, XYZ.BasisY);
+                        if (sideFaceRef != null)
+                        {
+                            DuctSystemType sys = isReturn ? DuctSystemType.ReturnAir : DuctSystemType.SupplyAir;
+                            ConnectorElement c = ConnectorElement.CreateDuctConnector(famDoc, sys, ConnectorProfileType.Round, sideFaceRef);
+                            if (c != null)
+                            {
+                                Parameter pRad = c.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                                if (pRad != null && !pRad.IsReadOnly) pRad.Set(collarRadFt);
+                            }
+                        }
+                    }
+                    catch { }
+
+                    tx.Commit();
+                }
+
+                famDoc.SaveAs(outRfaPath, new SaveAsOptions { OverwriteExistingFile = true });
+                famDoc.Close(false);
+                famDoc = null;
+                return File.Exists(outRfaPath);
+            }
+            catch
+            {
+                try { famDoc?.Close(false); } catch { }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Prebuilds exact-sized 45° Beveled Shoe Take-Off collars (MepAutoBim_Takeoff45_{W}x{H}_v6.rfa)
+        /// with a crisp 45° upstream flare (180mm length, 110mm 45° bevel heel) + 2 linked Rectangular Duct Connectors!
+        /// Guarantees visible 45° Beveled Take-Offs on EVERY branch even when Autodesk Libraries are not installed!
+        /// </summary>
+        public static void PrebuildBeveled45TakeoffVariants(RevitAppServices app)
+        {
+            if (app == null) return;
+            Directory.CreateDirectory(FamiliesCacheFolder);
+            string baseRft = LocateBestFamilyTemplate(app);
+            if (string.IsNullOrEmpty(baseRft)) return;
+
+            int[,] sizes =
+            {
+                { 150, 150 }, { 200, 150 }, { 250, 150 }, { 300, 150 }, { 350, 150 }, { 400, 150 },
+                { 200, 200 }, { 250, 200 }, { 300, 200 }, { 350, 200 }, { 400, 200 }, { 450, 200 }, { 500, 200 },
+                { 250, 250 }, { 300, 250 }, { 350, 250 }, { 400, 250 }, { 450, 250 }, { 500, 250 },
+                { 300, 300 }, { 350, 300 }, { 400, 300 }, { 450, 300 }, { 500, 300 }, { 400, 350 }, { 500, 350 }
+            };
+
+            for (int i = 0; i < sizes.GetLength(0); i++)
+            {
+                int w = sizes[i, 0];
+                int h = sizes[i, 1];
+                string famName = $"MepAutoBim_Takeoff45_{w}x{h}_v6";
+                string rfaPath = Path.Combine(FamiliesCacheFolder, famName + ".rfa");
+                if (File.Exists(rfaPath) && new FileInfo(rfaPath).Length > 10000) continue;
+
+                TryBuildBeveled45TakeoffRfa(app, baseRft, famName, w, h, rfaPath);
+            }
+        }
+
+        private static bool TryBuildBeveled45TakeoffRfa(
+            RevitAppServices app, string rftPath, string famName, double branchWMm, double branchHMm, string outRfaPath)
+        {
+            Document famDoc = null;
+            try
+            {
+                famDoc = app.NewFamilyDocument(rftPath);
+                if (famDoc == null) return false;
+
+                using (var tx = new Transaction(famDoc, $"Build {famName}"))
+                {
+                    tx.Start();
+                    try
+                    {
+                        Category cat = famDoc.Settings.Categories.get_Item(BuiltInCategory.OST_DuctAccessory);
+                        if (cat != null) famDoc.OwnerFamily.FamilyCategory = cat;
+                    }
+                    catch { }
+
+                    // 45° Beveled Shoe Take-Off along +X (from X = -90mm at main duct wall to X = +90mm at branch duct):
+                    // Upstream side (+Y) flares out by 110mm at a true 45° bevel angle where it meets the main duct!
+                    double halfLenFt = RevitUnitHelper.MmToFeet(90.0);  // Total length = 180 mm (SMACNA 45° Shoe)
+                    double halfWFt = RevitUnitHelper.MmToFeet(branchWMm * 0.5);
+                    double bevelFlareFt = RevitUnitHelper.MmToFeet(110.0);
+                    double bevelRunFt = RevitUnitHelper.MmToFeet(110.0); // tan(45°) = 1.0 -> exact 45°!
+                    double zBotFt = RevitUnitHelper.MmToFeet(-branchHMm * 0.5);
+                    double hFt = RevitUnitHelper.MmToFeet(branchHMm);
+
+                    // 5-vertex 45° beveled shoe footprint in XY plane
+                    XYZ pt1 = new XYZ(-halfLenFt, -halfWFt, zBotFt);
+                    XYZ pt2 = new XYZ(halfLenFt, -halfWFt, zBotFt);
+                    XYZ pt3 = new XYZ(halfLenFt, halfWFt, zBotFt);
+                    XYZ pt4 = new XYZ(-halfLenFt + bevelRunFt, halfWFt, zBotFt);
+                    XYZ pt5 = new XYZ(-halfLenFt, halfWFt + bevelFlareFt, zBotFt);
+
+                    SketchPlane sp = SketchPlane.Create(famDoc, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, new XYZ(0, 0, zBotFt)));
+                    var arr = new CurveArray();
+                    arr.Append(Line.CreateBound(pt1, pt2));
+                    arr.Append(Line.CreateBound(pt2, pt3));
+                    arr.Append(Line.CreateBound(pt3, pt4));
+                    arr.Append(Line.CreateBound(pt4, pt5));
+                    arr.Append(Line.CreateBound(pt5, pt1));
+                    var loops = new CurveArrArray();
+                    loops.Append(arr);
+                    Extrusion shoe = famDoc.FamilyCreate.NewExtrusion(true, loops, sp, Math.Max(0.01, hFt));
+
+                    // Mounting flange collar against the main duct wall (X = -96..-90mm)
+                    CreateBoxExtrusion(famDoc, -93.0, 55.0, -branchHMm * 0.5 - 12.0, 12.0, branchWMm + 135.0, branchHMm + 24.0);
+
+                    // Add 2 linked Rectangular Duct Connectors on -X and +X faces
+                    try
+                    {
+                        famDoc.Regenerate();
+                        Reference faceIn = FindPlanarFaceRef(shoe, -XYZ.BasisX);
+                        Reference faceOut = FindPlanarFaceRef(shoe, XYZ.BasisX);
+                        if (faceIn != null && faceOut != null)
+                        {
+                            ConnectorElement c1 = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.Global, ConnectorProfileType.Rectangular, faceIn);
+                            ConnectorElement c2 = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.Global, ConnectorProfileType.Rectangular, faceOut);
+                            if (c1 != null && c2 != null)
+                            {
+                                SetRectConnectorSize(c1, branchWMm, branchHMm);
+                                SetRectConnectorSize(c2, branchWMm, branchHMm);
+                                try { c1.SetLinkedConnectorElement(c2); } catch { }
+                            }
+                        }
+                    }
+                    catch { }
+
+                    tx.Commit();
+                }
+
+                famDoc.SaveAs(outRfaPath, new SaveAsOptions { OverwriteExistingFile = true });
+                famDoc.Close(false);
+                famDoc = null;
+                return File.Exists(outRfaPath);
+            }
+            catch
+            {
+                try { famDoc?.Close(false); } catch { }
+                return false;
+            }
+        }
+
+        public static Element PlaceBeveled45TakeoffShoe(
+            Document doc, XYZ centerPtFt, Level lvl, double branchRotRad, double branchWMm, double branchHMm, string runTag)
+        {
+            if (doc == null || lvl == null) return null;
+            int snapW = Math.Max(150, Math.Min(500, (int)(Math.Round(branchWMm / 50.0) * 50.0)));
+            int snapH = Math.Max(150, Math.Min(350, (int)(Math.Round(branchHMm / 50.0) * 50.0)));
+            if (snapW < snapH) { int tmp = snapW; snapW = snapH; snapH = tmp; }
+
+            string famName = $"MepAutoBim_Takeoff45_{snapW}x{snapH}_v6";
+            FamilySymbol sym = new FilteredElementCollector(doc)
+                .OfClass(typeof(FamilySymbol))
+                .Cast<FamilySymbol>()
+                .FirstOrDefault(fs => string.Equals(fs.FamilyName, famName, StringComparison.OrdinalIgnoreCase));
+
+            if (sym == null)
+            {
+                string rfaPath = Path.Combine(FamiliesCacheFolder, famName + ".rfa");
+                if (File.Exists(rfaPath))
+                {
+                    try
+                    {
+                        if (doc.LoadFamily(rfaPath, out Family fam) && fam != null)
+                        {
+                            ElementId sid = fam.GetFamilySymbolIds().FirstOrDefault();
+                            if (sid != null) sym = doc.GetElement(sid) as FamilySymbol;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            if (sym == null) return null;
+
+            try
+            {
+                if (!sym.IsActive) sym.Activate();
+                FamilyInstance fi = doc.Create.NewFamilyInstance(centerPtFt, sym, lvl, StructuralType.NonStructural);
+                if (fi != null)
+                {
+                    try
+                    {
+                        Parameter pOff = fi.get_Parameter(BuiltInParameter.INSTANCE_ELEVATION_PARAM)
+                            ?? fi.get_Parameter(BuiltInParameter.INSTANCE_FREE_HOST_OFFSET_PARAM);
+                        if (pOff != null && !pOff.IsReadOnly) pOff.Set(centerPtFt.Z - lvl.Elevation);
+                    }
+                    catch { }
+
+                    if (Math.Abs(branchRotRad) > 1e-4)
+                    {
+                        Line axis = Line.CreateBound(centerPtFt, centerPtFt + XYZ.BasisZ);
+                        ElementTransformUtils.RotateElement(doc, fi.Id, axis, branchRotRad);
+                    }
+
+                    AutoSheetAndViewManager.StampElementRunTag(fi, runTag, $"45° Beveled Shoe Take-Off {snapW}x{snapH}");
+                    return fi;
+                }
+            }
+            catch { }
+            return null;
+        }
+
         // =====================================================================
         // بناء فاميليز .rfa قياسية ثلاثية الأبعاد واقعية + MEP Connectors حقيقية!
         // =====================================================================
@@ -778,18 +1179,60 @@ namespace MepAutoBim.Revit.Mapping
         }
 
         /// <summary>
-        /// يبني فاميلي صندوق حريق واقعي ثلاثي الأبعاد (800×260×800 مم):
-        /// جسم الصندوق + برواز الباب الأمامي البارز + مقبض الباب + بكرة الخرطوم الداخلية + عنق توصيل علوي بـ PipeConnector DN50!
+        /// Builds a detailed architectural semi-recessed Fire Hose Cabinet (v6):
+        /// • Recessed back steel box (Y = -200..0 mm inside wall)
+        /// • Protruding outer bezel & door frame (Y = 0..+50 mm proud into corridor — 5 cm visible!)
+        /// • 4-rail perimeter door frame with recessed viewing window + vertical handle + lock
+        /// • Visible 3D Hose Reel Drum + Valve Wheel inside the recessed window
+        /// • Top DN50 Pipe Connector for direct branch drop connection!
         /// </summary>
         private static void BuildFireHoseCabinetGeometryAndConnector(Document famDoc, double wMm, double dMm, double hMm)
         {
-            // 1) جسم صندوق الحريق الرئيسي (مثبت عند Z = 0..800mm)
-            CreateBoxExtrusion(famDoc, 0.0, 0.0, 0.0, wMm, dMm, hMm);
-            // 2) إطار الباب الأمامي البارز (Front Trim Frame + Handle على وجه +Y)
-            CreateBoxExtrusion(famDoc, 0.0, (dMm * 0.5) + 12.0, 20.0, wMm - 40.0, 24.0, hMm - 40.0);
-            CreateBoxExtrusion(famDoc, (wMm * 0.36), (dMm * 0.5) + 34.0, (hMm * 0.45), 24.0, 24.0, 120.0);
-            // 3) عنق دخول المياه العلوي (Top DN50 Inlet Neck عند Z = hMm .. hMm+65mm) مع PipeConnector حقيقي!
-            Extrusion inletNeck = CreateCylExtrusion(famDoc, -wMm * 0.25, 0.0, hMm, 28.0, 65.0);
+            // 1) Recessed rear box inside wall (Y = -200..0 mm)
+            CreateBoxExtrusion(famDoc, 0.0, -100.0, 0.0, wMm, 200.0, hMm);
+
+            // 2) Protruding outer trim bezel (50 mm proud into corridor: Y = 0..+50 mm, 860×860 mm)
+            double bezelW = wMm + 60.0;
+            double bezelH = hMm + 60.0;
+            double rail = 55.0;
+            // Top & Bottom protruding frame rails (Y = 0..+50 mm)
+            CreateBoxExtrusion(famDoc, 0.0, 25.0, bezelH - 30.0 - rail, bezelW, 50.0, rail);
+            CreateBoxExtrusion(famDoc, 0.0, 25.0, -30.0, bezelW, 50.0, rail);
+            // Left & Right protruding frame stiles (Y = 0..+50 mm)
+            CreateBoxExtrusion(famDoc, -(bezelW * 0.5) + (rail * 0.5), 25.0, -30.0 + rail, rail, 50.0, bezelH - rail * 2.0);
+            CreateBoxExtrusion(famDoc, (bezelW * 0.5) - (rail * 0.5), 25.0, -30.0 + rail, rail, 50.0, bezelH - rail * 2.0);
+
+            // 3) Inner recessed door border (Y = 0..+36 mm) framing the central hose-reel viewing window
+            double winRim = 55.0;
+            CreateBoxExtrusion(famDoc, 0.0, 18.0, hMm - 30.0 - winRim, wMm - 50.0, 36.0, winRim);
+            CreateBoxExtrusion(famDoc, 0.0, 18.0, 30.0, wMm - 50.0, 36.0, winRim);
+            CreateBoxExtrusion(famDoc, -(wMm * 0.5) + 52.0, 18.0, 30.0 + winRim, winRim, 36.0, hMm - 60.0 - winRim * 2.0);
+            CreateBoxExtrusion(famDoc, (wMm * 0.5) - 52.0, 18.0, 30.0 + winRim, winRim, 36.0, hMm - 60.0 - winRim * 2.0);
+
+            // 4) Visible 3D Hose Reel Drum + Central Hub protruding slightly inside window (Y = +4..+32 mm)
+            try
+            {
+                double drumRadFt = RevitUnitHelper.MmToFeet(215.0);
+                double drumCenterZFt = RevitUnitHelper.MmToFeet(hMm * 0.54);
+                double drumStartYFt = RevitUnitHelper.MmToFeet(4.0);
+                Plane frontPlane = Plane.CreateByNormalAndOrigin(XYZ.BasisY, new XYZ(0.0, drumStartYFt, drumCenterZFt));
+                SketchPlane spDrum = SketchPlane.Create(famDoc, frontPlane);
+                var arrD = new CurveArray();
+                arrD.Append(Arc.Create(new XYZ(drumRadFt, drumStartYFt, drumCenterZFt), new XYZ(-drumRadFt, drumStartYFt, drumCenterZFt), new XYZ(0.0, drumStartYFt, drumCenterZFt + drumRadFt)));
+                arrD.Append(Arc.Create(new XYZ(-drumRadFt, drumStartYFt, drumCenterZFt), new XYZ(drumRadFt, drumStartYFt, drumCenterZFt), new XYZ(0.0, drumStartYFt, drumCenterZFt - drumRadFt)));
+                var loopsD = new CurveArrArray();
+                loopsD.Append(arrD);
+                famDoc.FamilyCreate.NewExtrusion(true, loopsD, spDrum, RevitUnitHelper.MmToFeet(26.0));
+            }
+            catch { }
+
+            // 5) Lower horizontal hose-rack bar + protruding vertical chrome door handle & key lock (Y = +50..+74 mm)
+            CreateBoxExtrusion(famDoc, 0.0, 20.0, 150.0, wMm - 180.0, 24.0, 28.0);
+            CreateBoxExtrusion(famDoc, (wMm * 0.5) - 48.0, 62.0, (hMm * 0.44), 22.0, 24.0, 150.0);
+            CreateBoxExtrusion(famDoc, (wMm * 0.5) - 48.0, 56.0, (hMm * 0.44) - 45.0, 26.0, 12.0, 26.0);
+
+            // 6) Top DN50 Inlet Neck + real PipeConnector (Z = hMm .. hMm+65mm, Y = -60mm inside top)
+            Extrusion inletNeck = CreateCylExtrusion(famDoc, -wMm * 0.25, -60.0, hMm, 28.0, 65.0);
             try
             {
                 famDoc.Regenerate();

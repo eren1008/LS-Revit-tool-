@@ -209,6 +209,45 @@ namespace MepAutoBim.Revit.Helpers
         }
 
         /// <summary>
+        /// Connects a branch duct to a parent duct with a native Revit Take-Off AND places our 45° Beveled Shoe Take-Off
+        /// (180 mm length, 45° upstream flare) when the project template only has a flat 90° takeoff!
+        /// </summary>
+        public static bool TryConnectTakeoffWith45Bevel(
+            Document doc, Level lvl, Duct parentDuct, Duct branchDuct, XYZ junctionPt,
+            double branchWMm, double branchHMm, bool projectHasNativeBevel, string runTag)
+        {
+            if (doc == null || parentDuct == null || branchDuct == null) return false;
+            bool ok = TryConnectTakeoffAt(doc, parentDuct, branchDuct, junctionPt);
+
+            // If template only had a flat 90° takeoff, add our crisp 45° Beveled Shoe right at the main duct wall!
+            if (!projectHasNativeBevel && lvl != null)
+            {
+                try
+                {
+                    LocationCurve blc = branchDuct.Location as LocationCurve;
+                    if (blc != null && blc.Curve != null)
+                    {
+                        XYZ b0 = blc.Curve.GetEndPoint(0);
+                        XYZ b1 = blc.Curve.GetEndPoint(1);
+                        XYZ nearEnd = b0.DistanceTo(junctionPt) <= b1.DistanceTo(junctionPt) ? b0 : b1;
+                        XYZ farEnd = nearEnd.IsAlmostEqualTo(b0) ? b1 : b0;
+                        XYZ branchDir = (farEnd - nearEnd).Normalize();
+                        double rotRad = Math.Atan2(branchDir.Y, branchDir.X);
+
+                        Parameter pw = parentDuct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
+                        double halfParentW = pw != null && pw.HasValue ? pw.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(150.0);
+                        XYZ shoeCenter = new XYZ(junctionPt.X, junctionPt.Y, nearEnd.Z) + branchDir * (halfParentW + RevitUnitHelper.MmToFeet(92.0));
+
+                        Mapping.BuiltInStandardFamilyEngine.PlaceBeveled45TakeoffShoe(
+                            doc, shoeCenter, lvl, rotRad, branchWMm, branchHMm, runTag);
+                    }
+                }
+                catch { }
+            }
+            return ok;
+        }
+
+        /// <summary>
         /// يضبط طول الـ Take-Off حسب كود SMACNA ومقاس الصاج الفرعي (150 مم حتى 250 مم) وزاوية الشطف 45° إن كانت متاحة بالفاميلي
         /// </summary>
         private static void ApplySmacnaTakeoffLengthAndBevel(FamilyInstance takeoffFi, MEPCurve branchCurve)
@@ -361,12 +400,40 @@ namespace MepAutoBim.Revit.Helpers
                 XYZ termPt = termConn != null ? termConn.Origin : fallbackTerminalTopPt;
                 if (termPt == null) return null;
 
-                // هل المخرج هو Linear Slot + Plenum Box (كونكتور جانبي أفقي |BasisZ.Z| < 0.5) أم جريلة علوية عادية؟
+                // Detect Linear Slot Plenum Box (horizontal side collar) vs Top-entry Square Diffuser
                 XYZ termNormal = termConn != null ? termConn.CoordinateSystem.BasisZ.Normalize() : XYZ.BasisZ;
                 bool isSidePlenumCollar = Math.Abs(termNormal.Z) < 0.5;
 
                 LocationCurve lc = branchDuct.Location as LocationCurve;
                 if (lc == null || lc.Curve == null) return null;
+
+                // AUTO-ROTATE Plenum Box 180° if its Side Collar faces AWAY from the passing branch duct!
+                if (isSidePlenumCollar && terminalElement is FamilyInstance fiSlot && fiSlot.Location is LocationPoint lpSlot)
+                {
+                    XYZ ductProjForRot = lc.Curve.Project(lpSlot.Point)?.XYZPoint ?? lc.Curve.Evaluate(0.5, true);
+                    XYZ toDuct = new XYZ(ductProjForRot.X - lpSlot.Point.X, ductProjForRot.Y - lpSlot.Point.Y, 0.0);
+                    if (toDuct.GetLength() > RevitUnitHelper.MmToFeet(60.0))
+                    {
+                        XYZ toDuctDir = toDuct.Normalize();
+                        XYZ collarHorz = new XYZ(termNormal.X, termNormal.Y, 0.0);
+                        if (collarHorz.GetLength() > 0.1 && collarHorz.Normalize().DotProduct(toDuctDir) < -0.15)
+                        {
+                            try
+                            {
+                                Line rotAxis = Line.CreateBound(lpSlot.Point, lpSlot.Point + XYZ.BasisZ);
+                                ElementTransformUtils.RotateElement(doc, fiSlot.Id, rotAxis, Math.PI);
+                                doc.Regenerate();
+                                termConn = GetPrimaryConnector(terminalElement, Domain.DomainHvac);
+                                if (termConn != null)
+                                {
+                                    termPt = termConn.Origin;
+                                    termNormal = termConn.CoordinateSystem.BasisZ.Normalize();
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
 
                 XYZ ductP0 = lc.Curve.GetEndPoint(0);
                 XYZ ductP1 = lc.Curve.GetEndPoint(1);

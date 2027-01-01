@@ -42,8 +42,17 @@ namespace MepAutoBim.Revit.Engines
 
     public enum SupplyDiffuserKind
     {
-        Square60x60 = 0,           // جريلة سقف مربعة 60×60 سم (Square Ceiling Diffuser)
-        LinearSlotWithPlenum = 1   // سلوت ديفيوزر + بلينام بوكس بربط فليكسيبل جانبي (Linear Slot + Plenum Box)
+        Square60x60 = 0,           // 600x600 mm Square Ceiling Diffuser
+        LinearSlotWithPlenum = 1   // Linear Slot Diffuser + Side Plenum Box
+    }
+
+    public enum LinearSlotSizeOption
+    {
+        AutoByCfm = 0,    // Auto-select 1200 / 1500 / 1800 / 2400 mm by diffuser CFM
+        Slot1200mm = 1,   // 1200 mm (4 ft, 2-Slot)
+        Slot1500mm = 2,   // 1500 mm (5 ft, 2-Slot)
+        Slot1800mm = 3,   // 1800 mm (6 ft, 3-Slot)
+        Slot2400mm = 4    // 2400 mm (8 ft, 3-Slot)
     }
 
     public class Hvac3DOptions
@@ -54,7 +63,8 @@ namespace MepAutoBim.Revit.Engines
         public double CoolingSafetyPercent { get; set; } = 25.0; // معامل أمان التبريد 25% للـ Ducted Split
         public double CfmPerTon { get; set; } = 400.0;           // 400 CFM لكل 1 طن تبريد
         public double LowReturnMountingHeightMm { get; set; } = 350.0; // ارتفاع جريلة اللو ريتيرن فوق الأرض
-        public SupplyDiffuserKind DiffuserKind { get; set; } = SupplyDiffuserKind.Square60x60; // نوع الجريلات (60×60 أو سلوت + بلينام)
+        public SupplyDiffuserKind DiffuserKind { get; set; } = SupplyDiffuserKind.LinearSlotWithPlenum;
+        public LinearSlotSizeOption SlotSizeOption { get; set; } = LinearSlotSizeOption.AutoByCfm;
         public double MaxTrPerDuctedSplitUnit { get; set; } = 10.0;   // أقصى طن لماكينة الدكتد الواحدة (للغرف الكبيرة يقسمها تلقائياً!)
         public double MaxFlexLengthM { get; set; } = 1.5;             // أقصى طول فليكسيبل مسموح (1.5 م قياسي — ماكس 1.8 م)
 
@@ -107,22 +117,23 @@ namespace MepAutoBim.Revit.Engines
         {
             string unitLine = "";
             if (DuctedSplitUnitsPlaced > 0)
-                unitLine += $"• ماكينات الاسبليت الدكتد (Ducted Split): {DuctedSplitUnitsPlaced} ماكينة  |  إجمالي التبريد: {TotalCoolingTons:0.0} TR\n";
+                unitLine += $"• Ducted Split Units: {DuctedSplitUnitsPlaced} unit(s)  |  Total Cooling: {TotalCoolingTons:0.0} TR\n";
             if (WallSplitIndoorUnitsPlaced > 0)
-                unitLine += $"• وحدات الاسبليت العادي (حد أقصى 3 طن/وحدة): {WallSplitIndoorUnitsPlaced} داخلية (IDU) + {WallSplitOutdoorUnitsPlaced} خارجية (ODU)  |  إجمالي التبريد: {TotalCoolingTons:0.0} TR\n";
+                unitLine += $"• Wall-Mounted Split AC (Max 3.0 TR/Unit): {WallSplitIndoorUnitsPlaced} IDU + {WallSplitOutdoorUnitsPlaced} ODU  |  Total: {TotalCoolingTons:0.0} TR\n";
+
             string msg =
-                $"النظام: {ModeLabel}  |  التشغيل: {RunTag}\n" +
-                $"• الأدوار: {LevelsProcessed}  |  الغرف: {RoomsServed}  |  الخطوط الفرعية (Sub-Mains): {SubMainsCreated}\n" +
+                $"System: {ModeLabel}  |  Run: {RunTag}\n" +
+                $"• Levels: {LevelsProcessed}  |  Rooms Served: {RoomsServed}  |  Sub-Mains: {SubMainsCreated}\n" +
                 unitLine +
-                $"• مخارج السبلاي: {TerminalsPlaced}  |  جريلات الريتيرن: {ReturnGrillesPlaced}  |  مربوطة فعلياً: {TerminalsConnected} (فليكسيبل: {FlexDuctsCreated})\n" +
-                $"• إجمالي التدفق: {TotalCfm:0} CFM  |  مقاطع الصاج (Duct.Create): {DuctsCreated}\n" +
-                $"• القطع الأصلية: كيعان={ElbowsCreated} | مساليب/Reducers={TransitionsCreated} | Tee/Take-Off={TeesOrTakeoffsCreated}\n" +
-                $"• الدامبرات والمعدات: VCD={VcdPlaced} | FSD (جدران الحريق)={FsdPlaced} | مراوح SEF={FansPlaced}\n" +
-                $"• الضغط الاستاتيكي المحسوب (ESP): {EstimatedEspPa:0} Pa ({EstimatedEspInWg:0.00} in.wg)";
+                $"• Supply Terminals: {TerminalsPlaced}  |  Return Grilles: {ReturnGrillesPlaced}  |  Connected: {TerminalsConnected} (Flex: {FlexDuctsCreated})\n" +
+                $"• Total Airflow: {TotalCfm:0} CFM  |  Duct Segments: {DuctsCreated}\n" +
+                $"• Fittings: Elbows={ElbowsCreated} | Reducers={TransitionsCreated} | 45° Take-Offs/Tees={TeesOrTakeoffsCreated}\n" +
+                $"• Dampers & Equipment: VCD={VcdPlaced} | FSD={FsdPlaced} | SEF Fans={FansPlaced}\n" +
+                $"• Estimated ESP: {EstimatedEspPa:0} Pa ({EstimatedEspInWg:0.00} in.wg)";
             if (CreatedSheets.Count > 0)
-                msg += "\n• الشيتات المستقلة المنشأة:\n  - " + string.Join("\n  - ", CreatedSheets);
+                msg += "\n• Dedicated Sheets:\n  - " + string.Join("\n  - ", CreatedSheets);
             if (Notes.Count > 0)
-                msg += "\n\nملاحظات:\n- " + string.Join("\n- ", Notes.Take(6));
+                msg += "\n\nNotes:\n- " + string.Join("\n- ", Notes.Take(6));
             return msg;
         }
     }
@@ -177,7 +188,7 @@ namespace MepAutoBim.Revit.Engines
             };
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
-                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                report.Notes.Add("No floors selected in the Arch tab.");
                 return report;
             }
 
@@ -192,7 +203,7 @@ namespace MepAutoBim.Revit.Engines
 
             if (ductType == null || supSysType == null)
             {
-                report.Notes.Add("لم يتم العثور على Rectangular DuctType أو Supply MechanicalSystemType في المشروع.");
+                report.Notes.Add("No Rectangular DuctType or Supply MechanicalSystemType found in project.");
                 return report;
             }
 
@@ -243,24 +254,18 @@ namespace MepAutoBim.Revit.Engines
                     report.TotalCfm += roomCfm;
                     report.TotalCoolingTons += roomTr;
 
-                    StandardMepFamilyKind supKind = opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum
-                        ? StandardMepFamilyKind.LinearSlotDiffuserPlenum
-                        : StandardMepFamilyKind.SupplyDiffuser;
-                    string supMapped = opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum
-                        ? profile.LinearSlotDiffuserFamily
-                        : profile.SupplyDiffuserFamily;
                     string supPrefix = opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum ? "LSD" : "SCD";
-                    double supRot = opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum ? grid.DominantAngleRad : 0.0;
+                    string retPrefix = opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum ? "LRD" : "RCD";
 
-                    // 1) توزيع مخارج السبلاي للغرفة (في سنتر الطرقة للطرقات، و60×60 أو سلوت ديفيوزر + بلينام بوكس!)
+                    // 1) Supply Terminals (Multi-Size Linear Slot + Plenum OR 600x600 Square)
                     foreach (var pt in grid.Points)
                     {
                         XYZ tPt = new XYZ(RevitUnitHelper.MmToFeet(pt.X), RevitUnitHelper.MmToFeet(pt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
-                        Element termEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
-                            doc, floorView, supKind, supMapped,
-                            tPt, lvl, supRot, $"{supPrefix}-{fp.LevelName}-{report.TerminalsPlaced + 1:000}",
-                            $"{rm.RoomName} | {roomTr:0.#}TR | {cfmEach:0} CFM",
-                            report.RunTag, flowCfm: cfmEach);
+                        Element termEl = PlaceMatchedSupplyOrReturnTerminal(
+                            doc, floorView, lvl, tPt, grid.DominantAngleRad, isReturn: false, cfmEach,
+                            $"{supPrefix}-{fp.LevelName}-{report.TerminalsPlaced + 1:000}",
+                            $"Supply | {rm.RoomName} | {roomTr:0.#}TR | {cfmEach:0} CFM",
+                            report.RunTag, profile, opts);
                         if (termEl != null)
                         {
                             report.TerminalsPlaced++;
@@ -288,11 +293,11 @@ namespace MepAutoBim.Revit.Engines
                         foreach (var rpt in retPts)
                         {
                             XYZ rXyz = new XYZ(RevitUnitHelper.MmToFeet(rpt.X), RevitUnitHelper.MmToFeet(rpt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
-                            Element rEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
-                                doc, floorView, StandardMepFamilyKind.ReturnGrille, profile.ReturnGrilleFamily,
-                                rXyz, lvl, 0.0, $"RCD-{fp.LevelName}-{report.ReturnGrillesPlaced + 1:000}",
-                                $"Ceiling Return | {rm.RoomName} | {retCfmEach:0} CFM",
-                                report.RunTag, flowCfm: retCfmEach);
+                            Element rEl = PlaceMatchedSupplyOrReturnTerminal(
+                                doc, floorView, lvl, rXyz, grid.DominantAngleRad, isReturn: true, retCfmEach,
+                                $"{retPrefix}-{fp.LevelName}-{report.ReturnGrillesPlaced + 1:000}",
+                                $"Return | {rm.RoomName} | {retCfmEach:0} CFM",
+                                report.RunTag, profile, opts);
                             if (rEl != null)
                             {
                                 report.ReturnGrillesPlaced++;
@@ -455,7 +460,7 @@ namespace MepAutoBim.Revit.Engines
 
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
-                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                report.Notes.Add("No floors selected in the Arch tab.");
                 return report;
             }
 
@@ -470,11 +475,11 @@ namespace MepAutoBim.Revit.Engines
 
             if (ductType == null || supSysType == null)
             {
-                report.Notes.Add("لم يتم العثور على Rectangular DuctType أو Supply MechanicalSystemType في المشروع.");
+                report.Notes.Add("No Rectangular DuctType or Supply MechanicalSystemType found in project.");
                 return report;
             }
 
-            MepNetworkConnectivityHelper.EnsureBeveledTakeoffIfAvailable(doc, ductType);
+            bool hasNativeBevel = MepNetworkConnectivityHelper.EnsureBeveledTakeoffIfAvailable(doc, ductType);
             var roomOverrides = BuildRoomOverrideLookup(editedRoomsFromGrid);
             var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
 
@@ -539,14 +544,15 @@ namespace MepAutoBim.Revit.Engines
                     double supRot = opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum ? supGrid.DominantAngleRad : 0.0;
 
                     var roomSupNodes = new List<PlacedAirTerminalNode>();
+                    string dsRetPrefix = opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum ? "LRD" : "RCD";
                     foreach (var pt in supGrid.Points)
                     {
                         XYZ tPt = new XYZ(RevitUnitHelper.MmToFeet(pt.X), RevitUnitHelper.MmToFeet(pt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
-                        Element termEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
-                            doc, floorView, supKind, supMapped,
-                            tPt, lvl, supRot, $"{supPrefix}-{fp.LevelName}-{report.TerminalsPlaced + 1:000}",
+                        Element termEl = PlaceMatchedSupplyOrReturnTerminal(
+                            doc, floorView, lvl, tPt, supGrid.DominantAngleRad, isReturn: false, cfmEach,
+                            $"{supPrefix}-{fp.LevelName}-{report.TerminalsPlaced + 1:000}",
                             $"DS Supply | {rm.RoomName} | {trPerUnit:0.#}TR/Unit | {cfmEach:0} CFM",
-                            report.RunTag, flowCfm: cfmEach);
+                            report.RunTag, profile, opts);
                         if (termEl != null)
                         {
                             report.TerminalsPlaced++;
@@ -623,11 +629,11 @@ namespace MepAutoBim.Revit.Engines
                         foreach (var rpt in retPts)
                         {
                             XYZ rXyz = new XYZ(RevitUnitHelper.MmToFeet(rpt.X), RevitUnitHelper.MmToFeet(rpt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
-                            Element rEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
-                                doc, floorView, StandardMepFamilyKind.ReturnGrille, profile.ReturnGrilleFamily,
-                                rXyz, lvl, 0.0, $"RCD-{fp.LevelName}-{report.ReturnGrillesPlaced + 1:000}",
+                            Element rEl = PlaceMatchedSupplyOrReturnTerminal(
+                                doc, floorView, lvl, rXyz, supGrid.DominantAngleRad, isReturn: true, retCfmEach,
+                                $"{dsRetPrefix}-{fp.LevelName}-{report.ReturnGrillesPlaced + 1:000}",
                                 $"DS Return ({(opts.ReturnMode == HvacReturnMode.FreeCeilingReturnNoDuct ? "Free Ceiling" : "Ducted")}) | {rm.RoomName} | {retCfmEach:0} CFM",
-                                report.RunTag, flowCfm: retCfmEach);
+                                report.RunTag, profile, opts);
                             if (rEl != null)
                             {
                                 report.ReturnGrillesPlaced++;
@@ -759,8 +765,9 @@ namespace MepAutoBim.Revit.Engines
                 double stAlongMm = stNodes.Average(n0 => runAlongX ? n0.PtMm.X : n0.PtMm.Y);
 
                 EngineeringCodeCore.SizeRectangularDuct(
-                    Math.Max(100.0, remCfm), opts.MaxMainVelocityMs * 0.72, 700.0, Math.Min(280.0, opts.MaxDuctHeightMm), 3.0,
+                    Math.Max(100.0, remCfm), opts.MaxMainVelocityMs * 0.72, 700.0, Math.Min(300.0, opts.MaxDuctHeightMm), 3.0,
                     out double tW, out double tH, out _, out _);
+                tH = Math.Max(200.0, tH);
 
                 if (prevTrunk != null)
                 {
@@ -856,17 +863,24 @@ namespace MepAutoBim.Revit.Engines
             Hvac3DOptions opts, bool useFlex, bool isSlotMode, double maxFlexMm, string runTag, Hvac3DReport report)
         {
             double remCfm = sideNodes.Sum(n0 => n0.Cfm);
-            double curLatMm = trunkFixedMm + signLat * (Math.Max(200.0, parentWMm) * 0.5 + 100.0);
+            // Enforce SMACNA 2-inch (50 mm) smaller height & width on every Take-Off branch relative to main duct!
+            double maxBranchHFromParent = Math.Max(150.0, parentHMm - 50.0);
+            double maxBranchWFromParent = parentWMm >= 250.0 ? Math.Max(150.0, parentWMm - 50.0) : parentWMm;
+
+            // For Linear Slot Diffusers: shift branch axis 460mm laterally from slot centerline so there is clean 45-50cm flex clearance into the Plenum side collar!
+            double effStationAlongMm = isSlotMode ? (stationAlongMm + 460.0) : stationAlongMm;
+            double curLatMm = trunkFixedMm + signLat * (Math.Max(200.0, parentWMm) * 0.5 + 115.0);
             double gapTransMm = 170.0;
-            double endCushionMm = isSlotMode ? (-280.0) : 260.0;
+            double endCushionMm = 260.0;
 
             XYZ juncPt = trunkAlongX
-                ? new XYZ(RevitUnitHelper.MmToFeet(stationAlongMm), RevitUnitHelper.MmToFeet(trunkFixedMm), ductZFt)
-                : new XYZ(RevitUnitHelper.MmToFeet(trunkFixedMm), RevitUnitHelper.MmToFeet(stationAlongMm), ductZFt);
+                ? new XYZ(RevitUnitHelper.MmToFeet(effStationAlongMm), RevitUnitHelper.MmToFeet(trunkFixedMm), ductZFt)
+                : new XYZ(RevitUnitHelper.MmToFeet(trunkFixedMm), RevitUnitHelper.MmToFeet(effStationAlongMm), ductZFt);
 
             Duct prevSub = null;
             double prevSW = 0.0, prevSH = 0.0;
             var segAttach = new List<(Duct Seg, PlacedAirTerminalNode Node, double W, double H)>();
+            bool hasNativeBevel = MepNetworkConnectivityHelper.EnsureBeveledTakeoffIfAvailable(doc, doc.GetElement(ductTypeId) as DuctType);
 
             for (int i = 0; i < sideNodes.Count; i++)
             {
@@ -875,9 +889,10 @@ namespace MepAutoBim.Revit.Engines
                 double ndLatMm = trunkAlongX ? nd.PtMm.Y : nd.PtMm.X;
 
                 EngineeringCodeCore.SizeRectangularDuct(
-                    Math.Max(100.0, remCfm), opts.MaxMainVelocityMs * 0.65, 500.0, Math.Min(parentHMm, 250.0), 3.0,
+                    Math.Max(100.0, remCfm), opts.MaxMainVelocityMs * 0.65, maxBranchWFromParent, maxBranchHFromParent, 3.0,
                     out double sW, out double sH, out _, out _);
-                sH = Math.Min(sH, parentHMm);
+                sH = Math.Min(sH, maxBranchHFromParent);
+                sW = Math.Min(sW, maxBranchWFromParent);
 
                 if (prevSub != null)
                 {
@@ -896,11 +911,11 @@ namespace MepAutoBim.Revit.Engines
 
                 // فرع الصاج يمشي عمودياً 90° على الـ Trunk (لو الـ Trunk على X يمشي الفرع على Y والعكس!)
                 XYZ p1 = trunkAlongX
-                    ? new XYZ(RevitUnitHelper.MmToFeet(stationAlongMm), RevitUnitHelper.MmToFeet(segLatStartMm), ductZFt)
-                    : new XYZ(RevitUnitHelper.MmToFeet(segLatStartMm), RevitUnitHelper.MmToFeet(stationAlongMm), ductZFt);
+                    ? new XYZ(RevitUnitHelper.MmToFeet(effStationAlongMm), RevitUnitHelper.MmToFeet(segLatStartMm), ductZFt)
+                    : new XYZ(RevitUnitHelper.MmToFeet(segLatStartMm), RevitUnitHelper.MmToFeet(effStationAlongMm), ductZFt);
                 XYZ p2 = trunkAlongX
-                    ? new XYZ(RevitUnitHelper.MmToFeet(stationAlongMm), RevitUnitHelper.MmToFeet(targetLatEndMm), ductZFt)
-                    : new XYZ(RevitUnitHelper.MmToFeet(targetLatEndMm), RevitUnitHelper.MmToFeet(stationAlongMm), ductZFt);
+                    ? new XYZ(RevitUnitHelper.MmToFeet(effStationAlongMm), RevitUnitHelper.MmToFeet(targetLatEndMm), ductZFt)
+                    : new XYZ(RevitUnitHelper.MmToFeet(targetLatEndMm), RevitUnitHelper.MmToFeet(effStationAlongMm), ductZFt);
 
                 Duct subSeg = CreateRectDuctSafe(doc, supSysId, ductTypeId, lvl.Id, p1, p2, sW, sH, runTag, $"Rigid Sub-Branch {sW:0}x{sH:0}");
                 if (subSeg != null)
@@ -910,14 +925,14 @@ namespace MepAutoBim.Revit.Engines
 
                     if (i == 0)
                     {
-                        if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentTrunk, subSeg, juncPt))
+                        if (MepNetworkConnectivityHelper.TryConnectTakeoffWith45Bevel(doc, lvl, parentTrunk, subSeg, juncPt, sW, sH, hasNativeBevel, runTag))
                             report.TeesOrTakeoffsCreated++;
                     }
                     else if (prevSub != null)
                     {
                         XYZ midT = trunkAlongX
-                            ? new XYZ(RevitUnitHelper.MmToFeet(stationAlongMm), RevitUnitHelper.MmToFeet((curLatMm + segLatStartMm) * 0.5), ductZFt)
-                            : new XYZ(RevitUnitHelper.MmToFeet((curLatMm + segLatStartMm) * 0.5), RevitUnitHelper.MmToFeet(stationAlongMm), ductZFt);
+                            ? new XYZ(RevitUnitHelper.MmToFeet(effStationAlongMm), RevitUnitHelper.MmToFeet((curLatMm + segLatStartMm) * 0.5), ductZFt)
+                            : new XYZ(RevitUnitHelper.MmToFeet((curLatMm + segLatStartMm) * 0.5), RevitUnitHelper.MmToFeet(effStationAlongMm), ductZFt);
                         if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevSub, subSeg, midT))
                             report.TransitionsCreated++;
                     }
@@ -1092,6 +1107,48 @@ namespace MepAutoBim.Revit.Engines
                 report.TerminalsConnected++;
         }
 
+        private static void ResolveLinearSlotDimensions(
+            double diffuserCfm, LinearSlotSizeOption sizeOpt, out int lenMm, out int slotCount)
+        {
+            switch (sizeOpt)
+            {
+                case LinearSlotSizeOption.Slot1200mm: lenMm = 1200; slotCount = 2; return;
+                case LinearSlotSizeOption.Slot1500mm: lenMm = 1500; slotCount = 2; return;
+                case LinearSlotSizeOption.Slot1800mm: lenMm = 1800; slotCount = 3; return;
+                case LinearSlotSizeOption.Slot2400mm: lenMm = 2400; slotCount = 3; return;
+                default: // AutoByCfm: clean multi-size selection based on diffuser CFM
+                    if (diffuserCfm <= 350.0) { lenMm = 1200; slotCount = 2; }
+                    else if (diffuserCfm <= 500.0) { lenMm = 1500; slotCount = 2; }
+                    else if (diffuserCfm <= 700.0) { lenMm = 1800; slotCount = 3; }
+                    else { lenMm = 2400; slotCount = 3; }
+                    return;
+            }
+        }
+
+        /// <summary>
+        /// Places either a multi-size Linear Slot Diffuser (+ Side Plenum Box) OR a 600x600 Square Diffuser
+        /// for Supply OR Return — guaranteeing Return ALWAYS matches Supply diffuser type automatically!
+        /// </summary>
+        private static Element PlaceMatchedSupplyOrReturnTerminal(
+            Document doc, ViewPlan floorView, Level lvl, XYZ ptFt, double dominantAngleRad,
+            bool isReturn, double cfmEach, string mark, string comments, string runTag,
+            FamilyMappingProfile profile, Hvac3DOptions opts)
+        {
+            if (opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum)
+            {
+                ResolveLinearSlotDimensions(cfmEach, opts.SlotSizeOption, out int lenMm, out int slots);
+                string mappedOverride = isReturn ? "" : profile.LinearSlotDiffuserFamily;
+                return BuiltInStandardFamilyEngine.PlaceMultiSizeLinearSlotDiffuser(
+                    doc, floorView, mappedOverride, ptFt, lvl, dominantAngleRad,
+                    lenMm, slots, isReturn, mark, comments, runTag, cfmEach);
+            }
+
+            StandardMepFamilyKind sqKind = isReturn ? StandardMepFamilyKind.ReturnGrille : StandardMepFamilyKind.SupplyDiffuser;
+            string sqMapped = isReturn ? profile.ReturnGrilleFamily : profile.SupplyDiffuserFamily;
+            return BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                doc, floorView, sqKind, sqMapped, ptFt, lvl, 0.0, mark, comments, runTag, flowCfm: cfmEach);
+        }
+
         private static Dictionary<long, MepRoomModel> BuildRoomOverrideLookup(IList<MepRoomModel> edited)
         {
             var dict = new Dictionary<long, MepRoomModel>();
@@ -1228,7 +1285,7 @@ namespace MepAutoBim.Revit.Engines
 
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
-                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                report.Notes.Add("No floors selected in the Arch tab.");
                 return report;
             }
 
@@ -1432,7 +1489,7 @@ namespace MepAutoBim.Revit.Engines
             };
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
-                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                report.Notes.Add("No floors selected in the Arch tab.");
                 return report;
             }
 
@@ -1446,7 +1503,7 @@ namespace MepAutoBim.Revit.Engines
 
             if (ductType == null || sysType == null)
             {
-                report.Notes.Add("لم يتم العثور على DuctType أو Exhaust/Smoke MechanicalSystemType في المشروع.");
+                report.Notes.Add("No DuctType or Exhaust/Smoke MechanicalSystemType found in project.");
                 return report;
             }
 
@@ -1566,7 +1623,7 @@ namespace MepAutoBim.Revit.Engines
             Hvac3DReport report)
         {
             ElementId ductTypeId = ductType.Id;
-            MepNetworkConnectivityHelper.EnsureBeveledTakeoffIfAvailable(doc, ductType);
+            bool hasNativeBevel = MepNetworkConnectivityHelper.EnsureBeveledTakeoffIfAvailable(doc, ductType);
             bool preferTap = MepNetworkConnectivityHelper.IsTapPreferred(ductType);
             double maxVel = isSmoke ? opts.MaxSmokeVelocityMs : opts.MaxMainVelocityMs;
             double maxW = isSmoke ? Math.Max(1600.0, opts.MaxDuctWidthMm) : opts.MaxDuctWidthMm;
@@ -1760,7 +1817,7 @@ namespace MepAutoBim.Revit.Engines
                 double rowYFt = RevitUnitHelper.MmToFeet(row.Average(p0 => p0.PtMm.Y));
 
                 // توحيد محور البرانش هنا بالضبط (إزاحة 580 مم باتجاه signY في وضع Flex-Side حتى لا يتداخل الصاج مع الديفيوزر ولا ينفصل أبداً عن الـ Sub-Main!)
-                double branchLineYFt = (isFlexSide && opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum) ? (rowYFt + signY * RevitUnitHelper.MmToFeet(380.0)) : rowYFt;
+                double branchLineYFt = (opts.DiffuserKind == SupplyDiffuserKind.LinearSlotWithPlenum) ? (rowYFt + signY * RevitUnitHelper.MmToFeet(460.0)) : rowYFt;
 
                 var rightTerms = row.Where(x0 => x0.PtMm.X >= subXMm - 30.0).OrderBy(x0 => x0.PtMm.X).ToList();
                 var leftTerms = row.Where(x0 => x0.PtMm.X < subXMm - 30.0).OrderByDescending(x0 => x0.PtMm.X).ToList();
@@ -1918,12 +1975,19 @@ namespace MepAutoBim.Revit.Engines
             ref int velSamples)
         {
             double parentHMm = maxH;
+            double parentWMm = maxW;
             try
             {
                 Parameter ph = parentSubMain?.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
+                Parameter pw = parentSubMain?.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
                 if (ph != null && ph.HasValue) parentHMm = Math.Min(maxH, RevitUnitHelper.FeetToMm(ph.AsDouble()));
+                if (pw != null && pw.HasValue) parentWMm = Math.Min(maxW, RevitUnitHelper.FeetToMm(pw.AsDouble()));
             }
             catch { }
+            // Enforce SMACNA 2-inch (50 mm) smaller Take-Off branch height relative to parent Sub-Main!
+            double maxBranchHMm = Math.Max(150.0, parentHMm - 50.0);
+            double maxBranchWMm = parentWMm >= 250.0 ? Math.Max(150.0, parentWMm - 50.0) : parentWMm;
+            bool hasNativeBevelBr = MepNetworkConnectivityHelper.EnsureBeveledTakeoffIfAvailable(doc, doc.GetElement(ductTypeId) as DuctType);
 
             double remBrCfm = sideTerms.Sum(t0 => t0.Cfm);
             double gapTransFt = RevitUnitHelper.MmToFeet(190.0);
@@ -1956,9 +2020,10 @@ namespace MepAutoBim.Revit.Engines
 
                 // تحجيم هادئ للبرانش (maxVel * 0.65 ≈ 4.0 m/s وفق SMACNA) حتى يتدرج المقاس بوضوح مع كل سلب (Reducer)!
                 EngineeringCodeCore.SizeRectangularDuct(
-                    Math.Max(100.0, remBrCfm), maxVel * 0.65, maxW, parentHMm, opts.MaxAspectRatio,
+                    Math.Max(100.0, remBrCfm), maxVel * 0.65, maxBranchWMm, maxBranchHMm, opts.MaxAspectRatio,
                     out double bW, out double bH, out double bVel, out double bDp);
-                bH = Math.Min(bH, parentHMm);
+                bH = Math.Min(bH, maxBranchHMm);
+                bW = Math.Min(bW, maxBranchWMm);
 
                 // توحيد ارتفاع البرانش مع المقطع السابق إن أمكن وضمان سلب واضح في العرض بعد كل تفريعة جريلة!
                 if (prevBr != null)
@@ -2007,7 +2072,7 @@ namespace MepAutoBim.Revit.Engines
                     if (stubDuct != null)
                     {
                         report.DuctsCreated++;
-                        ConnectBranchEntryToSubMain(doc, parentSubMain, stubDuct, junctionOnSub, connectAsCornerElbow, report);
+                        ConnectBranchEntryToSubMain(doc, lvl, parentSubMain, stubDuct, junctionOnSub, bW, bH, hasNativeBevelBr, runTag, connectAsCornerElbow, report);
                     }
 
                     XYZ vcdPt = new XYZ(vcdCenterXFt, branchLineYFt, ductZFt);
@@ -2055,7 +2120,7 @@ namespace MepAutoBim.Revit.Engines
 
                         if (i == 0)
                         {
-                            ConnectBranchEntryToSubMain(doc, parentSubMain, curBr, junctionOnSub, connectAsCornerElbow, report);
+                            ConnectBranchEntryToSubMain(doc, lvl, parentSubMain, curBr, junctionOnSub, bW, bH, hasNativeBevelBr, runTag, connectAsCornerElbow, report);
                         }
                         else if (prevBr != null)
                         {
@@ -2128,19 +2193,20 @@ namespace MepAutoBim.Revit.Engines
         }
 
         private static void ConnectBranchEntryToSubMain(
-            Document doc, Duct parentSubMain, Duct branchEntry, XYZ junctionPt, bool connectAsCornerElbow, Hvac3DReport report)
+            Document doc, Level lvl, Duct parentSubMain, Duct branchEntry, XYZ junctionPt,
+            double bW, double bH, bool hasNativeBevel, string runTag, bool connectAsCornerElbow, Hvac3DReport report)
         {
             if (parentSubMain == null || branchEntry == null) return;
             if (connectAsCornerElbow)
             {
                 if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, parentSubMain, branchEntry, junctionPt))
                     report.ElbowsCreated++;
-                else if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentSubMain, branchEntry, junctionPt))
+                else if (MepNetworkConnectivityHelper.TryConnectTakeoffWith45Bevel(doc, lvl, parentSubMain, branchEntry, junctionPt, bW, bH, hasNativeBevel, runTag))
                     report.TeesOrTakeoffsCreated++;
             }
             else
             {
-                if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentSubMain, branchEntry, junctionPt))
+                if (MepNetworkConnectivityHelper.TryConnectTakeoffWith45Bevel(doc, lvl, parentSubMain, branchEntry, junctionPt, bW, bH, hasNativeBevel, runTag))
                     report.TeesOrTakeoffsCreated++;
                 else if (OrthogonalRouterHelper.BreakDuctAndConnectTee(doc, parentSubMain, branchEntry, junctionPt, out _))
                     report.TeesOrTakeoffsCreated++;

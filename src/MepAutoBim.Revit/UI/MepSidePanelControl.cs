@@ -681,33 +681,33 @@ namespace MepAutoBim.Revit.UI
         private UIElement BuildHvacDesignContent()
         {
             var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle("التكييف 3D — نظام مركزي (AHU) أو اسبليت دكتد (لكل غرفة) + سبلاي وريتيرن"));
+            sp.Children.Add(MakeTitle("HVAC & Smoke 3D — Ducted Split / Central AHU / Wall Split"));
 
-            // 1) اختيار نوع السيستم: مركزي AHU أم ماكينة اسبليت دكتد لكل غرفة
+            // 1) System Type (100% English — Ducted Split default ready with TR x 400 + matched Supply/Return)
             var cmbSysArch = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbSysArch);
-            cmbSysArch.Items.Add("نوع السيستم: نظام مركزي — Central AHU Ducted (Supply + Return)");
-            cmbSysArch.Items.Add("نوع السيستم: اسبليت دكتد — Ducted Split Unit per Room (ماكينة لكل غرفة)");
-            cmbSysArch.Items.Add("نوع السيستم: اسبليت جداري عادي — Wall-Mounted Split AC (IDU + ODU | حد أقصى 3 طن)");
+            cmbSysArch.Items.Add("System: Ducted Split Unit per Room (Auto Multi-Unit)");
+            cmbSysArch.Items.Add("System: Central AHU Ducted (Supply + Return Tree)");
+            cmbSysArch.Items.Add("System: Wall-Mounted Split AC (IDU + ODU | Max 3.0 TR)");
             cmbSysArch.SelectedIndex = 0;
             sp.Children.Add(cmbSysArch);
 
-            // 2) طريقة حساب الحمل والتدفق (بالطن التبريدي + 25% أمان / TR يدوي / ACH)
+            // 2) Load Sizing Method (Default = TR x 400 CFM)
             var cmbSizingMode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbSizingMode);
-            cmbSizingMode.Items.Add("الحساب: تلقائي بالطن التبريدي حسب النشاط (+25% أمان — 400 CFM/TR)");
-            cmbSizingMode.Items.Add("الحساب: يدوي بالطن التبريدي (عمود TR × 400 CFM)");
-            cmbSizingMode.Items.Add("الحساب: بعدد مرات تغيير الهواء (عمود ACH)");
+            cmbSizingMode.Items.Add("Sizing: Auto Tonnage by Occupancy (+25% | TR x 400 CFM)");
+            cmbSizingMode.Items.Add("Sizing: Manual Tonnage (TR Column x 400 CFM)");
+            cmbSizingMode.Items.Add("Sizing: Air Changes per Hour (ACH Column)");
             cmbSizingMode.SelectedIndex = 0;
             sp.Children.Add(cmbSizingMode);
 
-            // 3) نوع خط الريتيرن (سيلينج ريتيرن / لو ريتيرن نازل للأرض / حر بدون صاج / بدون ريتيرن)
-            var cmbReturnMode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 6) };
+            // 3) Return Air Mode (Default = Return ON, automatically matches Supply diffuser style!)
+            var cmbReturnMode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbReturnMode);
-            cmbReturnMode.Items.Add("الريتيرن: سيلينج ريتيرن متصل بصاج (Ceiling Return Ducted)");
-            cmbReturnMode.Items.Add("الريتيرن: لو ريتيرن نازل للأرض بجريلة جانبية (Low Return @ 350mm)");
-            cmbReturnMode.Items.Add("الريتيرن: جريلات سقف حرة بدون صاج (Free Ceiling Return — للدكتد)");
-            cmbReturnMode.Items.Add("الريتيرن: سبلاي فقط بدون ريتيرن (Supply Only)");
+            cmbReturnMode.Items.Add("Return: Free Ceiling Return — Matches Supply (Default)");
+            cmbReturnMode.Items.Add("Return: Ducted Ceiling Return — Matches Supply");
+            cmbReturnMode.Items.Add("Return: Low-Level Return Ducted (Wall Grille @ 350mm)");
+            cmbReturnMode.Items.Add("Return: Supply Only (No Return)");
             cmbReturnMode.SelectedIndex = 0;
             sp.Children.Add(cmbReturnMode);
 
@@ -727,16 +727,23 @@ namespace MepAutoBim.Revit.UI
             cmbSysArch.SelectionChanged += (s, e) =>
             {
                 if (cmbSysArch.SelectedIndex == 1 && cmbReturnMode.SelectedIndex == 0)
-                    cmbReturnMode.SelectedIndex = 2; // اقتراح افتراضي Free Ceiling Return للـ Ducted Split (قابل للتغيير لأي وضع!)
+                    cmbReturnMode.SelectedIndex = 1; // Central AHU defaults to Ducted Ceiling Return
+                else if (cmbSysArch.SelectedIndex == 0 && cmbReturnMode.SelectedIndex == 1)
+                    cmbReturnMode.SelectedIndex = 0; // Ducted Split defaults to Free Ceiling Return
                 syncRoomsSizingDisplay();
             };
 
             sp.Children.Add(_dgHvacAch);
 
+            // 4) Diffuser Style & Multi-Size Selector (Applies automatically to BOTH Supply & Return!)
             var cmbDiffKind = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbDiffKind);
-            cmbDiffKind.Items.Add("نوع الجريلات: مربعة 60×60 سم (Square Ceiling Diffuser)");
-            cmbDiffKind.Items.Add("نوع الجريلات: سلوت ديفيوزر + بلينام بوكس (Linear Slot + Side Plenum Flex)");
+            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — Auto (1.2/1.5/1.8/2.4m)");
+            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — 1200mm (4ft, 2-Slot)");
+            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — 1500mm (5ft, 2-Slot)");
+            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — 1800mm (6ft, 3-Slot)");
+            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — 2400mm (8ft, 3-Slot)");
+            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Square Ceiling Diffuser — 600x600mm");
             cmbDiffKind.SelectedIndex = 0;
             sp.Children.Add(cmbDiffKind);
 
@@ -746,11 +753,11 @@ namespace MepAutoBim.Revit.UI
             var txtMaxH = MakeParamBox("400");
             var txtMaxUnitTr = MakeParamBox("10.0");
             var txtMaxFlexM = MakeParamBox("1.5");
-            AddParamRow(pg, 0, "المسافة بين الصاج الفرعي Sub-Main (m):", txtSubSpace);
-            AddParamRow(pg, 1, "أقصى سرعة للصاج الرئيسي (m/s):", txtMainVel);
-            AddParamRow(pg, 2, "أقصى ارتفاع للصاج (mm):", txtMaxH);
-            AddParamRow(pg, 3, "أقصى طن لماكينة الدكتد (TR — تقسيم الغرف الكبيرة):", txtMaxUnitTr);
-            AddParamRow(pg, 4, "أقصى طول للفليكسيبل (m | القياسي 1.5م ماكس 1.8م):", txtMaxFlexM);
+            AddParamRow(pg, 0, "Sub-Main Spacing (m):", txtSubSpace);
+            AddParamRow(pg, 1, "Max Main Duct Velocity (m/s):", txtMainVel);
+            AddParamRow(pg, 2, "Max Duct Height (mm):", txtMaxH);
+            AddParamRow(pg, 3, "Max Tonnage per Ducted Unit (TR):", txtMaxUnitTr);
+            AddParamRow(pg, 4, "Max Flex Duct Length (m | <=1.8m):", txtMaxFlexM);
             sp.Children.Add(WrapDarkCard(pg));
 
             txtMaxUnitTr.TextChanged += (s, e) =>
@@ -761,30 +768,45 @@ namespace MepAutoBim.Revit.UI
 
             var cmbTermConn = new WpfComboBox { Height = 26, Margin = new Thickness(0, 2, 0, 6) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbTermConn);
-            cmbTermConn.Items.Add("ربط الجريلات: فليكسيبل من الجنب (Side Take-Off Flex — افتراضي)");
-            cmbTermConn.Items.Add("ربط الجريلات: فليكسيبل من البطن (Bottom Take-Off Flex)");
-            cmbTermConn.Items.Add("ربط الجريلات: صاج صلب مباشر (Rigid Duct Drop)");
+            cmbTermConn.Items.Add("Connection: Short Flex Duct (Side/Plenum 40-50cm — Default)");
+            cmbTermConn.Items.Add("Connection: Short Flex Duct (Bottom Take-Off)");
+            cmbTermConn.Items.Add("Connection: Rigid Duct Drop");
             cmbTermConn.SelectedIndex = 0;
             sp.Children.Add(cmbTermConn);
 
-            var chkVcd = MakeCheck("إضافة Volume Control Damper (VCD) مدمج مع الفاميلي على التفريعات", true);
-            var chkFsd = MakeCheck("تركيب Fire/Smoke Damper (FSD) تلقائياً عند اختراق جدران الحريق", true);
-            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) لكل دور (الدبلكيت والـ 3D لكل دور يعملان دائماً)", true);
-            var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
+            var chkVcd = MakeCheck("Include Inline Volume Control Damper (VCD) on branches", true);
+            var chkFsd = MakeCheck("Auto-insert Fire/Smoke Damper (FSD) at Fire Walls", true);
+            var chkSheet = MakeCheck("Export Dedicated Print Sheet per Floor (2D + 3D always created)", true);
+            var chkReplace = MakeCheck("Delete previous HVAC run before regenerating", false);
             sp.Children.Add(chkVcd);
             sp.Children.Add(chkFsd);
             sp.Children.Add(chkSheet);
             sp.Children.Add(chkReplace);
 
-            sp.Children.Add(MakeBtn("❄️ Auto HVAC 3D (Supply + Return / Ducted Split + Sheet)", WpfColor.FromRgb(32, 130, 180), () =>
+            sp.Children.Add(MakeBtn("❄️ Generate HVAC 3D (Supply + Matched Return + 45° Take-Off)", WpfColor.FromRgb(32, 130, 180), () =>
             {
                 if (!RevitLicenseGuard.EnsureAuthorized()) return;
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-                if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل من تابة Arch أولاً."); return; }
+                if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor in the Arch tab first."); return; }
 
-                var sysArch = cmbSysArch.SelectedIndex == 2 ? HvacSystemArchitecture.WallMountedSplitAc : (cmbSysArch.SelectedIndex == 1 ? HvacSystemArchitecture.DuctedSplitPerRoom : HvacSystemArchitecture.CentralAhuDucted);
-                var retMode = (HvacReturnMode)Math.Max(0, Math.Min(3, cmbReturnMode.SelectedIndex));
+                HvacSystemArchitecture sysArch = cmbSysArch.SelectedIndex == 0
+                    ? HvacSystemArchitecture.DuctedSplitPerRoom
+                    : (cmbSysArch.SelectedIndex == 1 ? HvacSystemArchitecture.CentralAhuDucted : HvacSystemArchitecture.WallMountedSplitAc);
+
+                HvacReturnMode retMode;
+                switch (cmbReturnMode.SelectedIndex)
+                {
+                    case 0: retMode = HvacReturnMode.FreeCeilingReturnNoDuct; break;
+                    case 1: retMode = HvacReturnMode.CeilingReturnDucted; break;
+                    case 2: retMode = HvacReturnMode.LowReturnDucted; break;
+                    default: retMode = HvacReturnMode.NoReturn; break;
+                }
+
                 var szMode = (HvacLoadSizingMode)Math.Max(0, Math.Min(2, cmbSizingMode.SelectedIndex));
+                bool isSquareDiff = cmbDiffKind.SelectedIndex == 5;
+                var slotSizeOpt = isSquareDiff
+                    ? LinearSlotSizeOption.AutoByCfm
+                    : (LinearSlotSizeOption)Math.Max(0, Math.Min(4, cmbDiffKind.SelectedIndex));
 
                 var opts = new Hvac3DOptions
                 {
@@ -793,7 +815,8 @@ namespace MepAutoBim.Revit.UI
                     LoadSizingMode = szMode,
                     CoolingSafetyPercent = 25.0,
                     CfmPerTon = 400.0,
-                    DiffuserKind = cmbDiffKind.SelectedIndex == 1 ? SupplyDiffuserKind.LinearSlotWithPlenum : SupplyDiffuserKind.Square60x60,
+                    DiffuserKind = isSquareDiff ? SupplyDiffuserKind.Square60x60 : SupplyDiffuserKind.LinearSlotWithPlenum,
+                    SlotSizeOption = slotSizeOpt,
                     MaxTrPerDuctedSplitUnit = ParsePosDouble(txtMaxUnitTr.Text, 10.0),
                     MaxFlexLengthM = Math.Max(0.8, Math.Min(1.8, ParsePosDouble(txtMaxFlexM.Text, 1.5))),
                     UseThreeLevelTreeDistribution = true,
@@ -809,10 +832,10 @@ namespace MepAutoBim.Revit.UI
                 var editedRoomsSnapshot = _rooms.ToList();
 
                 SetStatus(sysArch == HvacSystemArchitecture.WallMountedSplitAc
-                    ? "جاري توزيع وحدات الاسبليت الجداري العادي (IDU + ODU بحد أقصى 3 طن/وحدة) لكل غرفة..."
+                    ? "Generating Wall-Mounted Split AC units (IDU + ODU, Max 3.0 TR/unit)..."
                     : (sysArch == HvacSystemArchitecture.DuctedSplitPerRoom
-                        ? "جاري توزيع ماكينات الاسبليت الدكتد + السبلاي والريتيرن لكل غرفة تلقائياً..."
-                        : "اضغط في المسقط لتحديد نقطة دخول الصاج الرئيسي / AHU..."));
+                        ? "Generating Ducted Split units + 45° Take-Offs + Matched Supply/Return..."
+                        : "Pick Central AHU / Main Duct Shaft Point in Revit view..."));
 
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate HVAC 3D Network",
@@ -827,11 +850,13 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.VolumeDamperVcd, StandardMepFamilyKind.FireSmokeDamperFsd,
                             StandardMepFamilyKind.WallSplitIndoorUnit, StandardMepFamilyKind.WallSplitOutdoorUnit,
                             StandardMepFamilyKind.LinearSlotDiffuserPlenum);
+                        BuiltInStandardFamilyEngine.PrebuildLinearSlotDiffuserVariants(app.Application);
+                        BuiltInStandardFamilyEngine.PrebuildBeveled45TakeoffVariants(app.Application);
                         if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
                         XYZ ahuPt = sysArch != HvacSystemArchitecture.CentralAhuDucted
                             ? XYZ.Zero
-                            : uidoc.Selection.PickPoint("اختر نقطة بداية الصاج الرئيسي (AHU / Shaft Location)");
+                            : uidoc.Selection.PickPoint("Pick Main Duct / AHU Shaft Location");
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
 
                         DedicatedRunSession session = null;
@@ -856,7 +881,7 @@ namespace MepAutoBim.Revit.UI
                         if (rep != null)
                         {
                             TaskDialog.Show("MEP AUTO BIM — HVAC 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
-                            SetStatus($"✅ التكييف 3D ({rep.RunTag}): سبلاي={rep.TerminalsPlaced} | ريتيرن={rep.ReturnGrillesPlaced} | دكتد={rep.DuctedSplitUnitsPlaced} | اسبليت={rep.WallSplitIndoorUnitsPlaced}+{rep.WallSplitOutdoorUnitsPlaced} ({rep.TotalCoolingTons:0.#} TR).");
+                            SetStatus($"✅ HVAC 3D ({rep.RunTag}): Supply={rep.TerminalsPlaced} | Return={rep.ReturnGrillesPlaced} | Ducted={rep.DuctedSplitUnitsPlaced} | Split={rep.WallSplitIndoorUnitsPlaced}+{rep.WallSplitOutdoorUnitsPlaced} ({rep.TotalCoolingTons:0.#} TR).");
                         }
                     },
                     wrapInTransaction: false,
@@ -864,11 +889,11 @@ namespace MepAutoBim.Revit.UI
                     onError: ex => SetStatus("❌ " + ex.Message));
             }));
 
-            sp.Children.Add(MakeBtn("💨 Auto Smoke Extract 3D (SEF → Sub-Mains → L/R + Sheet)", WpfColor.FromRgb(42, 108, 155), () =>
+            sp.Children.Add(MakeBtn("💨 Generate Smoke Extract 3D (SEF → Sub-Mains → Grilles)", WpfColor.FromRgb(42, 108, 155), () =>
             {
                 if (!RevitLicenseGuard.EnsureAuthorized()) return;
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-                if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل من تابة Arch أولاً."); return; }
+                if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor in the Arch tab first."); return; }
 
                 var opts = new Hvac3DOptions
                 {
@@ -882,7 +907,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("اضغط في المسقط لتحديد مكان مروحة سحب الدخان (SEF)...");
+                SetStatus("Pick Smoke Extract Fan (SEF) location in Revit view...");
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate Smoke Extract 3D Network",
                     (app, doc) =>
@@ -893,9 +918,10 @@ namespace MepAutoBim.Revit.UI
                         BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
                             StandardMepFamilyKind.SmokeGrille, StandardMepFamilyKind.SmokeFanSef,
                             StandardMepFamilyKind.VolumeDamperVcd, StandardMepFamilyKind.FireSmokeDamperFsd);
+                        BuiltInStandardFamilyEngine.PrebuildBeveled45TakeoffVariants(app.Application);
                         if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
-                        XYZ fanPt = uidoc.Selection.PickPoint("اختر مكان مروحة سحب الدخان (SEF Location)");
+                        XYZ fanPt = uidoc.Selection.PickPoint("Pick Smoke Extract Fan (SEF) Location");
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
 
                         DedicatedRunSession session = null;
@@ -920,7 +946,7 @@ namespace MepAutoBim.Revit.UI
                         if (rep != null)
                         {
                             TaskDialog.Show("MEP AUTO BIM — Smoke Extract 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
-                            SetStatus($"✅ سحب الدخان 3D ({rep.RunTag}): {rep.TerminalsPlaced} SMG | ESP={rep.EstimatedEspPa:0} Pa.");
+                            SetStatus($"✅ Smoke Extract 3D ({rep.RunTag}): {rep.TerminalsPlaced} SMG | ESP={rep.EstimatedEspPa:0} Pa.");
                         }
                     },
                     wrapInTransaction: false,

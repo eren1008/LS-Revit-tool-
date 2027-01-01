@@ -1048,7 +1048,7 @@ namespace MepAutoBim.Revit.Engines
                     for (int s = 0; s < steps; s++)
                     {
                         double t = (s + 0.5) / steps;
-                        var cand = new MepPt2D(a.X + t * (b.X - a.X) + inward.X * 150.0, a.Y + t * (b.Y - a.Y) + inward.Y * 150.0);
+                        var cand = new MepPt2D(a.X + t * (b.X - a.X) + inward.X * 15.0, a.Y + t * (b.Y - a.Y) + inward.Y * 15.0);
                         bool nearDoor = levelDoors != null && levelDoors.Any(d0 => d0.LocationMm.To2D().DistanceTo(cand) < 1100.0);
                         if (!nearDoor)
                             corridorCandidates.Add((cand, rot));
