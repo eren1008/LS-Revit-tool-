@@ -761,9 +761,10 @@ namespace MepAutoBim.Revit.Mapping
         }
 
         /// <summary>
-        /// Prebuilds exact-sized 45° Beveled Shoe Take-Off collars (MepAutoBim_Takeoff45_{W}x{H}_v6.rfa)
-        /// with a crisp 45° upstream flare (180mm length, 110mm 45° bevel heel) + 2 linked Rectangular Duct Connectors!
-        /// Guarantees visible 45° Beveled Take-Offs on EVERY branch even when Autodesk Libraries are not installed!
+        /// Prebuilds mirror-symmetric exact-sized 45° Beveled Shoe Take-Offs (LH & RH, v7):
+        /// • LH: 45° bevel flares toward +Y (upstream when local +Y points upstream)
+        /// • RH: 45° bevel flares toward -Y (upstream when local -Y points upstream)
+        /// • X spans -95mm (flush against main duct wall, zero gap) to +85mm (flush into branch duct)!
         /// </summary>
         public static void PrebuildBeveled45TakeoffVariants(RevitAppServices app)
         {
@@ -784,16 +785,20 @@ namespace MepAutoBim.Revit.Mapping
             {
                 int w = sizes[i, 0];
                 int h = sizes[i, 1];
-                string famName = $"MepAutoBim_Takeoff45_{w}x{h}_v6";
-                string rfaPath = Path.Combine(FamiliesCacheFolder, famName + ".rfa");
-                if (File.Exists(rfaPath) && new FileInfo(rfaPath).Length > 10000) continue;
+                foreach (bool bevelOnPosY in new[] { true, false })
+                {
+                    string hand = bevelOnPosY ? "LH" : "RH";
+                    string famName = $"MepAutoBim_Takeoff45_{w}x{h}_{hand}_v7";
+                    string rfaPath = Path.Combine(FamiliesCacheFolder, famName + ".rfa");
+                    if (File.Exists(rfaPath) && new FileInfo(rfaPath).Length > 10000) continue;
 
-                TryBuildBeveled45TakeoffRfa(app, baseRft, famName, w, h, rfaPath);
+                    TryBuildBeveled45TakeoffRfa(app, baseRft, famName, w, h, bevelOnPosY, rfaPath);
+                }
             }
         }
 
         private static bool TryBuildBeveled45TakeoffRfa(
-            RevitAppServices app, string rftPath, string famName, double branchWMm, double branchHMm, string outRfaPath)
+            RevitAppServices app, string rftPath, string famName, double branchWMm, double branchHMm, bool bevelOnPosY, string outRfaPath)
         {
             Document famDoc = null;
             try
@@ -811,55 +816,50 @@ namespace MepAutoBim.Revit.Mapping
                     }
                     catch { }
 
-                    // 45° Beveled Shoe Take-Off along +X (from X = -90mm at main duct wall to X = +90mm at branch duct):
-                    // Upstream side (+Y) flares out by 110mm at a true 45° bevel angle where it meets the main duct!
-                    double halfLenFt = RevitUnitHelper.MmToFeet(90.0);  // Total length = 180 mm (SMACNA 45° Shoe)
+                    // Flush 45° Beveled Shoe Take-Off along +X (X = -95mm flush at main duct wall to X = +85mm at branch):
+                    // Upstream side flares out by 110mm at exact 45° (tan 45° = 1.0)!
+                    double xInFt = RevitUnitHelper.MmToFeet(-95.0);
+                    double xOutFt = RevitUnitHelper.MmToFeet(85.0);
                     double halfWFt = RevitUnitHelper.MmToFeet(branchWMm * 0.5);
                     double bevelFlareFt = RevitUnitHelper.MmToFeet(110.0);
-                    double bevelRunFt = RevitUnitHelper.MmToFeet(110.0); // tan(45°) = 1.0 -> exact 45°!
+                    double bevelRunFt = RevitUnitHelper.MmToFeet(110.0);
                     double zBotFt = RevitUnitHelper.MmToFeet(-branchHMm * 0.5);
                     double hFt = RevitUnitHelper.MmToFeet(branchHMm);
 
-                    // 5-vertex 45° beveled shoe footprint in XY plane
-                    XYZ pt1 = new XYZ(-halfLenFt, -halfWFt, zBotFt);
-                    XYZ pt2 = new XYZ(halfLenFt, -halfWFt, zBotFt);
-                    XYZ pt3 = new XYZ(halfLenFt, halfWFt, zBotFt);
-                    XYZ pt4 = new XYZ(-halfLenFt + bevelRunFt, halfWFt, zBotFt);
-                    XYZ pt5 = new XYZ(-halfLenFt, halfWFt + bevelFlareFt, zBotFt);
+                    var arr = new CurveArray();
+                    if (bevelOnPosY)
+                    {
+                        // LH: 45° upstream flare on +Y side
+                        XYZ pt1 = new XYZ(xInFt, -halfWFt, zBotFt);
+                        XYZ pt2 = new XYZ(xOutFt, -halfWFt, zBotFt);
+                        XYZ pt3 = new XYZ(xOutFt, halfWFt, zBotFt);
+                        XYZ pt4 = new XYZ(xInFt + bevelRunFt, halfWFt, zBotFt);
+                        XYZ pt5 = new XYZ(xInFt, halfWFt + bevelFlareFt, zBotFt);
+                        arr.Append(Line.CreateBound(pt1, pt2));
+                        arr.Append(Line.CreateBound(pt2, pt3));
+                        arr.Append(Line.CreateBound(pt3, pt4));
+                        arr.Append(Line.CreateBound(pt4, pt5));
+                        arr.Append(Line.CreateBound(pt5, pt1));
+                    }
+                    else
+                    {
+                        // RH: 45° upstream flare on -Y side (exact mirror!)
+                        XYZ pt1 = new XYZ(xInFt, -halfWFt - bevelFlareFt, zBotFt);
+                        XYZ pt2 = new XYZ(xInFt + bevelRunFt, -halfWFt, zBotFt);
+                        XYZ pt3 = new XYZ(xOutFt, -halfWFt, zBotFt);
+                        XYZ pt4 = new XYZ(xOutFt, halfWFt, zBotFt);
+                        XYZ pt5 = new XYZ(xInFt, halfWFt, zBotFt);
+                        arr.Append(Line.CreateBound(pt1, pt2));
+                        arr.Append(Line.CreateBound(pt2, pt3));
+                        arr.Append(Line.CreateBound(pt3, pt4));
+                        arr.Append(Line.CreateBound(pt4, pt5));
+                        arr.Append(Line.CreateBound(pt5, pt1));
+                    }
 
                     SketchPlane sp = SketchPlane.Create(famDoc, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, new XYZ(0, 0, zBotFt)));
-                    var arr = new CurveArray();
-                    arr.Append(Line.CreateBound(pt1, pt2));
-                    arr.Append(Line.CreateBound(pt2, pt3));
-                    arr.Append(Line.CreateBound(pt3, pt4));
-                    arr.Append(Line.CreateBound(pt4, pt5));
-                    arr.Append(Line.CreateBound(pt5, pt1));
                     var loops = new CurveArrArray();
                     loops.Append(arr);
-                    Extrusion shoe = famDoc.FamilyCreate.NewExtrusion(true, loops, sp, Math.Max(0.01, hFt));
-
-                    // Mounting flange collar against the main duct wall (X = -96..-90mm)
-                    CreateBoxExtrusion(famDoc, -93.0, 55.0, -branchHMm * 0.5 - 12.0, 12.0, branchWMm + 135.0, branchHMm + 24.0);
-
-                    // Add 2 linked Rectangular Duct Connectors on -X and +X faces
-                    try
-                    {
-                        famDoc.Regenerate();
-                        Reference faceIn = FindPlanarFaceRef(shoe, -XYZ.BasisX);
-                        Reference faceOut = FindPlanarFaceRef(shoe, XYZ.BasisX);
-                        if (faceIn != null && faceOut != null)
-                        {
-                            ConnectorElement c1 = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.Global, ConnectorProfileType.Rectangular, faceIn);
-                            ConnectorElement c2 = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.Global, ConnectorProfileType.Rectangular, faceOut);
-                            if (c1 != null && c2 != null)
-                            {
-                                SetRectConnectorSize(c1, branchWMm, branchHMm);
-                                SetRectConnectorSize(c2, branchWMm, branchHMm);
-                                try { c1.SetLinkedConnectorElement(c2); } catch { }
-                            }
-                        }
-                    }
-                    catch { }
+                    famDoc.FamilyCreate.NewExtrusion(true, loops, sp, Math.Max(0.01, hFt));
 
                     tx.Commit();
                 }
@@ -877,14 +877,15 @@ namespace MepAutoBim.Revit.Mapping
         }
 
         public static Element PlaceBeveled45TakeoffShoe(
-            Document doc, XYZ centerPtFt, Level lvl, double branchRotRad, double branchWMm, double branchHMm, string runTag)
+            Document doc, XYZ centerPtFt, Level lvl, double branchRotRad, double branchWMm, double branchHMm, bool bevelOnPosY, string runTag)
         {
             if (doc == null || lvl == null) return null;
             int snapW = Math.Max(150, Math.Min(500, (int)(Math.Round(branchWMm / 50.0) * 50.0)));
             int snapH = Math.Max(150, Math.Min(350, (int)(Math.Round(branchHMm / 50.0) * 50.0)));
             if (snapW < snapH) { int tmp = snapW; snapW = snapH; snapH = tmp; }
 
-            string famName = $"MepAutoBim_Takeoff45_{snapW}x{snapH}_v6";
+            string hand = bevelOnPosY ? "LH" : "RH";
+            string famName = $"MepAutoBim_Takeoff45_{snapW}x{snapH}_{hand}_v7";
             FamilySymbol sym = new FilteredElementCollector(doc)
                 .OfClass(typeof(FamilySymbol))
                 .Cast<FamilySymbol>()
@@ -929,7 +930,7 @@ namespace MepAutoBim.Revit.Mapping
                         ElementTransformUtils.RotateElement(doc, fi.Id, axis, branchRotRad);
                     }
 
-                    AutoSheetAndViewManager.StampElementRunTag(fi, runTag, $"45° Beveled Shoe Take-Off {snapW}x{snapH}");
+                    AutoSheetAndViewManager.StampElementRunTag(fi, runTag, $"45° Beveled Shoe Take-Off ({hand}) {snapW}x{snapH}");
                     return fi;
                 }
             }

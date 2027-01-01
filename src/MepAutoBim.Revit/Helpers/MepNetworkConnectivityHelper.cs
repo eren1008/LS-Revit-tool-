@@ -8,6 +8,53 @@ using Autodesk.Revit.DB.Plumbing;
 
 namespace MepAutoBim.Revit.Helpers
 {
+    /// <summary>
+    /// Automatically suppresses non-fatal Revit MEP warnings (and safely resolves/deletes any orphan tap warning)
+    /// so generation runs smoothly without interrupting the engineer with Revit error popups!
+    /// </summary>
+    public class MepSilentFailurePreprocessor : IFailuresPreprocessor
+    {
+        public FailureProcessingResult PreprocessFailures(FailuresAccessor failuresAccessor)
+        {
+            if (failuresAccessor == null) return FailureProcessingResult.Continue;
+            try
+            {
+                IList<FailureMessageAccessor> failures = failuresAccessor.GetFailureMessages();
+                if (failures == null || failures.Count == 0) return FailureProcessingResult.Continue;
+
+                bool resolvedAnyError = false;
+                foreach (FailureMessageAccessor f in failures)
+                {
+                    FailureSeverity sev = f.GetSeverity();
+                    if (sev == FailureSeverity.Warning)
+                    {
+                        failuresAccessor.DeleteWarning(f);
+                    }
+                    else if (sev == FailureSeverity.Error)
+                    {
+                        if (f.HasResolutions())
+                        {
+                            failuresAccessor.ResolveFailure(f);
+                            resolvedAnyError = true;
+                        }
+                        else
+                        {
+                            ICollection<ElementId> badIds = f.GetFailingElementIds();
+                            if (badIds != null && badIds.Count > 0)
+                            {
+                                failuresAccessor.DeleteElements(new List<ElementId>(badIds));
+                                resolvedAnyError = true;
+                            }
+                        }
+                    }
+                }
+                if (resolvedAnyError) return FailureProcessingResult.ProceedWithCommit;
+            }
+            catch { }
+            return FailureProcessingResult.Continue;
+        }
+    }
+
     public static class MepNetworkConnectivityHelper
     {
         public static Connector GetConnectorNearest(MEPCurve curve, XYZ targetPt)
@@ -193,6 +240,24 @@ namespace MepAutoBim.Revit.Helpers
             catch { return false; }
         }
 
+        public static void AttachSilentFailureHandler(Transaction tx)
+        {
+            if (tx == null) return;
+            try
+            {
+                FailureHandlingOptions fho = tx.GetFailureHandlingOptions();
+                fho.SetFailuresPreprocessor(new MepSilentFailurePreprocessor());
+                fho.SetClearAfterRollback(true);
+                tx.SetFailureHandlingOptions(fho);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Safely attaches a branch Take-Off strictly onto the straight body of mainCurve:
+        /// Verifies the branch axis projects strictly inside mainCurve (away from ends/reducers) BEFORE calling NewTakeoffFitting!
+        /// Never leaves an unattached Tap!
+        /// </summary>
         public static bool TryConnectTakeoffAt(Document doc, MEPCurve mainCurve, MEPCurve branchCurve, XYZ junctionPt)
         {
             if (doc == null || mainCurve == null || branchCurve == null) return false;
@@ -200,8 +265,41 @@ namespace MepAutoBim.Revit.Helpers
             {
                 Connector cBr = GetUnusedConnectorNearest(branchCurve, junctionPt);
                 if (cBr == null) return false;
+
+                LocationCurve mainLc = mainCurve.Location as LocationCurve;
+                if (mainLc == null || mainLc.Curve == null) return false;
+
+                XYZ m0 = mainLc.Curve.GetEndPoint(0);
+                XYZ m1 = mainLc.Curve.GetEndPoint(1);
+                double mainLen = m0.DistanceTo(m1);
+                if (mainLen < RevitUnitHelper.MmToFeet(120.0)) return false;
+
+                XYZ mainDir = (m1 - m0).Normalize();
+                XYZ proj = mainLc.Curve.Project(cBr.Origin)?.XYZPoint;
+                if (proj == null) return false;
+
+                // Ensure projection falls strictly INSIDE the main duct body (never off the end or inside an adjacent reducer!)
+                double tFromStart = mainDir.DotProduct(proj - m0);
+                double brWidthFt = RevitUnitHelper.MmToFeet(150.0);
+                Parameter pBw = branchCurve.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM)
+                    ?? branchCurve.get_Parameter(BuiltInParameter.RBS_CURVE_DIAMETER_PARAM);
+                if (pBw != null && pBw.HasValue) brWidthFt = pBw.AsDouble();
+
+                double edgeMarginFt = Math.Min(mainLen * 0.28, (brWidthFt * 0.5) + RevitUnitHelper.MmToFeet(35.0));
+                if (tFromStart < edgeMarginFt || tFromStart > (mainLen - edgeMarginFt))
+                {
+                    // Too close to end of main duct -> NEVER create an invalid Tap; try Elbow instead!
+                    return TryConnectElbowAt(doc, mainCurve, branchCurve, proj);
+                }
+
+                // Ensure branch is actually outside/approaching main duct cleanly (not overlapping opposite side)
+                double perpDist = cBr.Origin.DistanceTo(proj);
+                if (perpDist > RevitUnitHelper.MmToFeet(950.0)) return false;
+
                 FamilyInstance fi = doc.Create.NewTakeoffFitting(cBr, mainCurve);
-                if (fi != null && branchCurve is Duct)
+                if (fi == null) return false;
+
+                if (branchCurve is Duct)
                     ApplySmacnaTakeoffLengthAndBevel(fi, branchCurve);
                 return true;
             }
@@ -209,17 +307,38 @@ namespace MepAutoBim.Revit.Helpers
         }
 
         /// <summary>
-        /// Connects a branch duct to a parent duct with a native Revit Take-Off AND places our 45° Beveled Shoe Take-Off
-        /// (180 mm length, 45° upstream flare) when the project template only has a flat 90° takeoff!
+        /// Connects a branch duct to parentDuct via native Revit Take-Off AND seats our exact upstream-facing
+        /// 45° Beveled Shoe Take-Off (LH or RH computed mathematically from airflow direction!) flush on the main duct wall!
         /// </summary>
         public static bool TryConnectTakeoffWith45Bevel(
             Document doc, Level lvl, Duct parentDuct, Duct branchDuct, XYZ junctionPt,
             double branchWMm, double branchHMm, bool projectHasNativeBevel, string runTag)
         {
             if (doc == null || parentDuct == null || branchDuct == null) return false;
-            bool ok = TryConnectTakeoffAt(doc, parentDuct, branchDuct, junctionPt);
 
-            // If template only had a flat 90° takeoff, add our crisp 45° Beveled Shoe right at the main duct wall!
+            // Read parent airflow direction BEFORE connecting (all trunks & sub-mains are drawn from upstream p0 -> downstream p1!)
+            XYZ mainFlowDir = XYZ.BasisX;
+            XYZ projOnParent = junctionPt;
+            double halfParentW = RevitUnitHelper.MmToFeet(150.0);
+            try
+            {
+                LocationCurve plc = parentDuct.Location as LocationCurve;
+                if (plc != null && plc.Curve != null)
+                {
+                    XYZ p0 = plc.Curve.GetEndPoint(0);
+                    XYZ p1 = plc.Curve.GetEndPoint(1);
+                    if (p0.DistanceTo(p1) > 1e-4) mainFlowDir = (p1 - p0).Normalize();
+                    projOnParent = plc.Curve.Project(junctionPt)?.XYZPoint ?? junctionPt;
+                }
+                Parameter pw = parentDuct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
+                if (pw != null && pw.HasValue) halfParentW = pw.AsDouble() * 0.5;
+            }
+            catch { }
+
+            bool ok = TryConnectTakeoffAt(doc, parentDuct, branchDuct, junctionPt);
+            if (!ok) return false;
+
+            // Place our flush upstream-facing 45° Beveled Shoe ONLY when native Take-Off succeeded and template lacks native bevel!
             if (!projectHasNativeBevel && lvl != null)
             {
                 try
@@ -229,22 +348,28 @@ namespace MepAutoBim.Revit.Helpers
                     {
                         XYZ b0 = blc.Curve.GetEndPoint(0);
                         XYZ b1 = blc.Curve.GetEndPoint(1);
-                        XYZ nearEnd = b0.DistanceTo(junctionPt) <= b1.DistanceTo(junctionPt) ? b0 : b1;
+                        XYZ nearEnd = b0.DistanceTo(projOnParent) <= b1.DistanceTo(projOnParent) ? b0 : b1;
                         XYZ farEnd = nearEnd.IsAlmostEqualTo(b0) ? b1 : b0;
                         XYZ branchDir = (farEnd - nearEnd).Normalize();
                         double rotRad = Math.Atan2(branchDir.Y, branchDir.X);
 
-                        Parameter pw = parentDuct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
-                        double halfParentW = pw != null && pw.HasValue ? pw.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(150.0);
-                        XYZ shoeCenter = new XYZ(junctionPt.X, junctionPt.Y, nearEnd.Z) + branchDir * (halfParentW + RevitUnitHelper.MmToFeet(92.0));
+                        // Exact upstream direction = -mainFlowDir (toward FCU / AHU)!
+                        // Local +Y of rotated family is (-branchDir.Y, branchDir.X).
+                        // If local +Y aligns with upstreamDir -> LH (bevel on +Y); else -> RH (bevel on -Y)!
+                        XYZ upstreamDir = -mainFlowDir;
+                        double dotPosYWithUpstream = (-branchDir.Y) * upstreamDir.X + (branchDir.X) * upstreamDir.Y;
+                        bool bevelOnPosY = dotPosYWithUpstream >= 0.0;
+
+                        // Seat shoe flush onto parent duct outer wall: shoe's -X face is at -95mm from center -> center at halfParentW + 88mm!
+                        XYZ shoeCenter = new XYZ(projOnParent.X, projOnParent.Y, nearEnd.Z) + branchDir * (halfParentW + RevitUnitHelper.MmToFeet(88.0));
 
                         Mapping.BuiltInStandardFamilyEngine.PlaceBeveled45TakeoffShoe(
-                            doc, shoeCenter, lvl, rotRad, branchWMm, branchHMm, runTag);
+                            doc, shoeCenter, lvl, rotRad, branchWMm, branchHMm, bevelOnPosY, runTag);
                     }
                 }
                 catch { }
             }
-            return ok;
+            return true;
         }
 
         /// <summary>

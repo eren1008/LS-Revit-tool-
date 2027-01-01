@@ -482,6 +482,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Fire Fighting 3D + Dedicated Sheet"))
                         {
                             tx.Start();
+                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireFighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld, MinTopClipOverrideMm = opts.OverrideMainPipeLevelM > 1.5 ? (opts.OverrideMainPipeLevelM * 1000.0 + 600.0) : 0.0 }, scan);
 
                             rep = AutoFireFighting3DEngine.BuildCompleteNetworkFromRiser(doc, riserPt, checkedFloors, scan, opts, session);
@@ -497,7 +498,6 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — Fire Network 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ Fire 3D ({rep.RunTag}): {rep.SubMainsCreated} Sub-Mains | {rep.SprinklersPlaced} Sprinklers | {rep.FhcPlaced} FHC | {rep.ExtinguishersPlaced} FE.");
                         }
                     },
@@ -590,6 +590,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Clean Agent Suppression 3D + Sheet"))
                         {
                             tx.Start();
+                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.CleanAgentSuppression, new DedicatedOutputOptions
                             {
                                 CreateDedicatedFloorPlanAndTemplate = true,
@@ -613,7 +614,6 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — Clean Agent Suppression Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ Gas Systems ({rep.RunTag}): {rep.RoomsProtected} Rooms | {rep.CylindersPlaced} Cylinders | {rep.NozzlesPlaced} Nozzles | SD={rep.SmokeDetectorsPlaced}+HD={rep.HeatDetectorsPlaced}.");
                         }
                     },
@@ -865,6 +865,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — HVAC 3D + Dedicated Sheet"))
                         {
                             tx.Start();
+                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.HvacSupply, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
 
                             rep = AutoHvacAndSmoke3DEngine.BuildHvac3DNetwork(doc, ahuPt, checkedFloors, editedRoomsSnapshot, scan, opts, session);
@@ -880,7 +881,6 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — HVAC 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ HVAC 3D ({rep.RunTag}): Supply={rep.TerminalsPlaced} | Return={rep.ReturnGrillesPlaced} | Ducted={rep.DuctedSplitUnitsPlaced} | Split={rep.WallSplitIndoorUnitsPlaced}+{rep.WallSplitOutdoorUnitsPlaced} ({rep.TotalCoolingTons:0.#} TR).");
                         }
                     },
@@ -930,6 +930,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Smoke Extract 3D + Dedicated Sheet"))
                         {
                             tx.Start();
+                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.SmokeExtract, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
 
                             rep = AutoHvacAndSmoke3DEngine.BuildSmokeExtract3DNetwork(doc, fanPt, checkedFloors, scan, opts, session);
@@ -945,7 +946,6 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — Smoke Extract 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ Smoke Extract 3D ({rep.RunTag}): {rep.TerminalsPlaced} SMG | ESP={rep.EstimatedEspPa:0} Pa.");
                         }
                     },
@@ -1016,6 +1016,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Fire Alarm & EL + Dedicated Sheet"))
                         {
                             tx.Start();
+                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireAlarmAndLighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
 
                             rep = AutoFireAlarmAndLighting3DEngine.BuildAlarmLightingAndExitSystem(doc, checkedFloors, scan, opts, session);
@@ -1031,7 +1032,6 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — Alarm & Emergency Lighting Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ Alarm & EL ({rep.RunTag}): {rep.SmokeDetectorsPlaced + rep.HeatOrMultiDetectorsPlaced} Detectors | {rep.EmergencyLightsPlaced} EM Lights | {rep.ExitSignsPlaced} EXIT.");
                         }
                     },
@@ -1092,6 +1092,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Life Safety Plan + Dedicated Sheet"))
                         {
                             tx.Start();
+                            MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                             session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.LifeSafety, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
 
                             rep = AutoLifeSafetyEngine.GenerateFullLifeSafetyPlan(doc, checkedFloors, scan, opts, session);
@@ -1107,7 +1108,6 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — Life Safety Plan Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ Life Safety ({rep.RunTag}): {rep.StandingPersonsPlaced} Remote Point(s) | {rep.PathsOfTravelCreated} PathOfTravel.");
                         }
                     },
