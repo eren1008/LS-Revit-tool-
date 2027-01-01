@@ -66,6 +66,7 @@ namespace MepAutoBim.Revit.Engines
         public SupplyDiffuserKind DiffuserKind { get; set; } = SupplyDiffuserKind.LinearSlotWithPlenum;
         public LinearSlotSizeOption SlotSizeOption { get; set; } = LinearSlotSizeOption.AutoByCfm;
         public double MaxTrPerDuctedSplitUnit { get; set; } = 10.0;   // أقصى طن لماكينة الدكتد الواحدة (للغرف الكبيرة يقسمها تلقائياً!)
+        public double MaxTrPerWallSplitUnit { get; set; } = 3.0;      // أقصى طن لوحدة الاسبليت الجداري العادي (3 طن قياسي)
         public double MaxFlexLengthM { get; set; } = 1.5;             // أقصى طول فليكسيبل مسموح (1.5 م قياسي — ماكس 1.8 م)
 
         public bool UseThreeLevelTreeDistribution { get; set; } = true;
@@ -2715,6 +2716,7 @@ namespace MepAutoBim.Revit.Engines
                 var ahuSupTerms = new List<PlacedAirTerminalNode>();
                 var ahuRetTerms = new List<PlacedAirTerminalNode>();
                 var ahuLowRetNodes = new List<(MepPt2D WallPtMm, MepPt2D InwardDir, double Cfm, double LowZMm, string RoomName, Element GrilleEl)>();
+                var placedOduPtsMm = new List<MepPt2D>();
 
                 double bMinX = double.MaxValue, bMinY = double.MaxValue, bMaxX = double.MinValue, bMaxY = double.MinValue;
                 foreach (var r0 in levelRooms)
@@ -2944,11 +2946,12 @@ namespace MepAutoBim.Revit.Engines
                                 $"Wall Split IDU {trEach:0.#} TR ({u + 1}/{uCount}) | {rm.RoomName}", report.RunTag) != null)
                                 report.WallSplitIndoorUnitsPlaced++;
 
-                            var oduPtMm = PickNearestExteriorOduPoint(iduPtMm, bMinX, bMinY, bMaxX, bMaxY, u);
+                            MepPt2D oduPtMm = PickNearestExteriorOduPoint(iduPtMm, bMinX, bMinY, bMaxX, bMaxY, placedOduPtsMm, out double oduRot);
+                            placedOduPtsMm.Add(oduPtMm);
                             if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
                                 doc, floorView, StandardMepFamilyKind.WallSplitOutdoorUnit, "",
                                 new XYZ(RevitUnitHelper.MmToFeet(oduPtMm.X), RevitUnitHelper.MmToFeet(oduPtMm.Y), RevitUnitHelper.MmToFeet(floorZMm + 250.0)),
-                                lvl, 0.0, $"ODU-{fp.LevelName}-{report.WallSplitOutdoorUnitsPlaced + 1:00}",
+                                lvl, oduRot, $"ODU-{fp.LevelName}-{report.WallSplitOutdoorUnitsPlaced + 1:00}",
                                 $"Wall Split ODU {trEach:0.#} TR | {rm.RoomName}", report.RunTag) != null)
                                 report.WallSplitOutdoorUnitsPlaced++;
                         }
