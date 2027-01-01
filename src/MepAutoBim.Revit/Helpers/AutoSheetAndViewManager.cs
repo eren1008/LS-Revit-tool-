@@ -27,6 +27,7 @@ namespace MepAutoBim.Revit.Helpers
         public bool OpenEditablePlanFirst { get; set; } = true;
         public bool DeletePreviousRunsOfSameSystem { get; set; } = false;
         public double FallbackCeilingHeightMm { get; set; } = 3200.0;
+        public double MinTopClipOverrideMm { get; set; } = 0.0;
     }
 
     public class DedicatedFloorOutput
@@ -308,7 +309,7 @@ namespace MepAutoBim.Revit.Helpers
                 existingViewNames.Add(viewName);
 
                 // ب) ضبط الـ Overhead View Range والـ View Template المستقل للنظام
-                double floorTopClipMm = ComputeOptimalTopClipMm(fp, allLevelsAsc, scan, opts.FallbackCeilingHeightMm);
+                double floorTopClipMm = Math.Max(opts.MinTopClipOverrideMm, ComputeOptimalTopClipMm(fp, allLevelsAsc, scan, opts.FallbackCeilingHeightMm));
                 ApplyCompleteMepViewSettings(doc, dupView, kind, floorTopClipMm, systemFilters);
 
                 if (systemTemplate == null)

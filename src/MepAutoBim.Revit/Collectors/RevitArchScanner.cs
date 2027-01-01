@@ -320,6 +320,7 @@ namespace MepAutoBim.Revit.Collectors
                     OuterBoundary = polys[0],
                     AreaM2 = areaM2 > 0.1 ? areaM2 : polys[0].ComputeAreaM2(),
                     SuggestedAch = EngineeringCodeCore.GetSuggestedAch(act),
+                    SuggestedTr = EngineeringCodeCore.ComputeSuggestedCoolingTr(act, areaM2, 25.0),
                     SuggestedDetectorCode = EngineeringCodeCore.GetSuggestedDetectorCode(act),
                     OccupantLoadCount = EngineeringCodeCore.ComputeOccupantLoad(act, areaM2)
                 };

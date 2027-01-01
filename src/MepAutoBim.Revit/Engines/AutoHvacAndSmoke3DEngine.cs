@@ -18,8 +18,36 @@ namespace MepAutoBim.Revit.Engines
         RigidDuct = 2       // صاج صلب مباشر (Rigid Drop + Elbow/Tee)
     }
 
+    public enum HvacSystemArchitecture
+    {
+        CentralAhuDucted = 0,   // نظام مركزي (Air Handling Unit — صاج سبلاي + ريتيرن مركزي)
+        DuctedSplitPerRoom = 1  // نظام اسبليت دكتد (ماكينة مستقلة لكل غرفة بالـ TR أو ACH)
+    }
+
+    public enum HvacReturnMode
+    {
+        CeilingReturnDucted = 0,     // سيلينج ريتيرن متصل بشبكة صاج ريتيرن
+        LowReturnDucted = 1,         // لو ريتيرن (نازل للأرض 350 مم مع جريلة جانبية + صاج متصل)
+        FreeCeilingReturnNoDuct = 2, // جريلات ريتيرن في السقف بدون صاج (للـ Ducted Split / Plenum)
+        NoReturn = 3                 // سبلاي فقط بدون ريتيرن
+    }
+
+    public enum HvacLoadSizingMode
+    {
+        AutoTrByOccupancyPlus25Pct = 0, // تلقائي بالطن التبريدي حسب النشاط + 25% أمان (400 CFM/TR)
+        ManualTrFromTable = 1,          // يدوي بالطن التبريدي من عمود TR في الجدول (× 400 CFM)
+        ManualAchFromTable = 2          // بعدد مرات تغيير الهواء من عمود ACH في الجدول
+    }
+
     public class Hvac3DOptions
     {
+        public HvacSystemArchitecture SystemArchitecture { get; set; } = HvacSystemArchitecture.CentralAhuDucted;
+        public HvacReturnMode ReturnMode { get; set; } = HvacReturnMode.CeilingReturnDucted;
+        public HvacLoadSizingMode LoadSizingMode { get; set; } = HvacLoadSizingMode.AutoTrByOccupancyPlus25Pct;
+        public double CoolingSafetyPercent { get; set; } = 25.0; // معامل أمان التبريد 25% للـ Ducted Split
+        public double CfmPerTon { get; set; } = 400.0;           // 400 CFM لكل 1 طن تبريد
+        public double LowReturnMountingHeightMm { get; set; } = 350.0; // ارتفاع جريلة اللو ريتيرن فوق الأرض
+
         public bool UseThreeLevelTreeDistribution { get; set; } = true;
         public double SubMainSpacingM { get; set; } = 14.0;
         public double MaxMainVelocityMs { get; set; } = 6.5;
@@ -27,14 +55,13 @@ namespace MepAutoBim.Revit.Engines
         public double MaxDuctWidthMm { get; set; } = 1400.0;
         public double MaxDuctHeightMm { get; set; } = 400.0;
         public double MaxAspectRatio { get; set; } = 4.0;
-        public double DuctClearanceAboveCeilingMm { get; set; } = 680.0; // مسافة مريحة فوق السقف للفليكسيبل والـ Drops
+        public double DuctClearanceAboveCeilingMm { get; set; } = 680.0;
         public double TargetCfmPerDiffuser { get; set; } = 450.0;
         public double TargetCfmPerSmokeGrille { get; set; } = 1000.0;
         public bool AutoInsertFsdAtFireWalls { get; set; } = true;
 
-        // خيارات المستخدم الصريحة (v1.5.0):
-        public TerminalConnectionMode TerminalConnection { get; set; } = TerminalConnectionMode.FlexDuctSide; // فليكسيبل افتراضياً
-        public bool PlaceVolumeControlDamper { get; set; } = true;  // VCD مفعّل افتراضياً ويمكن إزالته بشكل مستقل
+        public TerminalConnectionMode TerminalConnection { get; set; } = TerminalConnectionMode.FlexDuctSide;
+        public bool PlaceVolumeControlDamper { get; set; } = true;
         public double EspSafetyPercent { get; set; } = 15.0;
     }
 
@@ -45,7 +72,10 @@ namespace MepAutoBim.Revit.Engines
         public int LevelsProcessed { get; set; }
         public int SubMainsCreated { get; set; }
         public int RoomsServed { get; set; }
+        public int DuctedSplitUnitsPlaced { get; set; }
+        public double TotalCoolingTons { get; set; }
         public int TerminalsPlaced { get; set; }
+        public int ReturnGrillesPlaced { get; set; }
         public int TerminalsConnected { get; set; }
         public int FlexDuctsCreated { get; set; }
         public double TotalCfm { get; set; }
@@ -63,10 +93,14 @@ namespace MepAutoBim.Revit.Engines
 
         public string ToSummaryString()
         {
+            string unitLine = DuctedSplitUnitsPlaced > 0
+                ? $"• ماكينات الاسبليت الدكتد (Ducted Split): {DuctedSplitUnitsPlaced} ماكينة  |  إجمالي التبريد: {TotalCoolingTons:0.0} TR\n"
+                : "";
             string msg =
                 $"النظام: {ModeLabel}  |  التشغيل: {RunTag}\n" +
                 $"• الأدوار: {LevelsProcessed}  |  الغرف: {RoomsServed}  |  الخطوط الفرعية (Sub-Mains): {SubMainsCreated}\n" +
-                $"• المخارج (Diffusers / Grilles): {TerminalsPlaced} (مربوطة فعلياً: {TerminalsConnected} | فليكسيبل: {FlexDuctsCreated})\n" +
+                unitLine +
+                $"• مخارج السبلاي: {TerminalsPlaced}  |  جريلات الريتيرن: {ReturnGrillesPlaced}  |  مربوطة فعلياً: {TerminalsConnected} (فليكسيبل: {FlexDuctsCreated})\n" +
                 $"• إجمالي التدفق: {TotalCfm:0} CFM  |  مقاطع الصاج (Duct.Create): {DuctsCreated}\n" +
                 $"• القطع الأصلية: كيعان={ElbowsCreated} | مساليب/Reducers={TransitionsCreated} | Tee/Take-Off={TeesOrTakeoffsCreated}\n" +
                 $"• الدامبرات والمعدات: VCD={VcdPlaced} | FSD (جدران الحريق)={FsdPlaced} | مراوح SEF={FansPlaced}\n" +
@@ -103,15 +137,26 @@ namespace MepAutoBim.Revit.Engines
             Document doc,
             XYZ ahuOrRiserPtFeet,
             IList<MepFloorPlanItem> selectedFloors,
-            IList<MepRoomModel> editedRoomsWithAch,
+            IList<MepRoomModel> editedRoomsFromGrid,
             ArchScanResult scan,
             Hvac3DOptions opts,
             DedicatedRunSession runSession = null)
         {
-            string connLbl = opts.TerminalConnection == TerminalConnectionMode.RigidDuct ? "Rigid Duct" : (opts.TerminalConnection == TerminalConnectionMode.FlexDuctBottom ? "Flex Duct (Bottom)" : "Flex Duct (Side)");
+            if (opts.SystemArchitecture == HvacSystemArchitecture.DuctedSplitPerRoom)
+                return BuildDuctedSplitPerRoomNetwork(doc, selectedFloors, editedRoomsFromGrid, scan, opts, runSession);
+
+            string connLbl = opts.TerminalConnection == TerminalConnectionMode.RigidDuct
+                ? "Rigid"
+                : (opts.TerminalConnection == TerminalConnectionMode.FlexDuctBottom ? "Flex Bottom" : "Flex Side");
+            string retLbl = opts.ReturnMode == HvacReturnMode.LowReturnDucted
+                ? "Low Return"
+                : (opts.ReturnMode == HvacReturnMode.CeilingReturnDucted
+                    ? "Ceiling Return"
+                    : (opts.ReturnMode == HvacReturnMode.FreeCeilingReturnNoDuct ? "Free Ceiling Return" : "Supply Only"));
+
             var report = new Hvac3DReport
             {
-                ModeLabel = $"HVAC 3D ({connLbl} | VCD={(opts.PlaceVolumeControlDamper ? "ON" : "OFF")})",
+                ModeLabel = $"Central AHU 3D ({connLbl} | {retLbl} | VCD={(opts.PlaceVolumeControlDamper ? "ON" : "OFF")})",
                 RunTag = runSession != null ? runSession.RunTag : "HV-DIRECT"
             };
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
@@ -125,22 +170,17 @@ namespace MepAutoBim.Revit.Engines
 
             var profile = FamilyMappingProfile.LoadOrDefault();
             DuctType ductType = ResolveDuctType(doc, profile.HvacDuctTypeName);
-            MechanicalSystemType sysType = ResolveMechSystemType(doc, profile.HvacSupplySystemName, MEPSystemClassification.SupplyAir, "supply", "fresh");
+            MechanicalSystemType supSysType = ResolveMechSystemType(doc, profile.HvacSupplySystemName, MEPSystemClassification.SupplyAir, "supply", "fresh");
+            MechanicalSystemType retSysType = ResolveMechSystemType(doc, profile.HvacReturnSystemName, MEPSystemClassification.ReturnAir, "return", "exhaust") ?? supSysType;
             FlexDuctType flexType = MepNetworkConnectivityHelper.ResolveRoundFlexDuctType(doc);
 
-            if (ductType == null || sysType == null)
+            if (ductType == null || supSysType == null)
             {
                 report.Notes.Add("لم يتم العثور على Rectangular DuctType أو Supply MechanicalSystemType في المشروع.");
                 return report;
             }
 
-            var achOverrides = new Dictionary<long, double>();
-            if (editedRoomsWithAch != null)
-            {
-                foreach (var er in editedRoomsWithAch)
-                    achOverrides[er.SourceElementId] = er.SuggestedAch;
-            }
-
+            var roomOverrides = BuildRoomOverrideLookup(editedRoomsFromGrid);
             double worstFloorEspPa = 0.0;
             var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
 
@@ -152,9 +192,12 @@ namespace MepAutoBim.Revit.Engines
 
                 ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
                 OrthogonalRouterHelper.EnsureFineDetailOnProjectViews(doc, floorView);
+
                 var levelRooms = scan.Rooms.Where(r0 => r0.LevelElementId == fp.LevelElementId).ToList();
+                var levelWalls = scan.Walls.Where(w0 => w0.LevelElementId == fp.LevelElementId).ToList();
+                var levelDoors = scan.Doors.Where(d0 => d0.LevelElementId == fp.LevelElementId).ToList();
                 var levelCols = scan.Columns.Select(c0 => c0.Footprint).ToList();
-                var fireWalls = scan.Walls.Where(w0 => w0.LevelElementId == fp.LevelElementId && w0.IsFireRated).ToList();
+                var fireWalls = levelWalls.Where(w0 => w0.IsFireRated).ToList();
                 var placedFsdPtsMm = new List<MepPt2D>();
 
                 double floorZMm = fp.ElevationM * 1000.0;
@@ -162,16 +205,18 @@ namespace MepAutoBim.Revit.Engines
                 double ductZMm = floorZMm + avgCeilH + opts.DuctClearanceAboveCeilingMm;
                 double ductZFt = RevitUnitHelper.MmToFeet(ductZMm);
 
-                var floorTerminals = new List<PlacedAirTerminalNode>();
+                var floorSupplyTerminals = new List<PlacedAirTerminalNode>();
+                var floorCeilingReturnTerminals = new List<PlacedAirTerminalNode>();
+                var floorLowReturnNodes = new List<(MepPt2D WallPtMm, MepPt2D InwardDir, double Cfm, double LowZMm, string RoomName, Element GrilleEl)>();
+
                 foreach (var rm in levelRooms)
                 {
-                    if (achOverrides.TryGetValue(rm.SourceElementId, out double customAch))
-                        rm.SuggestedAch = customAch;
+                    ApplyRoomOverrides(rm, roomOverrides);
+                    if (rm.Activity == RoomActivityKind.StairEnclosure) continue;
 
-                    if (rm.SuggestedAch <= 0.1 || rm.Activity == RoomActivityKind.StairEnclosure)
-                        continue;
+                    double roomCfm = ComputeRoomDesignCfm(rm, opts, out double roomTr);
+                    if (roomCfm < 35.0) continue;
 
-                    double roomCfm = Math.Max(50.0, rm.CalculatedCfm);
                     int targetCount = Math.Max(1, (int)Math.Ceiling(roomCfm / Math.Max(100.0, opts.TargetCfmPerDiffuser)));
                     double maxSpM = Math.Max(2.5, Math.Min(4.8, Math.Sqrt(rm.AreaM2 / targetCount)));
 
@@ -182,20 +227,22 @@ namespace MepAutoBim.Revit.Engines
 
                     report.RoomsServed++;
                     report.TotalCfm += roomCfm;
+                    report.TotalCoolingTons += roomTr;
 
+                    // 1) توزيع مخارج السبلاي للغرفة
                     foreach (var pt in grid.Points)
                     {
                         XYZ tPt = new XYZ(RevitUnitHelper.MmToFeet(pt.X), RevitUnitHelper.MmToFeet(pt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
                         Element termEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
                             doc, floorView, StandardMepFamilyKind.SupplyDiffuser, profile.SupplyDiffuserFamily,
                             tPt, lvl, 0.0, $"SCD-{fp.LevelName}-{report.TerminalsPlaced + 1:000}",
-                            $"{rm.RoomName} | ACH={rm.SuggestedAch:0.0} | {cfmEach:0} CFM",
+                            $"{rm.RoomName} | {roomTr:0.#}TR | {cfmEach:0} CFM",
                             report.RunTag, flowCfm: cfmEach);
                         if (termEl != null)
                         {
                             report.TerminalsPlaced++;
                             Connector dConn = MepNetworkConnectivityHelper.GetPrimaryConnector(termEl, Domain.DomainHvac);
-                            floorTerminals.Add(new PlacedAirTerminalNode
+                            floorSupplyTerminals.Add(new PlacedAirTerminalNode
                             {
                                 PtMm = pt,
                                 CeilZMm = ceilZMm,
@@ -207,15 +254,144 @@ namespace MepAutoBim.Revit.Engines
                             });
                         }
                     }
+
+                    // 2) توزيع مخارج الريتيرن للغرفة بنفس كمية الـ CFM (سيلينج ريتيرن أو لو ريتيرن نازل للأرض!)
+                    if (opts.ReturnMode == HvacReturnMode.CeilingReturnDucted || opts.ReturnMode == HvacReturnMode.FreeCeilingReturnNoDuct)
+                    {
+                        int retCnt = Math.Max(1, (int)Math.Ceiling(roomCfm / Math.Max(200.0, opts.TargetCfmPerDiffuser * 1.25)));
+                        double retCfmEach = roomCfm / retCnt;
+                        var retPts = ComputeStaggeredCeilingReturnPoints(rm, grid.Points, retCnt);
+
+                        foreach (var rpt in retPts)
+                        {
+                            XYZ rXyz = new XYZ(RevitUnitHelper.MmToFeet(rpt.X), RevitUnitHelper.MmToFeet(rpt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
+                            Element rEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                                doc, floorView, StandardMepFamilyKind.ReturnGrille, profile.ReturnGrilleFamily,
+                                rXyz, lvl, 0.0, $"RCD-{fp.LevelName}-{report.ReturnGrillesPlaced + 1:000}",
+                                $"Ceiling Return | {rm.RoomName} | {retCfmEach:0} CFM",
+                                report.RunTag, flowCfm: retCfmEach);
+                            if (rEl != null)
+                            {
+                                report.ReturnGrillesPlaced++;
+                                Connector rConn = MepNetworkConnectivityHelper.GetPrimaryConnector(rEl, Domain.DomainHvac);
+                                floorCeilingReturnTerminals.Add(new PlacedAirTerminalNode
+                                {
+                                    PtMm = rpt,
+                                    CeilZMm = ceilZMm,
+                                    Cfm = retCfmEach,
+                                    RoomTag = rm.RoomName,
+                                    Element = rEl,
+                                    DuctConnector = rConn,
+                                    TopConnectXyz = rConn != null ? rConn.Origin : (rXyz + new XYZ(0, 0, RevitUnitHelper.MmToFeet(150.0)))
+                                });
+                            }
+                        }
+                    }
+                    else if (opts.ReturnMode == HvacReturnMode.LowReturnDucted)
+                    {
+                        // لو ريتيرن: وضع جريلة ريتيرن جانبية قريبة من الأرض (350 مم) على جدار الغرفة مع تجنّب الأبواب!
+                        if (TryPickLowReturnWallPoint(rm, levelWalls, levelDoors, out MepPt2D wallPtMm, out MepPt2D inwardDir, out double grilleRotRad))
+                        {
+                            double lowZMm = floorZMm + opts.LowReturnMountingHeightMm;
+                            XYZ lowXyz = new XYZ(RevitUnitHelper.MmToFeet(wallPtMm.X), RevitUnitHelper.MmToFeet(wallPtMm.Y), RevitUnitHelper.MmToFeet(lowZMm));
+                            Element lrgEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                                doc, floorView, StandardMepFamilyKind.LowReturnGrille, profile.LowReturnGrilleFamily,
+                                lowXyz, lvl, grilleRotRad, $"LRG-{fp.LevelName}-{report.ReturnGrillesPlaced + 1:000}",
+                                $"Low Return @ {opts.LowReturnMountingHeightMm:0}mm | {rm.RoomName} | {roomCfm:0} CFM",
+                                report.RunTag, flowCfm: roomCfm);
+                            if (lrgEl != null)
+                            {
+                                report.ReturnGrillesPlaced++;
+                                floorLowReturnNodes.Add((wallPtMm, inwardDir, roomCfm, lowZMm, rm.RoomName, lrgEl));
+                            }
+                        }
+                    }
                 }
 
-                if (floorTerminals.Count > 0)
+                // A) بناء شبكة صاج السبلاي المركزية
+                if (floorSupplyTerminals.Count > 0)
                 {
                     double floorEsp = BuildConnectedThreeLevelDuctTree(
-                        doc, floorView, lvl, ductType, sysType.Id, flexType,
-                        ahuOrRiserPtFeet, ductZFt, floorTerminals, fireWalls, placedFsdPtsMm,
+                        doc, floorView, lvl, ductType, supSysType.Id, flexType,
+                        ahuOrRiserPtFeet, ductZFt, floorSupplyTerminals, fireWalls, placedFsdPtsMm,
                         profile, opts, isSmoke: false, fp.LevelName, report);
                     if (floorEsp > worstFloorEspPa) worstFloorEspPa = floorEsp;
+                }
+
+                // B) بناء شبكة صاج الريتيرن المركزية (سيلينج ريتيرن أو لو ريتيرن نازل للأرض!) بإزاحة نظيفة عن صاج السبلاي لمنع أي تعارض!
+                XYZ retAnchorPtFt = ahuOrRiserPtFeet + new XYZ(0.0, RevitUnitHelper.MmToFeet(950.0), 0.0);
+                double retDuctZFt = ductZFt + RevitUnitHelper.MmToFeet(220.0);
+
+                if (opts.ReturnMode == HvacReturnMode.CeilingReturnDucted && floorCeilingReturnTerminals.Count > 0 && retSysType != null)
+                {
+                    BuildConnectedThreeLevelDuctTree(
+                        doc, floorView, lvl, ductType, retSysType.Id, flexType,
+                        retAnchorPtFt, retDuctZFt, floorCeilingReturnTerminals, fireWalls, placedFsdPtsMm,
+                        profile, opts, isSmoke: false, fp.LevelName + "-RET", report);
+                }
+                else if (opts.ReturnMode == HvacReturnMode.LowReturnDucted && floorLowReturnNodes.Count > 0 && retSysType != null)
+                {
+                    // لكل غرفة لو ريتيرن: بناء Drop صاج رأسي ينزل من منسوب سقف الريتيرن حتى جريلة اللو ريتيرن عند الأرض (350 مم)
+                    // ثم ربط أعلى كل Drop بشبكة الريتيرن العلوية الراجعة للـ AHU!
+                    var lowRetTopNodes = new List<PlacedAirTerminalNode>();
+                    foreach (var lr in floorLowReturnNodes)
+                    {
+                        EngineeringCodeCore.SizeRectangularDuct(
+                            Math.Max(100.0, lr.Cfm), opts.MaxMainVelocityMs * 0.65, 500.0, 250.0, 3.0,
+                            out double dW, out double dH, out _, out _);
+                        double dropW = Math.Min(450.0, Math.Max(200.0, dW));
+                        double dropH = Math.Min(250.0, Math.Max(150.0, dH));
+
+                        // إزاحة الدروب الرأسي 160 مم داخل الغرفة محاذياً للجدار
+                        double dropXMm = lr.WallPtMm.X + lr.InwardDir.X * 160.0;
+                        double dropYMm = lr.WallPtMm.Y + lr.InwardDir.Y * 160.0;
+                        XYZ dropTop = new XYZ(RevitUnitHelper.MmToFeet(dropXMm), RevitUnitHelper.MmToFeet(dropYMm), retDuctZFt - RevitUnitHelper.MmToFeet(140.0));
+                        XYZ dropBot = new XYZ(RevitUnitHelper.MmToFeet(dropXMm), RevitUnitHelper.MmToFeet(dropYMm), RevitUnitHelper.MmToFeet(lr.LowZMm));
+
+                        Duct vDrop = CreateRectDuctSafe(doc, retSysType.Id, ductType.Id, lvl.Id, dropTop, dropBot, dropW, dropH, report.RunTag, $"Low Return Drop {dropW:0}x{dropH:0}");
+                        if (vDrop != null)
+                        {
+                            report.DuctsCreated++;
+                            Connector lrgConn = MepNetworkConnectivityHelper.GetPrimaryConnector(lr.GrilleEl, Domain.DomainHvac);
+                            if (lrgConn != null)
+                            {
+                                doc.Regenerate();
+                                if (MepNetworkConnectivityHelper.ConnectCurveToElementConnector(doc, vDrop, lrgConn))
+                                    report.TerminalsConnected++;
+                            }
+
+                            lowRetTopNodes.Add(new PlacedAirTerminalNode
+                            {
+                                PtMm = new MepPt2D(dropXMm, dropYMm),
+                                CeilZMm = RevitUnitHelper.FeetToMm(retDuctZFt - RevitUnitHelper.MmToFeet(140.0)),
+                                Cfm = lr.Cfm,
+                                RoomTag = lr.RoomName,
+                                Element = vDrop,
+                                DuctConnector = MepNetworkConnectivityHelper.GetUnusedConnectorNearest(vDrop, dropTop),
+                                TopConnectXyz = dropTop
+                            });
+                        }
+                    }
+
+                    if (lowRetTopNodes.Count > 0)
+                    {
+                        var lowRetOpts = new Hvac3DOptions
+                        {
+                            UseThreeLevelTreeDistribution = opts.UseThreeLevelTreeDistribution,
+                            SubMainSpacingM = opts.SubMainSpacingM,
+                            MaxMainVelocityMs = opts.MaxMainVelocityMs,
+                            MaxDuctWidthMm = opts.MaxDuctWidthMm,
+                            MaxDuctHeightMm = opts.MaxDuctHeightMm,
+                            MaxAspectRatio = opts.MaxAspectRatio,
+                            AutoInsertFsdAtFireWalls = opts.AutoInsertFsdAtFireWalls,
+                            PlaceVolumeControlDamper = opts.PlaceVolumeControlDamper,
+                            TerminalConnection = TerminalConnectionMode.RigidDuct
+                        };
+                        BuildConnectedThreeLevelDuctTree(
+                            doc, floorView, lvl, ductType, retSysType.Id, flexType,
+                            retAnchorPtFt, retDuctZFt, lowRetTopNodes, fireWalls, placedFsdPtsMm,
+                            profile, lowRetOpts, isSmoke: false, fp.LevelName + "-LRET", report);
+                    }
                 }
 
                 if (runSession != null && runSession.ByLevelId.TryGetValue(fp.LevelElementId, out DedicatedFloorOutput outSh) && !string.IsNullOrEmpty(outSh.SheetNumber))
@@ -224,6 +400,558 @@ namespace MepAutoBim.Revit.Engines
 
             report.EstimatedEspPa = worstFloorEspPa;
             return report;
+        }
+
+        /// <summary>
+        /// محرك نظام الاسبليت الدكتد المستقل لكل غرفة (Ducted Split Unit per Room — v2.3.0):
+        /// • يحسب الطن التبريدي (TR) + 25% أمان حسب نشاط الغرفة (أو TR يدوي أو ACH) ← CFM (400 CFM/TR)
+        /// • يضع ماكينة اسبليت دكتد (Ducted Split FCU) داخل سقف كل غرفة بالاسم والمقاس
+        /// • يخرج صاج سبلاي مستقيم من بق الماكينة على طول الغرفة + VCD + مساليب + فليكسيبل من الجنب/البطن للديفيوزرات
+        /// • يضع جريلات الريتيرن للغرفة: إما حرة في السقف بدون صاج (Free Return)، أو متصلة بصاج ريتيرن بظهر الماكينة، أو لو ريتيرن نازل للأرض!
+        /// </summary>
+        public static Hvac3DReport BuildDuctedSplitPerRoomNetwork(
+            Document doc,
+            IList<MepFloorPlanItem> selectedFloors,
+            IList<MepRoomModel> editedRoomsFromGrid,
+            ArchScanResult scan,
+            Hvac3DOptions opts,
+            DedicatedRunSession runSession = null)
+        {
+            string retLbl = opts.ReturnMode == HvacReturnMode.FreeCeilingReturnNoDuct
+                ? "Free Ceiling Return"
+                : (opts.ReturnMode == HvacReturnMode.LowReturnDucted
+                    ? "Low Return"
+                    : (opts.ReturnMode == HvacReturnMode.CeilingReturnDucted ? "Ducted Return" : "Supply Only"));
+
+            var report = new Hvac3DReport
+            {
+                ModeLabel = $"Ducted Split per Room ({retLbl} | VCD={(opts.PlaceVolumeControlDamper ? "ON" : "OFF")})",
+                RunTag = runSession != null ? runSession.RunTag : "HV-DS"
+            };
+
+            if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
+            {
+                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                return report;
+            }
+
+            if (scan == null)
+                scan = RevitArchScanner.ScanSelectedLevels(doc, selectedFloors);
+
+            var profile = FamilyMappingProfile.LoadOrDefault();
+            DuctType ductType = ResolveDuctType(doc, profile.HvacDuctTypeName);
+            MechanicalSystemType supSysType = ResolveMechSystemType(doc, profile.HvacSupplySystemName, MEPSystemClassification.SupplyAir, "supply", "fresh");
+            MechanicalSystemType retSysType = ResolveMechSystemType(doc, profile.HvacReturnSystemName, MEPSystemClassification.ReturnAir, "return", "exhaust") ?? supSysType;
+            FlexDuctType flexType = MepNetworkConnectivityHelper.ResolveRoundFlexDuctType(doc);
+
+            if (ductType == null || supSysType == null)
+            {
+                report.Notes.Add("لم يتم العثور على Rectangular DuctType أو Supply MechanicalSystemType في المشروع.");
+                return report;
+            }
+
+            MepNetworkConnectivityHelper.EnsureBeveledTakeoffIfAvailable(doc, ductType);
+            var roomOverrides = BuildRoomOverrideLookup(editedRoomsFromGrid);
+            var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();
+
+            foreach (var fp in orderedFloors)
+            {
+                Level lvl = doc.GetElement(RevitUnitHelper.MakeId(fp.LevelElementId)) as Level;
+                if (lvl == null) continue;
+                report.LevelsProcessed++;
+
+                ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
+                OrthogonalRouterHelper.EnsureFineDetailOnProjectViews(doc, floorView);
+
+                var levelRooms = scan.Rooms.Where(r0 => r0.LevelElementId == fp.LevelElementId).ToList();
+                var levelWalls = scan.Walls.Where(w0 => w0.LevelElementId == fp.LevelElementId).ToList();
+                var levelDoors = scan.Doors.Where(d0 => d0.LevelElementId == fp.LevelElementId).ToList();
+                var levelCols = scan.Columns.Select(c0 => c0.Footprint).ToList();
+                double floorZMm = fp.ElevationM * 1000.0;
+
+                foreach (var rm in levelRooms)
+                {
+                    ApplyRoomOverrides(rm, roomOverrides);
+                    if (rm.Activity == RoomActivityKind.StairEnclosure || rm.Activity == RoomActivityKind.Toilet || rm.Activity == RoomActivityKind.Parking)
+                        continue;
+
+                    double roomCfm = ComputeRoomDesignCfm(rm, opts, out double roomTr);
+                    if (roomCfm < 120.0 || rm.OuterBoundary == null || !rm.OuterBoundary.IsValid) continue;
+
+                    rm.OuterBoundary.GetBounds(out double minX, out double minY, out double maxX, out double maxY);
+                    double lenX = Math.Max(1000.0, maxX - minX);
+                    double lenY = Math.Max(1000.0, maxY - minY);
+                    bool runAlongX = lenX >= lenY;
+
+                    double ceilZMm = rm.LevelElevationMm + rm.CeilingHeightMm;
+                    double unitZMm = ceilZMm + Math.Max(580.0, opts.DuctClearanceAboveCeilingMm);
+                    double unitZFt = RevitUnitHelper.MmToFeet(unitZMm);
+
+                    report.RoomsServed++;
+                    report.TotalCfm += roomCfm;
+                    report.TotalCoolingTons += roomTr;
+
+                    // 1) وضع ماكينة الاسبليت الدكتد (Ducted Split Unit) داخل الغرفة على طرف المحور الطويل للغرفة
+                    double midX = (minX + maxX) * 0.5;
+                    double midY = (minY + maxY) * 0.5;
+                    double unitXMm = runAlongX ? (minX + Math.Min(1100.0, lenX * 0.18)) : midX;
+                    double unitYMm = runAlongX ? midY : (minY + Math.Min(1100.0, lenY * 0.18));
+                    double unitRot = runAlongX ? 0.0 : (Math.PI * 0.5);
+
+                    XYZ unitPt = new XYZ(RevitUnitHelper.MmToFeet(unitXMm), RevitUnitHelper.MmToFeet(unitYMm), unitZFt);
+                    Element fcuEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                        doc, floorView, StandardMepFamilyKind.DuctedSplitUnit, profile.DuctedSplitUnitFamily,
+                        unitPt, lvl, unitRot, $"DS-{fp.LevelName}-{report.DuctedSplitUnitsPlaced + 1:00}",
+                        $"Ducted Split | {rm.RoomName} ({rm.Activity}) | {roomTr:0.#} TR | {roomCfm:0} CFM",
+                        report.RunTag, draw2DSymbol: false);
+                    if (fcuEl != null) report.DuctedSplitUnitsPlaced++;
+
+                    // 2) توزيع مخارج السبلاي داخل الغرفة حسب الـ CFM المحسوب
+                    int targetDiffs = Math.Max(1, (int)Math.Ceiling(roomCfm / Math.Max(150.0, opts.TargetCfmPerDiffuser)));
+                    double spM = Math.Max(2.2, Math.Min(4.5, Math.Sqrt(rm.AreaM2 / targetDiffs)));
+                    var supGrid = EngineeringCodeCore.ComputeUniformAlignedGrid(rm.OuterBoundary, spM, spM, levelCols, 300.0);
+                    int actualDiffs = Math.Max(1, supGrid.Points.Count);
+                    double cfmEach = roomCfm / actualDiffs;
+
+                    var roomSupNodes = new List<PlacedAirTerminalNode>();
+                    foreach (var pt in supGrid.Points)
+                    {
+                        XYZ tPt = new XYZ(RevitUnitHelper.MmToFeet(pt.X), RevitUnitHelper.MmToFeet(pt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
+                        Element termEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                            doc, floorView, StandardMepFamilyKind.SupplyDiffuser, profile.SupplyDiffuserFamily,
+                            tPt, lvl, 0.0, $"SCD-{fp.LevelName}-{report.TerminalsPlaced + 1:000}",
+                            $"DS Supply | {rm.RoomName} | {roomTr:0.#}TR | {cfmEach:0} CFM",
+                            report.RunTag, flowCfm: cfmEach);
+                        if (termEl != null)
+                        {
+                            report.TerminalsPlaced++;
+                            Connector dConn = MepNetworkConnectivityHelper.GetPrimaryConnector(termEl, Domain.DomainHvac);
+                            roomSupNodes.Add(new PlacedAirTerminalNode
+                            {
+                                PtMm = pt,
+                                CeilZMm = ceilZMm,
+                                Cfm = cfmEach,
+                                RoomTag = rm.RoomName,
+                                Element = termEl,
+                                DuctConnector = dConn,
+                                TopConnectXyz = dConn != null ? dConn.Origin : (tPt + new XYZ(0, 0, RevitUnitHelper.MmToFeet(150.0)))
+                            });
+                        }
+                    }
+
+                    // 3) إخراج صاج السبلاي مباشرةً من بق الماكينة على طول الغرفة + VCD + مساليب + فليكسيبل من الجنب/البطن لجميع الديفيوزرات!
+                    if (roomSupNodes.Count > 0)
+                    {
+                        BuildDuctedSplitSupplyTrunkForRoom(
+                            doc, lvl, ductType.Id, supSysType.Id, flexType,
+                            fcuEl, unitXMm, unitYMm, unitZFt, runAlongX, roomSupNodes,
+                            profile, opts, fp.LevelName, report.RunTag, report);
+                    }
+
+                    // 4) توزيع الريتيرن للماكينة الدكتد (حر في السقف بدون صاج / صاج ريتيرن بظهر الماكينة / لو ريتيرن نازل للأرض!)
+                    if (opts.ReturnMode == HvacReturnMode.FreeCeilingReturnNoDuct || opts.ReturnMode == HvacReturnMode.CeilingReturnDucted)
+                    {
+                        int retCnt = Math.Max(1, (int)Math.Ceiling(roomCfm / Math.Max(250.0, opts.TargetCfmPerDiffuser * 1.4)));
+                        double retCfmEach = roomCfm / retCnt;
+                        var retPts = ComputeStaggeredCeilingReturnPoints(rm, supGrid.Points, retCnt);
+                        var roomRetNodes = new List<PlacedAirTerminalNode>();
+
+                        foreach (var rpt in retPts)
+                        {
+                            XYZ rXyz = new XYZ(RevitUnitHelper.MmToFeet(rpt.X), RevitUnitHelper.MmToFeet(rpt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
+                            Element rEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                                doc, floorView, StandardMepFamilyKind.ReturnGrille, profile.ReturnGrilleFamily,
+                                rXyz, lvl, 0.0, $"RCD-{fp.LevelName}-{report.ReturnGrillesPlaced + 1:000}",
+                                $"DS Return ({(opts.ReturnMode == HvacReturnMode.FreeCeilingReturnNoDuct ? "Free Ceiling" : "Ducted")}) | {rm.RoomName} | {retCfmEach:0} CFM",
+                                report.RunTag, flowCfm: retCfmEach);
+                            if (rEl != null)
+                            {
+                                report.ReturnGrillesPlaced++;
+                                Connector rConn = MepNetworkConnectivityHelper.GetPrimaryConnector(rEl, Domain.DomainHvac);
+                                roomRetNodes.Add(new PlacedAirTerminalNode
+                                {
+                                    PtMm = rpt,
+                                    CeilZMm = ceilZMm,
+                                    Cfm = retCfmEach,
+                                    RoomTag = rm.RoomName,
+                                    Element = rEl,
+                                    DuctConnector = rConn,
+                                    TopConnectXyz = rConn != null ? rConn.Origin : (rXyz + new XYZ(0, 0, RevitUnitHelper.MmToFeet(150.0)))
+                                });
+                            }
+                        }
+
+                        if (opts.ReturnMode == HvacReturnMode.CeilingReturnDucted && roomRetNodes.Count > 0 && retSysType != null)
+                        {
+                            BuildDuctedSplitReturnDuctForRoom(
+                                doc, lvl, ductType.Id, retSysType.Id, flexType,
+                                fcuEl, unitXMm, unitYMm, unitZFt, runAlongX, roomRetNodes,
+                                opts, report.RunTag, report);
+                        }
+                    }
+                    else if (opts.ReturnMode == HvacReturnMode.LowReturnDucted && retSysType != null)
+                    {
+                        if (TryPickLowReturnWallPoint(rm, levelWalls, levelDoors, out MepPt2D wallPtMm, out MepPt2D inwardDir, out double grilleRotRad))
+                        {
+                            double lowZMm = floorZMm + opts.LowReturnMountingHeightMm;
+                            XYZ lowXyz = new XYZ(RevitUnitHelper.MmToFeet(wallPtMm.X), RevitUnitHelper.MmToFeet(wallPtMm.Y), RevitUnitHelper.MmToFeet(lowZMm));
+                            Element lrgEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                                doc, floorView, StandardMepFamilyKind.LowReturnGrille, profile.LowReturnGrilleFamily,
+                                lowXyz, lvl, grilleRotRad, $"LRG-{fp.LevelName}-{report.ReturnGrillesPlaced + 1:000}",
+                                $"DS Low Return @ {opts.LowReturnMountingHeightMm:0}mm | {rm.RoomName} | {roomCfm:0} CFM",
+                                report.RunTag, flowCfm: roomCfm);
+                            if (lrgEl != null)
+                            {
+                                report.ReturnGrillesPlaced++;
+                                ConnectDuctedSplitRearToLowReturnGrille(
+                                    doc, lvl, ductType.Id, retSysType.Id,
+                                    fcuEl, unitXMm, unitYMm, unitZFt, runAlongX,
+                                    wallPtMm, inwardDir, lowZMm, roomCfm, lrgEl, report.RunTag, report);
+                            }
+                        }
+                    }
+                }
+
+                if (runSession != null && runSession.ByLevelId.TryGetValue(fp.LevelElementId, out DedicatedFloorOutput outSh) && !string.IsNullOrEmpty(outSh.SheetNumber))
+                    report.CreatedSheets.Add($"{outSh.SheetNumber} — {outSh.SheetName}");
+            }
+
+            report.EstimatedEspPa = 85.0; // نموذجية لماكينات الاسبليت الدكتد (Static Pressure 50-100 Pa)
+            return report;
+        }
+
+        private static void BuildDuctedSplitSupplyTrunkForRoom(
+            Document doc, Level lvl, ElementId ductTypeId, ElementId supSysId, FlexDuctType flexType,
+            Element fcuEl, double unitXMm, double unitYMm, double unitZFt, bool runAlongX,
+            List<PlacedAirTerminalNode> roomNodes, FamilyMappingProfile profile, Hvac3DOptions opts,
+            string levelName, string runTag, Hvac3DReport report)
+        {
+            // ترتيب الجريلات من الأقرب لبق الماكينة إلى الأبعد على المحور الطويل للغرفة
+            var ordered = runAlongX
+                ? roomNodes.OrderBy(n0 => n0.PtMm.X).ToList()
+                : roomNodes.OrderBy(n0 => n0.PtMm.Y).ToList();
+
+            double remCfm = ordered.Sum(n0 => n0.Cfm);
+            bool useFlex = (opts.TerminalConnection != TerminalConnectionMode.RigidDuct) && (flexType != null);
+            bool flexFromBottom = (opts.TerminalConnection == TerminalConnectionMode.FlexDuctBottom);
+
+            // بق السبلاي الأمامي للماكينة يبعد 480 مم من مركز الماكينة باتجاه المحور الطويل
+            double startCoordMm = (runAlongX ? unitXMm : unitYMm) + 480.0;
+            double axisFixedMm = runAlongX ? unitYMm : unitXMm;
+            double gapTransMm = 180.0;
+            double postPadMm = 240.0;
+            double deadEndPadMm = useFlex ? 320.0 : 0.0;
+
+            Duct prevDuct = null;
+            double prevW = 0.0, prevH = 0.0;
+            double curCoordMm = startCoordMm;
+
+            // البحث عن كونكتور السبلاي للماكينة لربط أول صاج به فعلياً (TAB!)
+            Connector fcuSupConn = MepNetworkConnectivityHelper.GetElementMepConnectors(fcuEl, Domain.DomainHvac)
+                .FirstOrDefault(c0 => c0.DuctSystemType == DuctSystemType.SupplyAir);
+
+            var attachments = new List<(Duct DuctSeg, PlacedAirTerminalNode Term, double W, double H)>();
+
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var term = ordered[i];
+                bool isLast = (i == ordered.Count - 1);
+                double termAlongMm = runAlongX ? term.PtMm.X : term.PtMm.Y;
+
+                EngineeringCodeCore.SizeRectangularDuct(
+                    Math.Max(100.0, remCfm), opts.MaxMainVelocityMs * 0.65, 650.0, Math.Min(250.0, opts.MaxDuctHeightMm), 3.0,
+                    out double bW, out double bH, out _, out _);
+
+                if (prevDuct != null)
+                {
+                    bH = Math.Min(bH, prevH);
+                    if (Math.Abs(bW - prevW) < 10.0 && Math.Abs(bH - prevH) < 10.0 && prevW >= 200.0)
+                        bW = prevW - 50.0;
+                }
+
+                double targetEndMm = isLast ? (termAlongMm + deadEndPadMm) : (termAlongMm + postPadMm);
+                if (targetEndMm < curCoordMm + 320.0) targetEndMm = curCoordMm + 380.0;
+
+                double segStartMm = curCoordMm;
+                if (prevDuct != null && (Math.Abs(bW - prevW) > 10.0 || Math.Abs(bH - prevH) > 10.0) && (targetEndMm - curCoordMm) > gapTransMm * 2.0)
+                    segStartMm = curCoordMm + gapTransMm;
+
+                XYZ p1 = runAlongX
+                    ? new XYZ(RevitUnitHelper.MmToFeet(segStartMm), RevitUnitHelper.MmToFeet(axisFixedMm), unitZFt)
+                    : new XYZ(RevitUnitHelper.MmToFeet(axisFixedMm), RevitUnitHelper.MmToFeet(segStartMm), unitZFt);
+                XYZ p2 = runAlongX
+                    ? new XYZ(RevitUnitHelper.MmToFeet(targetEndMm), RevitUnitHelper.MmToFeet(axisFixedMm), unitZFt)
+                    : new XYZ(RevitUnitHelper.MmToFeet(axisFixedMm), RevitUnitHelper.MmToFeet(targetEndMm), unitZFt);
+
+                Duct dSeg = CreateRectDuctSafe(doc, supSysId, ductTypeId, lvl.Id, p1, p2, bW, bH, runTag, $"DS Supply {bW:0}x{bH:0}");
+                if (dSeg != null)
+                {
+                    report.DuctsCreated++;
+                    doc.Regenerate();
+
+                    if (i == 0 && fcuSupConn != null)
+                    {
+                        MepNetworkConnectivityHelper.ConnectCurveToElementConnector(doc, dSeg, fcuSupConn);
+                    }
+                    else if (prevDuct != null)
+                    {
+                        XYZ midT = (p1 + (runAlongX
+                            ? new XYZ(RevitUnitHelper.MmToFeet(curCoordMm), RevitUnitHelper.MmToFeet(axisFixedMm), unitZFt)
+                            : new XYZ(RevitUnitHelper.MmToFeet(axisFixedMm), RevitUnitHelper.MmToFeet(curCoordMm), unitZFt))) * 0.5;
+                        if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevDuct, dSeg, midT))
+                            report.TransitionsCreated++;
+                    }
+
+                    attachments.Add((dSeg, term, bW, bH));
+                    prevDuct = dSeg;
+                    prevW = bW;
+                    prevH = bH;
+                    curCoordMm = targetEndMm;
+                }
+
+                remCfm = Math.Max(50.0, remCfm - term.Cfm);
+            }
+
+            doc.Regenerate();
+            foreach (var att in attachments)
+            {
+                if (useFlex)
+                {
+                    double flexDia = MepNetworkConnectivityHelper.ComputeRecommendedFlexDiameterMm(att.Term.Cfm, Math.Min(att.W, att.H));
+                    FlexDuct fd = MepNetworkConnectivityHelper.ConnectBranchToTerminalWithFlexDuct(
+                        doc, supSysId, flexType.Id, lvl.Id,
+                        att.DuctSeg, att.Term.Element, att.Term.TopConnectXyz, flexDia, runTag,
+                        takeOffFromBottom: flexFromBottom);
+                    if (fd != null)
+                    {
+                        report.FlexDuctsCreated++;
+                        report.TerminalsConnected++;
+                    }
+                }
+                else
+                {
+                    XYZ dropTop = new XYZ(att.Term.TopConnectXyz.X, att.Term.TopConnectXyz.Y, unitZFt - RevitUnitHelper.MmToFeet(att.H * 0.5 + 40.0));
+                    XYZ dropBot = att.Term.TopConnectXyz;
+                    if (dropTop.Z > dropBot.Z + RevitUnitHelper.MmToFeet(80.0))
+                    {
+                        Duct dropD = CreateRectDuctSafe(doc, supSysId, ductTypeId, lvl.Id, dropTop, dropBot, Math.Min(att.W, 250.0), Math.Min(att.H, 250.0), runTag, "DS Rigid Drop");
+                        if (dropD != null)
+                        {
+                            report.DuctsCreated++;
+                            doc.Regenerate();
+                            if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, att.DuctSeg, dropD, new XYZ(dropTop.X, dropTop.Y, unitZFt)))
+                                report.TeesOrTakeoffsCreated++;
+                            if (att.Term.DuctConnector != null && MepNetworkConnectivityHelper.ConnectCurveToElementConnector(doc, dropD, att.Term.DuctConnector))
+                                report.TerminalsConnected++;
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void BuildDuctedSplitReturnDuctForRoom(
+            Document doc, Level lvl, ElementId ductTypeId, ElementId retSysId, FlexDuctType flexType,
+            Element fcuEl, double unitXMm, double unitYMm, double unitZFt, bool runAlongX,
+            List<PlacedAirTerminalNode> retNodes, Hvac3DOptions opts, string runTag, Hvac3DReport report)
+        {
+            double totalCfm = retNodes.Sum(n0 => n0.Cfm);
+            EngineeringCodeCore.SizeRectangularDuct(
+                Math.Max(100.0, totalCfm), opts.MaxMainVelocityMs * 0.65, 550.0, 220.0, 3.0,
+                out double rW, out double rH, out _, out _);
+
+            double rearStartMm = (runAlongX ? unitXMm : unitYMm) - 480.0;
+            double axisFixedMm = runAlongX ? unitYMm : unitXMm;
+            double rearEndMm = rearStartMm - 550.0;
+
+            XYZ p1 = runAlongX
+                ? new XYZ(RevitUnitHelper.MmToFeet(rearStartMm), RevitUnitHelper.MmToFeet(axisFixedMm), unitZFt)
+                : new XYZ(RevitUnitHelper.MmToFeet(axisFixedMm), RevitUnitHelper.MmToFeet(rearStartMm), unitZFt);
+            XYZ p2 = runAlongX
+                ? new XYZ(RevitUnitHelper.MmToFeet(rearEndMm), RevitUnitHelper.MmToFeet(axisFixedMm), unitZFt)
+                : new XYZ(RevitUnitHelper.MmToFeet(axisFixedMm), RevitUnitHelper.MmToFeet(rearEndMm), unitZFt);
+
+            Duct retPlenum = CreateRectDuctSafe(doc, retSysId, ductTypeId, lvl.Id, p1, p2, rW, rH, runTag, $"DS Return Plenum {rW:0}x{rH:0}");
+            if (retPlenum == null) return;
+            report.DuctsCreated++;
+            doc.Regenerate();
+
+            Connector fcuRetConn = MepNetworkConnectivityHelper.GetElementMepConnectors(fcuEl, Domain.DomainHvac)
+                .FirstOrDefault(c0 => c0.DuctSystemType == DuctSystemType.ReturnAir);
+            if (fcuRetConn != null)
+                MepNetworkConnectivityHelper.ConnectCurveToElementConnector(doc, retPlenum, fcuRetConn);
+
+            if (flexType != null)
+            {
+                foreach (var rn in retNodes)
+                {
+                    double dia = MepNetworkConnectivityHelper.ComputeRecommendedFlexDiameterMm(rn.Cfm, Math.Min(rW, rH));
+                    FlexDuct fd = MepNetworkConnectivityHelper.ConnectBranchToTerminalWithFlexDuct(
+                        doc, retSysId, flexType.Id, lvl.Id, retPlenum, rn.Element, rn.TopConnectXyz, dia, runTag, takeOffFromBottom: true);
+                    if (fd != null)
+                    {
+                        report.FlexDuctsCreated++;
+                        report.TerminalsConnected++;
+                    }
+                }
+            }
+        }
+
+        private static void ConnectDuctedSplitRearToLowReturnGrille(
+            Document doc, Level lvl, ElementId ductTypeId, ElementId retSysId,
+            Element fcuEl, double unitXMm, double unitYMm, double unitZFt, bool runAlongX,
+            MepPt2D wallPtMm, MepPt2D inwardDir, double lowZMm, double roomCfm, Element lrgEl,
+            string runTag, Hvac3DReport report)
+        {
+            EngineeringCodeCore.SizeRectangularDuct(Math.Max(100.0, roomCfm), 4.0, 450.0, 220.0, 3.0, out double rW, out double rH, out _, out _);
+
+            double rearX = runAlongX ? (unitXMm - 480.0) : unitXMm;
+            double rearY = runAlongX ? unitYMm : (unitYMm - 480.0);
+            double dropX = wallPtMm.X + inwardDir.X * 160.0;
+            double dropY = wallPtMm.Y + inwardDir.Y * 160.0;
+
+            XYZ pStart = new XYZ(RevitUnitHelper.MmToFeet(rearX), RevitUnitHelper.MmToFeet(rearY), unitZFt);
+            XYZ pCorner = new XYZ(RevitUnitHelper.MmToFeet(dropX), RevitUnitHelper.MmToFeet(rearY), unitZFt);
+            XYZ pTopDrop = new XYZ(RevitUnitHelper.MmToFeet(dropX), RevitUnitHelper.MmToFeet(dropY), unitZFt);
+            XYZ pBotDrop = new XYZ(RevitUnitHelper.MmToFeet(dropX), RevitUnitHelper.MmToFeet(dropY), RevitUnitHelper.MmToFeet(lowZMm));
+
+            Duct d1 = CreateRectDuctSafe(doc, retSysId, ductTypeId, lvl.Id, pStart, pCorner, rW, rH, runTag, "DS Low-Ret Run X");
+            Duct d2 = CreateRectDuctSafe(doc, retSysId, ductTypeId, lvl.Id, pCorner, pTopDrop, rW, rH, runTag, "DS Low-Ret Run Y");
+            Duct dVert = CreateRectDuctSafe(doc, retSysId, ductTypeId, lvl.Id, pTopDrop, pBotDrop, rW, rH, runTag, "DS Low-Ret Vertical Drop");
+            if (d1 != null) report.DuctsCreated++;
+            if (d2 != null) report.DuctsCreated++;
+            if (dVert != null) report.DuctsCreated++;
+
+            doc.Regenerate();
+
+            Connector fcuRetConn = MepNetworkConnectivityHelper.GetElementMepConnectors(fcuEl, Domain.DomainHvac)
+                .FirstOrDefault(c0 => c0.DuctSystemType == DuctSystemType.ReturnAir);
+            Duct firstHorz = d1 ?? d2;
+            if (firstHorz != null && fcuRetConn != null)
+                MepNetworkConnectivityHelper.ConnectCurveToElementConnector(doc, firstHorz, fcuRetConn);
+
+            if (d1 != null && d2 != null && MepNetworkConnectivityHelper.TryConnectElbowAt(doc, d1, d2, pCorner))
+                report.ElbowsCreated++;
+
+            Duct lastHorz = d2 ?? d1;
+            if (lastHorz != null && dVert != null && MepNetworkConnectivityHelper.TryConnectElbowAt(doc, lastHorz, dVert, pTopDrop))
+                report.ElbowsCreated++;
+
+            Connector lrgConn = MepNetworkConnectivityHelper.GetPrimaryConnector(lrgEl, Domain.DomainHvac);
+            if (dVert != null && lrgConn != null && MepNetworkConnectivityHelper.ConnectCurveToElementConnector(doc, dVert, lrgConn))
+                report.TerminalsConnected++;
+        }
+
+        private static Dictionary<long, MepRoomModel> BuildRoomOverrideLookup(IList<MepRoomModel> edited)
+        {
+            var dict = new Dictionary<long, MepRoomModel>();
+            if (edited == null) return dict;
+            foreach (var r in edited) dict[r.SourceElementId] = r;
+            return dict;
+        }
+
+        private static void ApplyRoomOverrides(MepRoomModel rm, Dictionary<long, MepRoomModel> overrides)
+        {
+            if (rm == null || overrides == null) return;
+            if (overrides.TryGetValue(rm.SourceElementId, out MepRoomModel ov))
+            {
+                rm.Activity = ov.Activity;
+                rm.SuggestedAch = ov.SuggestedAch;
+                rm.SuggestedTr = ov.SuggestedTr;
+                rm.UseTrSizing = ov.UseTrSizing;
+            }
+        }
+
+        private static double ComputeRoomDesignCfm(MepRoomModel rm, Hvac3DOptions opts, out double outTr)
+        {
+            double cfmPerTon = Math.Max(300.0, opts.CfmPerTon);
+            if (opts.LoadSizingMode == HvacLoadSizingMode.AutoTrByOccupancyPlus25Pct)
+            {
+                outTr = EngineeringCodeCore.ComputeSuggestedCoolingTr(rm.Activity, rm.AreaM2, opts.CoolingSafetyPercent);
+                return outTr * cfmPerTon;
+            }
+            if (opts.LoadSizingMode == HvacLoadSizingMode.ManualTrFromTable)
+            {
+                outTr = Math.Max(0.0, rm.SuggestedTr);
+                return outTr * cfmPerTon;
+            }
+            // Manual ACH mode
+            double achCfm = (rm.AreaM2 * (rm.CeilingHeightMm / 1000.0) * Math.Max(0.0, rm.SuggestedAch) / 3600.0) * 2118.88;
+            outTr = achCfm / cfmPerTon;
+            return achCfm;
+        }
+
+        private static List<MepPt2D> ComputeStaggeredCeilingReturnPoints(MepRoomModel rm, List<MepPt2D> supplyPts, int retCount)
+        {
+            var pts = new List<MepPt2D>();
+            if (rm == null || rm.OuterBoundary == null || !rm.OuterBoundary.IsValid) return pts;
+
+            rm.OuterBoundary.GetBounds(out double x1, out double y1, out double x2, out double y2);
+            double w = x2 - x1, h = y2 - y1;
+            var ctr = rm.OuterBoundary.GetCentroid();
+
+            for (int i = 0; i < retCount; i++)
+            {
+                double frac = (i + 0.5) / Math.Max(1, retCount);
+                MepPt2D cand = w >= h
+                    ? new MepPt2D(x1 + w * frac, y1 + h * 0.25)
+                    : new MepPt2D(x1 + w * 0.25, y1 + h * frac);
+
+                // إزاحة بعيدة 900 مم عن أقرب ديفيوزر سبلاي حتى لا يتصادما في السقف
+                if (supplyPts != null && supplyPts.Any(s0 => s0.DistanceTo(cand) < 900.0))
+                {
+                    MepPt2D alt = w >= h
+                        ? new MepPt2D(x1 + w * frac, y2 - h * 0.22)
+                        : new MepPt2D(x2 - w * 0.22, y1 + h * frac);
+                    if (rm.OuterBoundary.ContainsPoint(alt)) cand = alt;
+                }
+
+                if (!rm.OuterBoundary.ContainsPoint(cand)) cand = ctr;
+                pts.Add(cand);
+            }
+            return pts;
+        }
+
+        private static bool TryPickLowReturnWallPoint(
+            MepRoomModel rm, List<MepWallModel> levelWalls, List<MepDoorModel> levelDoors,
+            out MepPt2D wallPtMm, out MepPt2D inwardDir, out double rotRad)
+        {
+            wallPtMm = new MepPt2D(0, 0);
+            inwardDir = new MepPt2D(1, 0);
+            rotRad = 0.0;
+            if (rm == null || rm.OuterBoundary == null || !rm.OuterBoundary.IsValid) return false;
+
+            var ctr = rm.OuterBoundary.GetCentroid();
+            var polyPts = rm.OuterBoundary.Points;
+
+            double bestLen = -1.0;
+            for (int i = 0; i < polyPts.Count; i++)
+            {
+                var a = polyPts[i];
+                var b = polyPts[(i + 1) % polyPts.Count];
+                double len = a.DistanceTo(b);
+                if (len < 1200.0) continue;
+
+                var mid = new MepPt2D((a.X + b.X) * 0.5, (a.Y + b.Y) * 0.5);
+                bool nearDoor = levelDoors != null && levelDoors.Any(d0 => d0.LocationMm.To2D().DistanceTo(mid) < 1100.0);
+                if (nearDoor) continue;
+
+                if (len > bestLen)
+                {
+                    bestLen = len;
+                    double dx = (b.X - a.X) / len, dy = (b.Y - a.Y) / len;
+                    var n1 = new MepPt2D(-dy, dx);
+                    var n2 = new MepPt2D(dy, -dx);
+                    var test1 = new MepPt2D(mid.X + n1.X * 250.0, mid.Y + n1.Y * 250.0);
+                    inwardDir = rm.OuterBoundary.ContainsPoint(test1) ? n1 : n2;
+                    wallPtMm = new MepPt2D(mid.X + inwardDir.X * 60.0, mid.Y + inwardDir.Y * 60.0);
+                    rotRad = Math.Atan2(inwardDir.Y, inwardDir.X);
+                }
+            }
+
+            if (bestLen > 0.0) return true;
+
+            wallPtMm = ctr;
+            return true;
         }
 
         public static Hvac3DReport BuildSmokeExtract3DNetwork(

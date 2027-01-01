@@ -398,11 +398,15 @@ namespace MepAutoBim.Revit.UI
             var txtSubDn = MakeParamBox("80");
             var txtMaxBrDn = MakeParamBox("50");
             var txtBrSpace = MakeParamBox("0");
+            var txtSpkCeilLvl = MakeParamBox("2.80");
+            var txtMainPipeLvl = MakeParamBox("3.50");
             AddParamRow(pg, 0, "قطر الرئيسي Feed Main (mm | 150=6\"):", txtFeedDn);
             AddParamRow(pg, 1, "المسافة بين الخطوط الفرعية Sub-Main (m):", txtSubSpace);
             AddParamRow(pg, 2, "قطر الخط الفرعي Sub-Main (mm | 0=Auto):", txtSubDn);
             AddParamRow(pg, 3, "أقصى قطر برانش يمين/شمال (mm | 50=2\"):", txtMaxBrDn);
             AddParamRow(pg, 4, "تباعد البرانشات (m | 0=تلقائي بالكود):", txtBrSpace);
+            AddParamRow(pg, 5, "منسوب السقف/الرشاشات Ceiling Level (m | 0=Auto):", txtSpkCeilLvl);
+            AddParamRow(pg, 6, "منسوب الماسورة العمومية 6\" Main Level (m | 0=Auto):", txtMainPipeLvl);
             sp.Children.Add(WrapDarkCard(pg));
 
             var chkFhc = MakeCheck("توزيع صناديق الحريق FHC في الطرقات (30m + DN65)", true);
@@ -429,6 +433,8 @@ namespace MepAutoBim.Revit.UI
                     SubMainDnMm = ParseNonNegDouble(txtSubDn.Text, 80.0),
                     MaxBranchDnMm = ParsePosDouble(txtMaxBrDn.Text, 50.0),
                     OverrideBranchSpacingM = ParseNonNegDouble(txtBrSpace.Text, 0.0),
+                    OverrideSprinklerCeilingLevelM = ParseNonNegDouble(txtSpkCeilLvl.Text, 0.0),
+                    OverrideMainPipeLevelM = ParseNonNegDouble(txtMainPipeLvl.Text, 0.0),
                     GenerateSprinklers = true,
                     GenerateFhcNetwork = chkFhc.IsChecked == true,
                     PlaceZcvTdvPrvBreeching = chkZcv.IsChecked == true
@@ -459,7 +465,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Fire Fighting 3D + Dedicated Sheet"))
                         {
                             tx.Start();
-                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireFighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
+                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireFighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld, MinTopClipOverrideMm = opts.OverrideMainPipeLevelM > 1.5 ? (opts.OverrideMainPipeLevelM * 1000.0 + 600.0) : 0.0 }, scan);
 
                             rep = AutoFireFighting3DEngine.BuildCompleteNetworkFromRiser(doc, riserPt, checkedFloors, scan, opts, session);
 
@@ -491,7 +497,54 @@ namespace MepAutoBim.Revit.UI
         private UIElement BuildHvacDesignContent()
         {
             var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle("التكييف وسحب الدخان 3D — جدول ACH + توزيع هرمي (رئيسي → فرعي → يمين وشمال)"));
+            sp.Children.Add(MakeTitle("التكييف 3D — نظام مركزي (AHU) أو اسبليت دكتد (لكل غرفة) + سبلاي وريتيرن"));
+
+            // 1) اختيار نوع السيستم: مركزي AHU أم ماكينة اسبليت دكتد لكل غرفة
+            var cmbSysArch = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbSysArch);
+            cmbSysArch.Items.Add("نوع السيستم: نظام مركزي — Central AHU Ducted (Supply + Return)");
+            cmbSysArch.Items.Add("نوع السيستم: اسبليت دكتد — Ducted Split Unit per Room (ماكينة لكل غرفة)");
+            cmbSysArch.SelectedIndex = 0;
+            sp.Children.Add(cmbSysArch);
+
+            // 2) طريقة حساب الحمل والتدفق (بالطن التبريدي + 25% أمان / TR يدوي / ACH)
+            var cmbSizingMode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbSizingMode);
+            cmbSizingMode.Items.Add("الحساب: تلقائي بالطن التبريدي حسب النشاط (+25% أمان — 400 CFM/TR)");
+            cmbSizingMode.Items.Add("الحساب: يدوي بالطن التبريدي (عمود TR × 400 CFM)");
+            cmbSizingMode.Items.Add("الحساب: بعدد مرات تغيير الهواء (عمود ACH)");
+            cmbSizingMode.SelectedIndex = 0;
+            sp.Children.Add(cmbSizingMode);
+
+            // 3) نوع خط الريتيرن (سيلينج ريتيرن / لو ريتيرن نازل للأرض / حر بدون صاج / بدون ريتيرن)
+            var cmbReturnMode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 6) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbReturnMode);
+            cmbReturnMode.Items.Add("الريتيرن: سيلينج ريتيرن متصل بصاج (Ceiling Return Ducted)");
+            cmbReturnMode.Items.Add("الريتيرن: لو ريتيرن نازل للأرض بجريلة جانبية (Low Return @ 350mm)");
+            cmbReturnMode.Items.Add("الريتيرن: جريلات سقف حرة بدون صاج (Free Ceiling Return — للدكتد)");
+            cmbReturnMode.Items.Add("الريتيرن: سبلاي فقط بدون ريتيرن (Supply Only)");
+            cmbReturnMode.SelectedIndex = 0;
+            sp.Children.Add(cmbReturnMode);
+
+            Action syncRoomsSizingDisplay = () =>
+            {
+                bool useTr = cmbSizingMode.SelectedIndex != 2;
+                foreach (var rm in _rooms)
+                {
+                    if (cmbSizingMode.SelectedIndex == 0)
+                        rm.SuggestedTr = EngineeringCodeCore.ComputeSuggestedCoolingTr(rm.Activity, rm.AreaM2, 25.0);
+                    rm.UseTrSizing = useTr;
+                    rm.RefreshCalculatedCfm();
+                }
+            };
+            cmbSizingMode.SelectionChanged += (s, e) => syncRoomsSizingDisplay();
+            cmbSysArch.SelectionChanged += (s, e) =>
+            {
+                if (cmbSysArch.SelectedIndex == 1 && cmbReturnMode.SelectedIndex == 0)
+                    cmbReturnMode.SelectedIndex = 2; // اقتراح افتراضي Free Ceiling Return للـ Ducted Split (قابل للتغيير لأي وضع!)
+                syncRoomsSizingDisplay();
+            };
+
             sp.Children.Add(_dgHvacAch);
 
             var pg = MakeParamGrid();
@@ -520,14 +573,23 @@ namespace MepAutoBim.Revit.UI
             sp.Children.Add(chkSheet);
             sp.Children.Add(chkReplace);
 
-            sp.Children.Add(MakeBtn("❄️ Auto HVAC 3D (Main → Sub-Main → L/R Diffusers + Sheet)", WpfColor.FromRgb(32, 130, 180), () =>
+            sp.Children.Add(MakeBtn("❄️ Auto HVAC 3D (Supply + Return / Ducted Split + Sheet)", WpfColor.FromRgb(32, 130, 180), () =>
             {
                 if (!RevitLicenseGuard.EnsureAuthorized()) return;
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
                 if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل من تابة Arch أولاً."); return; }
 
+                var sysArch = cmbSysArch.SelectedIndex == 1 ? HvacSystemArchitecture.DuctedSplitPerRoom : HvacSystemArchitecture.CentralAhuDucted;
+                var retMode = (HvacReturnMode)Math.Max(0, Math.Min(3, cmbReturnMode.SelectedIndex));
+                var szMode = (HvacLoadSizingMode)Math.Max(0, Math.Min(2, cmbSizingMode.SelectedIndex));
+
                 var opts = new Hvac3DOptions
                 {
+                    SystemArchitecture = sysArch,
+                    ReturnMode = retMode,
+                    LoadSizingMode = szMode,
+                    CoolingSafetyPercent = 25.0,
+                    CfmPerTon = 400.0,
                     UseThreeLevelTreeDistribution = true,
                     SubMainSpacingM = ParsePosDouble(txtSubSpace.Text, 14.0),
                     MaxMainVelocityMs = ParsePosDouble(txtMainVel.Text, 6.5),
@@ -540,7 +602,10 @@ namespace MepAutoBim.Revit.UI
                 bool replaceOld = chkReplace.IsChecked == true;
                 var editedRoomsSnapshot = _rooms.ToList();
 
-                SetStatus("اضغط في المسقط لتحديد نقطة دخول الصاج الرئيسي / AHU...");
+                SetStatus(sysArch == HvacSystemArchitecture.DuctedSplitPerRoom
+                    ? "جاري توزيع ماكينات الاسبليت الدكتد + السبلاي والريتيرن لكل غرفة تلقائياً..."
+                    : "اضغط في المسقط لتحديد نقطة دخول الصاج الرئيسي / AHU...");
+
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate HVAC 3D Network",
                     (app, doc) =>
@@ -549,11 +614,14 @@ namespace MepAutoBim.Revit.UI
                         if (uidoc == null) return;
 
                         BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
-                            StandardMepFamilyKind.SupplyDiffuser, StandardMepFamilyKind.VolumeDamperVcd,
-                            StandardMepFamilyKind.FireSmokeDamperFsd);
+                            StandardMepFamilyKind.SupplyDiffuser, StandardMepFamilyKind.ReturnGrille,
+                            StandardMepFamilyKind.LowReturnGrille, StandardMepFamilyKind.DuctedSplitUnit,
+                            StandardMepFamilyKind.VolumeDamperVcd, StandardMepFamilyKind.FireSmokeDamperFsd);
                         if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
-                        XYZ ahuPt = uidoc.Selection.PickPoint("اختر نقطة بداية الصاج الرئيسي (AHU / Shaft Location)");
+                        XYZ ahuPt = sysArch == HvacSystemArchitecture.DuctedSplitPerRoom
+                            ? XYZ.Zero
+                            : uidoc.Selection.PickPoint("اختر نقطة بداية الصاج الرئيسي (AHU / Shaft Location)");
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
 
                         DedicatedRunSession session = null;
@@ -578,7 +646,7 @@ namespace MepAutoBim.Revit.UI
                         if (rep != null)
                         {
                             TaskDialog.Show("MEP AUTO BIM — HVAC 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
-                            SetStatus($"✅ التكييف 3D ({rep.RunTag}): {rep.SubMainsCreated} Sub-Main | {rep.TerminalsPlaced} مخرج ({rep.TotalCfm:0} CFM).");
+                            SetStatus($"✅ التكييف 3D ({rep.RunTag}): {rep.TerminalsPlaced} سبلاي | {rep.ReturnGrillesPlaced} ريتيرن | {rep.DuctedSplitUnitsPlaced} ماكينة ({rep.TotalCfm:0} CFM).");
                         }
                     },
                     wrapInTransaction: false,
@@ -874,10 +942,18 @@ namespace MepAutoBim.Revit.UI
             var txtStyle = WpfDarkThemeHelper.CreateDarkTextElementStyle();
             var editStyle = WpfDarkThemeHelper.CreateDarkEditingTextBoxStyle();
 
-            dg.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 58, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 44, IsReadOnly = true, ElementStyle = txtStyle });
             dg.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star), IsReadOnly = true, ElementStyle = txtStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "ACH", Binding = new System.Windows.Data.Binding("SuggestedAch") { StringFormat = "0.0" }, Width = 48, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "CFM", Binding = new System.Windows.Data.Binding("CalculatedCfm") { StringFormat = "0" }, Width = 56, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn
+            {
+                Header = "Occupancy",
+                ItemsSource = Enum.GetValues(typeof(RoomActivityKind)),
+                SelectedItemBinding = new System.Windows.Data.Binding("Activity") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged },
+                Width = 68
+            });
+            dg.Columns.Add(new DataGridTextColumn { Header = "TR", Binding = new System.Windows.Data.Binding("SuggestedTr") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 38, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "ACH", Binding = new System.Windows.Data.Binding("SuggestedAch") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 38, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "CFM", Binding = new System.Windows.Data.Binding("CalculatedCfm") { StringFormat = "0" }, Width = 48, IsReadOnly = true, ElementStyle = txtStyle });
             return dg;
         }
 

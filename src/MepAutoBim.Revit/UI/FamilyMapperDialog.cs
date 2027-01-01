@@ -17,11 +17,11 @@ namespace MepAutoBim.Revit.UI
         private readonly Document _doc;
         private readonly FamilyMappingProfile _profile;
 
-        private readonly WpfComboBox _cmbFirePipeType, _cmbFireSysType, _cmbDuctType, _cmbHvacSysType, _cmbSmokeSysType;
+        private readonly WpfComboBox _cmbFirePipeType, _cmbFireSysType, _cmbDuctType, _cmbHvacSysType, _cmbHvacRetSysType, _cmbSmokeSysType;
         private readonly TextBlock _lblPipeRoutingStatus, _lblDuctRoutingStatus;
 
         private readonly WpfComboBox _cmbSpkPend, _cmbSpkUp, _cmbFhc, _cmbZcv, _cmbTdv, _cmbPrv, _cmbBreeching;
-        private readonly WpfComboBox _cmbDiffuser, _cmbSmokeGrille, _cmbVcd, _cmbFsd, _cmbSefFan;
+        private readonly WpfComboBox _cmbDiffuser, _cmbRetGrille, _cmbLowRetGrille, _cmbDuctedSplit, _cmbSmokeGrille, _cmbVcd, _cmbFsd, _cmbSefFan;
         private readonly WpfComboBox _cmbSmokeDet, _cmbHeatDet, _cmbCoSensor, _cmbMcp, _cmbSiren, _cmbEmLight, _cmbExitSign, _cmbEscapeArrow;
         private readonly WpfComboBox _cmbPerson, _cmbExitRegion;
 
@@ -104,6 +104,7 @@ namespace MepAutoBim.Revit.UI
 
             _cmbDuctType = MakeCombo(RevitFamilyCatalogHelper.GetDuctTypeNames(doc), _profile.HvacDuctTypeName, "rect", "miter", "radius", "taps");
             _cmbHvacSysType = MakeCombo(RevitFamilyCatalogHelper.GetMechanicalSystemNames(doc), _profile.HvacSupplySystemName, "supply", "fresh");
+            _cmbHvacRetSysType = MakeCombo(RevitFamilyCatalogHelper.GetMechanicalSystemNames(doc), _profile.HvacReturnSystemName, "return");
             _cmbSmokeSysType = MakeCombo(RevitFamilyCatalogHelper.GetMechanicalSystemNames(doc), _profile.SmokeExtractSystemName, "smoke", "exhaust");
             _lblDuctRoutingStatus = MakeStatusText();
             _cmbDuctType.SelectionChanged += (s, e) => RefreshRoutingStatus();
@@ -113,13 +114,15 @@ namespace MepAutoBim.Revit.UI
             AddRow(gRoute, r++, "Pipe Routing Preflight:", _lblPipeRoutingStatus);
             AddRow(gRoute, r++, "HVAC/Smoke Duct Type (نوع الصاج):", _cmbDuctType);
             AddRow(gRoute, r++, "Supply/Fresh System Type:", _cmbHvacSysType);
+            AddRow(gRoute, r++, "Return Air System Type:", _cmbHvacRetSysType);
             AddRow(gRoute, r++, "Smoke Extract System Type:", _cmbSmokeSysType);
             AddRow(gRoute, r++, "Duct Routing Preflight:", _lblDuctRoutingStatus);
             root.Children.Add(WrapCard("1. Pipe & Duct Types + Routing Preferences Check", gRoute));
 
             // 2. Fire Fighting Complete Network (Sprinklers + FHC + ZCV + TDV + PRV + Breeching)
             var spkList = RevitFamilyCatalogHelper.GetFamilySymbolNames(doc, BuiltInCategory.OST_Sprinklers);
-            var fireEqList = RevitFamilyCatalogHelper.GetFamilySymbolNames(doc, BuiltInCategory.OST_MechanicalEquipment, BuiltInCategory.OST_PipeAccessory, BuiltInCategory.OST_SpecialityEquipment, BuiltInCategory.OST_PlumbingFixtures);
+            var fireEqList = RevitFamilyCatalogHelper.GetFamilySymbolNames(doc, BuiltInCategory.OST_MechanicalEquipment, BuiltInCategory.OST_PipeAccessory, BuiltInCategory.OST_SpecialityEquipment, BuiltInCategory.OST_PlumbingFixtures)
+                .FindAll(n0 => !BuiltInStandardFamilyEngine.IsForbiddenFamilyForKind(StandardMepFamilyKind.BreechingInlet, n0));
             var pipeAccList = RevitFamilyCatalogHelper.GetFamilySymbolNames(doc, BuiltInCategory.OST_PipeAccessory);
             var gFire = MakeGrid();
             r = 0;
@@ -129,7 +132,7 @@ namespace MepAutoBim.Revit.UI
             _cmbZcv = MakeFamilyCombo(pipeAccList, _profile.ZoneControlValveFamily, "zcv", "zone", "control", "gate", "valve");
             _cmbTdv = MakeFamilyCombo(pipeAccList, _profile.TestDrainValveFamily, "tdv", "test", "drain");
             _cmbPrv = MakeFamilyCombo(pipeAccList, _profile.PressureReducingValveFamily, "prv", "reducing", "pressure");
-            _cmbBreeching = MakeFamilyCombo(fireEqList, _profile.BreechingInletFamily, "breech", "siamese", "fdc", "inlet");
+            _cmbBreeching = MakeFamilyCombo(fireEqList, _profile.BreechingInletFamily, "breech", "siamese", "fdc", "fire dept");
             AddRow(gFire, r++, "Pendent Sprinkler (رشاش معلق):", _cmbSpkPend);
             AddRow(gFire, r++, "Upright Sprinkler (رشاش علوي):", _cmbSpkUp);
             AddRow(gFire, r++, "Fire Hose Cabinet (صندوق حريق FHC):", _cmbFhc);
@@ -145,12 +148,18 @@ namespace MepAutoBim.Revit.UI
             var fanList = RevitFamilyCatalogHelper.GetFamilySymbolNames(doc, BuiltInCategory.OST_MechanicalEquipment);
             var gHvac = MakeGrid();
             r = 0;
-            _cmbDiffuser = MakeFamilyCombo(termList, _profile.SupplyDiffuserFamily, "supply", "diffuser", "grille");
-            _cmbSmokeGrille = MakeFamilyCombo(termList, _profile.SmokeGrilleFamily, "exhaust", "smoke", "grille");
+            _cmbDiffuser = MakeFamilyCombo(termList, _profile.SupplyDiffuserFamily, "supply", "diffuser");
+            _cmbRetGrille = MakeFamilyCombo(termList, _profile.ReturnGrilleFamily, "return diffuser", "return grille", "return");
+            _cmbLowRetGrille = MakeFamilyCombo(termList, _profile.LowReturnGrilleFamily, "sidewall return", "low return", "return grille");
+            _cmbDuctedSplit = MakeFamilyCombo(fanList, _profile.DuctedSplitUnitFamily, "fcu", "fan coil", "ducted split", "concealed");
+            _cmbSmokeGrille = MakeFamilyCombo(termList, _profile.SmokeGrilleFamily, "exhaust", "smoke");
             _cmbVcd = MakeFamilyCombo(ductAccList, _profile.VolumeDamperVcdFamily, "vcd", "volume", "balancing", "damper");
             _cmbFsd = MakeFamilyCombo(ductAccList, _profile.FireSmokeDamperFsdFamily, "fsd", "fire", "smoke");
             _cmbSefFan = MakeFamilyCombo(fanList, _profile.SmokeFanSefFamily, "sef", "smoke fan", "exhaust fan", "extract fan");
             AddRow(gHvac, r++, "Supply Diffuser (ديفيوزر التكييف):", _cmbDiffuser);
+            AddRow(gHvac, r++, "Ceiling Return Grille (جريلة سيلينج ريتيرن):", _cmbRetGrille);
+            AddRow(gHvac, r++, "Low-Level Return Grille (جريلة لو ريتيرن):", _cmbLowRetGrille);
+            AddRow(gHvac, r++, "Ducted Split Unit (ماكينة اسبليت دكتد):", _cmbDuctedSplit);
             AddRow(gHvac, r++, "Smoke / Exhaust Grille (جريلة سحب الدخان):", _cmbSmokeGrille);
             AddRow(gHvac, r++, "Volume Control Damper (VCD):", _cmbVcd);
             AddRow(gHvac, r++, "Fire/Smoke Damper (FSD للجدران):", _cmbFsd);
@@ -217,6 +226,7 @@ namespace MepAutoBim.Revit.UI
             _profile.FirePipingSystemName = SelectedStr(_cmbFireSysType);
             _profile.HvacDuctTypeName = SelectedStr(_cmbDuctType);
             _profile.HvacSupplySystemName = SelectedStr(_cmbHvacSysType);
+            _profile.HvacReturnSystemName = SelectedStr(_cmbHvacRetSysType);
             _profile.SmokeExtractSystemName = SelectedStr(_cmbSmokeSysType);
 
             _profile.SprinklerPendentFamily = SelectedStr(_cmbSpkPend);
@@ -228,6 +238,9 @@ namespace MepAutoBim.Revit.UI
             _profile.BreechingInletFamily = SelectedStr(_cmbBreeching);
 
             _profile.SupplyDiffuserFamily = SelectedStr(_cmbDiffuser);
+            _profile.ReturnGrilleFamily = SelectedStr(_cmbRetGrille);
+            _profile.LowReturnGrilleFamily = SelectedStr(_cmbLowRetGrille);
+            _profile.DuctedSplitUnitFamily = SelectedStr(_cmbDuctedSplit);
             _profile.SmokeGrilleFamily = SelectedStr(_cmbSmokeGrille);
             _profile.VolumeDamperVcdFamily = SelectedStr(_cmbVcd);
             _profile.FireSmokeDamperFsdFamily = SelectedStr(_cmbFsd);

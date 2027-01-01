@@ -19,6 +19,7 @@ namespace MepAutoBim.Revit.Mapping
         [DataMember] public string FirePipingSystemName { get; set; } = "";
         [DataMember] public string HvacDuctTypeName { get; set; } = "";
         [DataMember] public string HvacSupplySystemName { get; set; } = "";
+        [DataMember] public string HvacReturnSystemName { get; set; } = "";
         [DataMember] public string SmokeExtractSystemName { get; set; } = "";
 
         // 2. Fire Fighting Complete Network Families (Sprinklers + FHC + ZCV + TDV + PRV + Breeching)
@@ -32,6 +33,9 @@ namespace MepAutoBim.Revit.Mapping
 
         // 3. HVAC & Smoke Extract 3D Families
         [DataMember] public string SupplyDiffuserFamily { get; set; } = "";
+        [DataMember] public string ReturnGrilleFamily { get; set; } = "";
+        [DataMember] public string LowReturnGrilleFamily { get; set; } = "";
+        [DataMember] public string DuctedSplitUnitFamily { get; set; } = "";
         [DataMember] public string SmokeGrilleFamily { get; set; } = "";
         [DataMember] public string VolumeDamperVcdFamily { get; set; } = "";
         [DataMember] public string FireSmokeDamperFsdFamily { get; set; } = "";

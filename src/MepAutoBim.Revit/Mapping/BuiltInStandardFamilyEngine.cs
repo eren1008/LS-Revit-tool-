@@ -33,7 +33,10 @@ namespace MepAutoBim.Revit.Mapping
         EmergencyLight = 17,
         ExitSign = 18,
         EscapeDirectionSign = 19,
-        StandingPerson = 20
+        StandingPerson = 20,
+        ReturnGrille = 21,
+        LowReturnGrille = 22,
+        DuctedSplitUnit = 23
     }
 
     public class StandardFamilySpec
@@ -92,7 +95,10 @@ namespace MepAutoBim.Revit.Mapping
                 { StandardMepFamilyKind.EmergencyLight,       new StandardFamilySpec { Kind = StandardMepFamilyKind.EmergencyLight,       FamilyFileName = "MepAutoBim_Emergency_Light_v3",    SymbolCode = "EM",   TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 320,  DepthMm = 110, HeightMm = 60,   IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Emergency*Light*.rfa" }, R = 230, G = 160, B = 15  } },
                 { StandardMepFamilyKind.ExitSign,             new StandardFamilySpec { Kind = StandardMepFamilyKind.ExitSign,             FamilyFileName = "MepAutoBim_EXIT_Sign_v3",          SymbolCode = "EXIT", TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 360,  DepthMm = 50,  HeightMm = 180,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Exit*Sign*.rfa" }, R = 16,  G = 175, B = 85  } },
                 { StandardMepFamilyKind.EscapeDirectionSign,  new StandardFamilySpec { Kind = StandardMepFamilyKind.EscapeDirectionSign,  FamilyFileName = "MepAutoBim_Escape_Dir_Sign_v3",    SymbolCode = "ESC",  TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 360,  DepthMm = 50,  HeightMm = 180,  IsCylinder = false, CenterVertically = false, R = 16,  G = 175, B = 85  } },
-                { StandardMepFamilyKind.StandingPerson,       new StandardFamilySpec { Kind = StandardMepFamilyKind.StandingPerson,       FamilyFileName = "MepAutoBim_Standing_Person_v3",    SymbolCode = "MAN",  TargetCategory = BuiltInCategory.OST_Entourage,           WidthMm = 440,  DepthMm = 280, HeightMm = 1720, IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*RPC*Male*.rfa", "*RPC*Female*.rfa", "*Person*.rfa" }, R = 30,  G = 144, B = 255 } }
+                { StandardMepFamilyKind.StandingPerson,       new StandardFamilySpec { Kind = StandardMepFamilyKind.StandingPerson,       FamilyFileName = "MepAutoBim_Standing_Person_v3",    SymbolCode = "MAN",  TargetCategory = BuiltInCategory.OST_Entourage,           WidthMm = 440,  DepthMm = 280, HeightMm = 1720, IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*RPC*Male*.rfa", "*RPC*Female*.rfa", "*Person*.rfa" }, R = 30,  G = 144, B = 255 } },
+                { StandardMepFamilyKind.ReturnGrille,         new StandardFamilySpec { Kind = StandardMepFamilyKind.ReturnGrille,         FamilyFileName = "MepAutoBim_Return_Grille_v4",      SymbolCode = "RCD",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 600,  DepthMm = 600, HeightMm = 140,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Return*Diffuser*Round*.rfa", "*Return*Diffuser*.rfa" }, R = 16,  G = 175, B = 115 } },
+                { StandardMepFamilyKind.LowReturnGrille,      new StandardFamilySpec { Kind = StandardMepFamilyKind.LowReturnGrille,      FamilyFileName = "MepAutoBim_Low_Return_Grille_v4",  SymbolCode = "LRG",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 140,  DepthMm = 600, HeightMm = 300,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 14,  G = 155, B = 125 } },
+                { StandardMepFamilyKind.DuctedSplitUnit,      new StandardFamilySpec { Kind = StandardMepFamilyKind.DuctedSplitUnit,      FamilyFileName = "MepAutoBim_Ducted_Split_FCU_v4",   SymbolCode = "DS",   TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 950,  DepthMm = 550, HeightMm = 280,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 25,  G = 110, B = 215 } }
             };
 
         public static StandardFamilySpec GetSpec(StandardMepFamilyKind kind) => Specs[kind];
@@ -102,6 +108,38 @@ namespace MepAutoBim.Revit.Mapping
             return string.IsNullOrWhiteSpace(mappedValue) ||
                    mappedValue.StartsWith("[Built-in", StringComparison.OrdinalIgnoreCase) ||
                    mappedValue.StartsWith("(", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// حارس أمان صارم يمنع تماماً وضع معدات تكييف (مثل VAV Unit - Parallel Fan أو AHU أو FCU)
+        /// داخل شبكة مكافحة الحريق (مثل Breeching Inlet أو FHC) حتى لو كانت محفوظة مسبقاً في ملف الإعدادات!
+        /// </summary>
+        public static bool IsForbiddenFamilyForKind(StandardMepFamilyKind kind, string familyOrTypeName)
+        {
+            if (string.IsNullOrWhiteSpace(familyOrTypeName)) return false;
+            string n = familyOrTypeName.ToLowerInvariant();
+
+            bool isFireKind =
+                kind == StandardMepFamilyKind.PendentSprinkler ||
+                kind == StandardMepFamilyKind.UprightSprinkler ||
+                kind == StandardMepFamilyKind.FireHoseCabinet ||
+                kind == StandardMepFamilyKind.ZoneControlValve ||
+                kind == StandardMepFamilyKind.TestDrainValve ||
+                kind == StandardMepFamilyKind.PressureReducingValve ||
+                kind == StandardMepFamilyKind.BreechingInlet;
+
+            if (isFireKind)
+            {
+                string[] blockedInFire =
+                {
+                    "vav", "variable air", "parallel fan", "fan powered", "ahu", "air handling",
+                    "fcu", "fan coil", "ducted split", "diffuser", "grille", "chiller", "boiler",
+                    "receptacle", "duplex", "gfci", "brick", "lighting"
+                };
+                foreach (string b in blockedInFire)
+                    if (n.Contains(b)) return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -169,8 +207,8 @@ namespace MepAutoBim.Revit.Mapping
             if (doc == null) return null;
             var spec = Specs[kind];
 
-            // 1. إذا اختار المهندس فاميلي محددة من المشروع يدوياً
-            if (!IsBuiltInSelection(mappedName))
+            // 1. إذا اختار المهندس فاميلي محددة من المشروع يدوياً (مع حارس يمنع VAV/Fan داخل الحريق!)
+            if (!IsBuiltInSelection(mappedName) && !IsForbiddenFamilyForKind(kind, mappedName))
             {
                 var exact = new FilteredElementCollector(doc)
                     .OfClass(typeof(FamilySymbol))
@@ -497,9 +535,20 @@ namespace MepAutoBim.Revit.Mapping
                     {
                         BuildInlineDamperGeometryAndDualConnectors(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
                     }
-                    else if (spec.Kind == StandardMepFamilyKind.SupplyDiffuser || spec.Kind == StandardMepFamilyKind.SmokeGrille)
+                    else if (spec.Kind == StandardMepFamilyKind.SupplyDiffuser || spec.Kind == StandardMepFamilyKind.SmokeGrille || spec.Kind == StandardMepFamilyKind.ReturnGrille)
                     {
-                        BuildDiffuserGeometryAndTopConnector(famDoc, spec.WidthMm, spec.DepthMm, isExhaust: spec.Kind == StandardMepFamilyKind.SmokeGrille);
+                        DuctSystemType dSys = spec.Kind == StandardMepFamilyKind.SmokeGrille
+                            ? DuctSystemType.ExhaustAir
+                            : (spec.Kind == StandardMepFamilyKind.ReturnGrille ? DuctSystemType.ReturnAir : DuctSystemType.SupplyAir);
+                        BuildDiffuserGeometryAndTopConnector(famDoc, spec.WidthMm, spec.DepthMm, dSys);
+                    }
+                    else if (spec.Kind == StandardMepFamilyKind.LowReturnGrille)
+                    {
+                        BuildLowReturnWallGrilleAndRearConnector(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+                    }
+                    else if (spec.Kind == StandardMepFamilyKind.DuctedSplitUnit)
+                    {
+                        BuildDuctedSplitUnitGeometryAndConnectors(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
                     }
                     else
                     {
@@ -595,29 +644,75 @@ namespace MepAutoBim.Revit.Mapping
             catch { }
         }
 
-        private static void BuildDiffuserGeometryAndTopConnector(Document famDoc, double wMm, double dMm, bool isExhaust)
+        private static void BuildDiffuserGeometryAndTopConnector(Document famDoc, double wMm, double dMm, DuctSystemType sysType)
         {
-            // 1. وجه الديفيوزر المدرّج (600×600 عند Z=0..35mm ثم 420×420 عند Z=35..75mm)
             CreateBoxExtrusion(famDoc, 0.0, 0.0, 0.0, wMm, dMm, 35.0);
             CreateBoxExtrusion(famDoc, 0.0, 0.0, 35.0, wMm * 0.72, dMm * 0.72, 45.0);
+            Extrusion collar = CreateCylExtrusion(famDoc, 0.0, 0.0, 80.0, 100.0, 70.0); // Ø 200mm (8")
 
-            // 2. عنق التوصيل الدائري العلوي (Top Neck Collar: Ø 250mm, Z=80..150mm)
-            Extrusion collar = CreateCylExtrusion(famDoc, 0.0, 0.0, 80.0, 125.0, 70.0);
-
-            // 3. إضافة Top Round Duct Connector حقيقي للربط الأوتوماتيكي بـ Flex Duct أو Rigid Drop!
             try
             {
                 famDoc.Regenerate();
                 Reference topFace = FindPlanarFaceRef(collar, XYZ.BasisZ);
                 if (topFace != null)
                 {
-                    DuctSystemType sys = isExhaust ? DuctSystemType.ExhaustAir : DuctSystemType.SupplyAir;
-                    ConnectorElement c = ConnectorElement.CreateDuctConnector(famDoc, sys, ConnectorProfileType.Round, topFace);
+                    ConnectorElement c = ConnectorElement.CreateDuctConnector(famDoc, sysType, ConnectorProfileType.Round, topFace);
                     if (c != null)
                     {
                         Parameter pRad = c.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
-                        if (pRad != null && !pRad.IsReadOnly) pRad.Set(RevitUnitHelper.MmToFeet(125.0));
+                        if (pRad != null && !pRad.IsReadOnly) pRad.Set(RevitUnitHelper.MmToFeet(100.0));
                     }
+                }
+            }
+            catch { }
+        }
+
+        private static void BuildLowReturnWallGrilleAndRearConnector(Document famDoc, double depthXMm, double widthYMm, double heightZMm)
+        {
+            // جريلة لو ريتيرن جانبية قريبة من الأرض (600×300mm) + عنق ربط خلفي مستطيل يتصل بصاج الـ Drop النازل من السقف
+            double halfH = heightZMm * 0.5;
+            CreateBoxExtrusion(famDoc, depthXMm * 0.35, 0.0, -(halfH + 18.0), 30.0, widthYMm + 36.0, heightZMm + 36.0);
+            Extrusion neck = CreateBoxExtrusion(famDoc, -depthXMm * 0.25, 0.0, -halfH, depthXMm * 0.8, widthYMm * 0.75, heightZMm * 0.75);
+
+            try
+            {
+                famDoc.Regenerate();
+                Reference rearFace = FindPlanarFaceRef(neck, -XYZ.BasisX);
+                if (rearFace != null)
+                {
+                    ConnectorElement c = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.ReturnAir, ConnectorProfileType.Rectangular, rearFace);
+                    if (c != null) SetRectConnectorSize(c, widthYMm * 0.75, heightZMm * 0.75);
+                }
+            }
+            catch { }
+        }
+
+        private static void BuildDuctedSplitUnitGeometryAndConnectors(Document famDoc, double lenXMm, double widthYMm, double heightZMm)
+        {
+            // ماكينة اسبليت دكتد مخفية فوق السقف (950×550×280mm) ببق سبلاي أمامي (+X) وبق ريتيرن خلفي (-X) وعلبة كهرباء جانبية
+            double halfH = heightZMm * 0.5;
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, -halfH, lenXMm * 0.76, widthYMm, heightZMm);
+            // علبة الكنترول والكهرباء الجانبية
+            CreateBoxExtrusion(famDoc, 0.0, (widthYMm * 0.5) + 45.0, -(halfH * 0.7), 280.0, 90.0, heightZMm * 0.7);
+            // عنق السبلاي الأمامي (+X)
+            Extrusion supCollar = CreateBoxExtrusion(famDoc, (lenXMm * 0.38) + 60.0, 0.0, -100.0, 120.0, 350.0, 200.0);
+            // عنق الريتيرن الخلفي (-X)
+            Extrusion retCollar = CreateBoxExtrusion(famDoc, -((lenXMm * 0.38) + 60.0), 0.0, -100.0, 120.0, 400.0, 200.0);
+
+            try
+            {
+                famDoc.Regenerate();
+                Reference supFace = FindPlanarFaceRef(supCollar, XYZ.BasisX);
+                Reference retFace = FindPlanarFaceRef(retCollar, -XYZ.BasisX);
+                if (supFace != null)
+                {
+                    ConnectorElement cs = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.SupplyAir, ConnectorProfileType.Rectangular, supFace);
+                    if (cs != null) SetRectConnectorSize(cs, 350.0, 200.0);
+                }
+                if (retFace != null)
+                {
+                    ConnectorElement cr = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.ReturnAir, ConnectorProfileType.Rectangular, retFace);
+                    if (cr != null) SetRectConnectorSize(cr, 400.0, 200.0);
                 }
             }
             catch { }

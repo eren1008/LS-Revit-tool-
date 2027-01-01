@@ -42,8 +42,11 @@ namespace MepAutoBim.Core.Calculators
             if (ContainsAny(n, "elec", "mech", "pump", "generator", "ahu", "riser", "chiller", "كهرباء", "ميكانيكا", "مضخات", "مولد")) return RoomActivityKind.ElectricalOrMech;
             if (ContainsAny(n, "store", "storage", "warehouse", "archive", "مستودع", "مخزن")) return RoomActivityKind.Storage;
             if (ContainsAny(n, "stair", "درج", "سلم")) return RoomActivityKind.StairEnclosure;
+            if (ContainsAny(n, "restaurant", "dining", "cafe", "cafeteria", "coffee", "مطعم", "كافيه", "طعام")) return RoomActivityKind.Restaurant;
+            if (ContainsAny(n, "bedroom", "master", "suite", "living", "apartment", "نوم", "ماستر", "معيشة", "غرفة نوم")) return RoomActivityKind.Bedroom;
+            if (ContainsAny(n, "clinic", "exam", "dental", "doctor", "patient", "عيادة", "كشف", "أسنان")) return RoomActivityKind.Clinic;
             if (ContainsAny(n, "retail", "shop", "showroom", "hall", "meeting", "conference", "صالة", "معرض", "اجتماع")) return RoomActivityKind.RetailOrHall;
-            if (ContainsAny(n, "office", "admin", "manager", "clinic", "exam", "class", "مكتب", "إدارة", "عيادة", "فصل")) return RoomActivityKind.Office;
+            if (ContainsAny(n, "office", "admin", "manager", "class", "مكتب", "إدارة", "فصل")) return RoomActivityKind.Office;
 
             return RoomActivityKind.General;
         }
@@ -61,9 +64,56 @@ namespace MepAutoBim.Core.Calculators
                 case RoomActivityKind.Lobby: return 6.0;
                 case RoomActivityKind.RetailOrHall: return 8.0;
                 case RoomActivityKind.StairEnclosure: return 0.0;
+                case RoomActivityKind.Restaurant: return 10.0;
+                case RoomActivityKind.Bedroom: return 5.0;
+                case RoomActivityKind.Clinic: return 8.0;
                 case RoomActivityKind.Office: return 6.0;
                 default: return 6.0;
             }
+        }
+
+        /// <summary>
+        /// معدل المساحة لكل طن تبريد (m²/TR) وفق ظروف الخليج/السعودية (ASHRAE / SBC 601) حسب نشاط الغرفة
+        /// </summary>
+        public static double GetCoolingAreaPerTrM2(RoomActivityKind kind)
+        {
+            switch (kind)
+            {
+                case RoomActivityKind.Kitchen: return 8.5;
+                case RoomActivityKind.Restaurant: return 10.0;
+                case RoomActivityKind.RetailOrHall: return 12.0;
+                case RoomActivityKind.Lobby: return 14.0;
+                case RoomActivityKind.Clinic: return 15.0;
+                case RoomActivityKind.Office: return 16.0;
+                case RoomActivityKind.Bedroom: return 18.0;
+                case RoomActivityKind.Corridor: return 24.0;
+                case RoomActivityKind.Storage: return 28.0;
+                case RoomActivityKind.ElectricalOrMech: return 14.0;
+                case RoomActivityKind.StairEnclosure:
+                case RoomActivityKind.Toilet:
+                case RoomActivityKind.Parking:
+                    return 0.0;
+                default: return 16.0;
+            }
+        }
+
+        /// <summary>
+        /// حساب الطن التبريدي (TR) تلقائياً حسب مساحة ونشاط الغرفة + معامل أمان 25% وتقريبه لأقرب سعة ماكينة قياسية
+        /// (مثال: 2.0 TR → 800 CFM عند 400 CFM/TR)
+        /// </summary>
+        public static double ComputeSuggestedCoolingTr(RoomActivityKind kind, double areaM2, double safetyFactorPct = 25.0)
+        {
+            if (areaM2 < 2.0) return 0.0;
+            double m2PerTr = GetCoolingAreaPerTrM2(kind);
+            if (m2PerTr <= 0.1) return 0.0;
+
+            double rawTr = (areaM2 / m2PerTr) * (1.0 + Math.Max(0.0, safetyFactorPct) / 100.0);
+            double[] stdTons = { 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.5, 10.0 };
+            foreach (double st in stdTons)
+            {
+                if (rawTr <= st) return st;
+            }
+            return Math.Ceiling(rawTr * 2.0) / 2.0;
         }
 
         public static string GetSuggestedDetectorCode(RoomActivityKind kind)

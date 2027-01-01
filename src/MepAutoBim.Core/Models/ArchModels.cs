@@ -17,7 +17,10 @@ namespace MepAutoBim.Core.Models
         Storage = 7,
         StairEnclosure = 8,
         RetailOrHall = 9,
-        General = 10
+        General = 10,
+        Restaurant = 11,
+        Bedroom = 12,
+        Clinic = 13
     }
 
     public enum WallRoleKind
@@ -246,13 +249,30 @@ namespace MepAutoBim.Core.Models
         public event PropertyChangedEventHandler PropertyChanged;
     }
 
-    public class MepRoomModel
+    public class MepRoomModel : INotifyPropertyChanged
     {
+        private RoomActivityKind _activity = RoomActivityKind.General;
+        private double _suggestedAch = 6.0;
+        private double _suggestedTr = 2.0;
+        private bool _useTrSizing = false;
+
         public long SourceElementId { get; set; }
         public long LevelElementId { get; set; }
         public string RoomNumber { get; set; } = "";
         public string RoomName { get; set; } = "Room";
-        public RoomActivityKind Activity { get; set; } = RoomActivityKind.General;
+
+        public RoomActivityKind Activity
+        {
+            get => _activity;
+            set
+            {
+                if (_activity == value) return;
+                _activity = value;
+                OnPropertyChanged(nameof(Activity));
+                OnPropertyChanged(nameof(CalculatedCfm));
+            }
+        }
+
         public string LevelName { get; set; } = "";
         public double LevelElevationMm { get; set; }
         public double CeilingHeightMm { get; set; } = 3000.0;
@@ -266,11 +286,57 @@ namespace MepAutoBim.Core.Models
         public List<long> BoundingWallIds { get; set; } = new List<long>();
 
         public double AreaM2 { get; set; }
-        public double SuggestedAch { get; set; } = 6.0;
-        public double CalculatedCfm => (AreaM2 * (CeilingHeightMm / 1000.0) * SuggestedAch / 3600.0) * 2118.88;
+
+        public double SuggestedAch
+        {
+            get => _suggestedAch;
+            set
+            {
+                if (Math.Abs(_suggestedAch - value) < 1e-6) return;
+                _suggestedAch = Math.Max(0.0, value);
+                OnPropertyChanged(nameof(SuggestedAch));
+                OnPropertyChanged(nameof(CalculatedCfm));
+            }
+        }
+
+        public double SuggestedTr
+        {
+            get => _suggestedTr;
+            set
+            {
+                if (Math.Abs(_suggestedTr - value) < 1e-6) return;
+                _suggestedTr = Math.Max(0.0, value);
+                OnPropertyChanged(nameof(SuggestedTr));
+                OnPropertyChanged(nameof(CalculatedCfm));
+            }
+        }
+
+        public bool UseTrSizing
+        {
+            get => _useTrSizing;
+            set
+            {
+                if (_useTrSizing == value) return;
+                _useTrSizing = value;
+                OnPropertyChanged(nameof(UseTrSizing));
+                OnPropertyChanged(nameof(CalculatedCfm));
+            }
+        }
+
+        public double CalculatedCfm => UseTrSizing
+            ? (SuggestedTr * 400.0)
+            : ((AreaM2 * (CeilingHeightMm / 1000.0) * SuggestedAch / 3600.0) * 2118.88);
+
         public string SuggestedDetectorCode { get; set; } = "SD";
         public int OccupantLoadCount { get; set; } = 1;
         public string DisplaySource => IsFromLink ? "Link" : (IsMepSpace ? "Space" : "Host");
+
+        public void RefreshCalculatedCfm() => OnPropertyChanged(nameof(CalculatedCfm));
+
+        private void OnPropertyChanged(string propName) =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propName));
+
+        public event PropertyChangedEventHandler PropertyChanged;
     }
 
     public class MepWallModel

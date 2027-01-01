@@ -24,7 +24,9 @@ namespace MepAutoBim.Revit.Engines
         public bool GenerateSprinklers { get; set; } = true;
         public bool GenerateFhcNetwork { get; set; } = true;
         public bool PlaceZcvTdvPrvBreeching { get; set; } = true;
-        public double NetworkOffsetAboveCeilingMm { get; set; } = 380.0; // منسوب الشبكة فوق السقف (يعطي طول Drop مريح 380 مم للـ Tee والرشاش)
+        public double NetworkOffsetAboveCeilingMm { get; set; } = 380.0; // إزاحة افتراضية فوق السقف إذا كان منسوب العمومي = 0
+        public double OverrideSprinklerCeilingLevelM { get; set; } = 0.0; // منسوب السقف / الرشاشات (مثال: 2.80 م | 0=تلقائي من السقف المعماري)
+        public double OverrideMainPipeLevelM { get; set; } = 0.0;         // منسوب الماسورة العمومية 6" (أعلى ليفل — مثال: 3.50 أو 4.00 م | 0=تلقائي)
         public double FhcMountingHeightMm { get; set; } = 1350.0;
         public double FhcCoverageSpacingM { get; set; } = 30.0;
     }
@@ -141,13 +143,20 @@ namespace MepAutoBim.Revit.Engines
             double subMainSpacingMm = Math.Max(6000.0, opts.SubMainSpacingM * 1000.0);
             double maxBranchDn = Math.Max(25.0, opts.MaxBranchDnMm);
 
-            // تجهيز مناسيب الشبكة لكل دور لبناء الرايزر متصلاً طابقاً بطابق عبر Tees/Elbows
+            // تجهيز مناسيب الشبكة لكل دور مع احترام منسوب السقف/الرشاشات (أوطى ليفل) ومنسوب الماسورة العمومية 6" (أعلى ليفل)!
             var floorNetZFt = new List<double>();
             foreach (var fp in orderedFloors)
             {
                 var lRooms = scan.Rooms.Where(r0 => r0.LevelElementId == fp.LevelElementId).ToList();
-                double avgCeilH = lRooms.Count > 0 ? lRooms.Average(r0 => r0.CeilingHeightMm) : 3000.0;
-                floorNetZFt.Add(RevitUnitHelper.MmToFeet(fp.ElevationM * 1000.0 + avgCeilH + opts.NetworkOffsetAboveCeilingMm));
+                double autoCeilH = lRooms.Count > 0 ? lRooms.Average(r0 => r0.CeilingHeightMm) : 3000.0;
+                double effCeilH = opts.OverrideSprinklerCeilingLevelM > 1.5
+                    ? (opts.OverrideSprinklerCeilingLevelM * 1000.0)
+                    : autoCeilH;
+                double effMainH = opts.OverrideMainPipeLevelM > 1.8
+                    ? Math.Max(effCeilH + 280.0, opts.OverrideMainPipeLevelM * 1000.0)
+                    : (effCeilH + opts.NetworkOffsetAboveCeilingMm);
+
+                floorNetZFt.Add(RevitUnitHelper.MmToFeet(fp.ElevationM * 1000.0 + effMainH));
             }
 
             // Breeching Inlet في أسفل الرايزر
@@ -235,7 +244,7 @@ namespace MepAutoBim.Revit.Engines
                     {
                         if (rm.Activity == RoomActivityKind.ElectricalOrMech) continue;
                         var grid = EngineeringCodeCore.ComputeUniformAlignedGrid(rm.OuterBoundary, maxSxM, maxSyM, levelCols, 300.0);
-                        double ceilZMm = rm.LevelElevationMm + rm.CeilingHeightMm;
+                        double ceilZMm = opts.OverrideSprinklerCeilingLevelM > 1.5 ? (floorZMm + opts.OverrideSprinklerCeilingLevelM * 1000.0) : (rm.LevelElevationMm + rm.CeilingHeightMm);
                         foreach (var pt in grid.Points)
                         {
                             XYZ spkPt = new XYZ(RevitUnitHelper.MmToFeet(pt.X), RevitUnitHelper.MmToFeet(pt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
@@ -474,51 +483,117 @@ namespace MepAutoBim.Revit.Engines
 
             double subXFt = startNode.X;
             double netZFt = startNode.Z;
-            double staggerFt = RevitUnitHelper.MmToFeet(300.0);
-            double startTrimFt = RevitUnitHelper.MmToFeet(95.0);
-
-            // 1) تحديد آخر نقطة للـ Sub-Main (شاملة إزاحة 300 مم إن كان آخر صف فيه يمين وشمال)
-            var lastRow = dirRows[dirRows.Count - 1];
-            var lastRight = lastRow.Where(h0 => h0.PtMm.X >= subMainXMm - 30.0).ToList();
-            var lastLeft = lastRow.Where(h0 => h0.PtMm.X < subMainXMm - 30.0).ToList();
-            double lastRightYFt = lastRight.Count > 0 ? lastRight.Average(p0 => p0.TopConnectXyz.Y) : lastRow.Average(p0 => p0.TopConnectXyz.Y);
-            double lastLeftYFt = lastLeft.Count > 0 ? lastLeft.Average(p0 => p0.TopConnectXyz.Y) : lastRightYFt;
-            double lastTeeMaxYFt = lastRight.Count > 0 && lastLeft.Count > 0
-                ? (Math.Abs(lastLeftYFt - lastRightYFt) < staggerFt ? (lastRightYFt + signY * staggerFt) : (signY > 0 ? Math.Max(lastRightYFt, lastLeftYFt) : Math.Min(lastRightYFt, lastLeftYFt)))
-                : (lastRight.Count > 0 ? lastRightYFt : lastLeftYFt);
-
-            double firstYFt = startNode.Y + signY * startTrimFt;
-            if (signY * (lastTeeMaxYFt - firstYFt) < RevitUnitHelper.MmToFeet(140.0))
-                firstYFt = startNode.Y;
-
             int totalSubHeads = dirRows.Sum(r0 => r0.Count);
-            double autoSubDn = EngineeringCodeCore.GetFirePipeDnMm(Math.Max(1, totalSubHeads));
-            double subDn = opts.SubMainDnMm > 20.0 ? Math.Max(opts.SubMainDnMm, Math.Min(opts.FeedMainDnMm, autoSubDn)) : autoSubDn;
+            double firstAutoDn = EngineeringCodeCore.GetFirePipeDnMm(Math.Max(1, totalSubHeads));
+            double maxSubDn = opts.SubMainDnMm > 20.0 ? Math.Max(opts.SubMainDnMm, Math.Min(opts.FeedMainDnMm, firstAutoDn)) : firstAutoDn;
 
-            // إنشاء Sub-Main واحد مستمر بالكامل داخل قائمة مقاطع subMainSegments
-            Pipe initialSub = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id,
-                new XYZ(subXFt, firstYFt, netZFt),
-                new XYZ(subXFt, lastTeeMaxYFt, netZFt),
-                subDn, runTag, $"Sub-Main DN{subDn:0}");
-            if (initialSub == null) return null;
-            report.PipesCreated++;
+            // إزاحة ديناميكية حسب قطر الـ Sub-Main (4" = 340mm، 6" = 510mm) حتى لا يتصادم أي Tee يمين مع Tee شمال!
+            double staggerFt = RevitUnitHelper.MmToFeet(Math.Max(340.0, maxSubDn * 3.4));
+            double startTrimFt = RevitUnitHelper.MmToFeet(Math.Max(100.0, maxSubDn * 0.9));
 
-            var subMainSegments = new List<Pipe> { initialSub };
+            // 1) حساب نقاط التقاطع وتقسيم الـ Sub-Main إلى نطاقات قطر متدرجة وفق NFPA 13 (4" → 3" → 2.5" → 2")
+            var rowYList = new List<(double RightYFt, double LeftYFt, double MaxYFt, int HeadCount)>();
+            foreach (var row in dirRows)
+            {
+                var rH = row.Where(h0 => h0.PtMm.X >= subMainXMm - 30.0).ToList();
+                var lH = row.Where(h0 => h0.PtMm.X < subMainXMm - 30.0).ToList();
+                double rY = rH.Count > 0 ? rH.Average(p0 => p0.TopConnectXyz.Y) : row.Average(p0 => p0.TopConnectXyz.Y);
+                double lHeadY = lH.Count > 0 ? lH.Average(p0 => p0.TopConnectXyz.Y) : rY;
+                double lTeeY = (rH.Count > 0 && lH.Count > 0 && Math.Abs(lHeadY - rY) < staggerFt * 0.92)
+                    ? (rY + signY * staggerFt)
+                    : lHeadY;
+                double farY = signY > 0 ? Math.Max(rY, lTeeY) : Math.Min(rY, lTeeY);
+                rowYList.Add((rY, lTeeY, farY, row.Count));
+            }
+
+            // تجميع الصفوف في نطاقات قطر متدرجة للـ Sub-Main
+            var subZones = new List<(double DnMm, int StartRow, int EndRow)>();
+            int remHeads = totalSubHeads;
+            int zStart = 0;
+            double zDn = Math.Min(opts.FeedMainDnMm, Math.Max(50.0, EngineeringCodeCore.GetFirePipeDnMm(remHeads)));
+            if (opts.SubMainDnMm > 20.0 && zStart == 0) zDn = Math.Max(zDn, Math.Min(opts.FeedMainDnMm, opts.SubMainDnMm));
+
+            for (int r = 1; r < dirRows.Count; r++)
+            {
+                remHeads -= dirRows[r - 1].Count;
+                double nextDn = Math.Min(zDn, Math.Max(50.0, EngineeringCodeCore.GetFirePipeDnMm(Math.Max(1, remHeads))));
+                if (Math.Abs(nextDn - zDn) > 1.0)
+                {
+                    subZones.Add((zDn, zStart, r - 1));
+                    zStart = r;
+                    zDn = nextDn;
+                }
+            }
+            subZones.Add((zDn, zStart, dirRows.Count - 1));
+
+            // إنشاء مقاطع الـ Sub-Main لكل نطاق قطر وربطها بـ Reducer أصلي بين الصفوف!
+            var subMainSegments = new List<Pipe>();
+            double cursorYFt = startNode.Y + signY * startTrimFt;
+            if (signY * (rowYList[rowYList.Count - 1].MaxYFt - cursorYFt) < RevitUnitHelper.MmToFeet(140.0))
+                cursorYFt = startNode.Y;
+
+            Pipe prevSubZone = null;
+            double subTransPadFt = RevitUnitHelper.MmToFeet(260.0);
+            double subTransGapFt = RevitUnitHelper.MmToFeet(160.0);
+
+            for (int z = 0; z < subZones.Count; z++)
+            {
+                var zn = subZones[z];
+                bool isLastZ = (z == subZones.Count - 1);
+                double zoneFarYFt = rowYList[zn.EndRow].MaxYFt;
+                double segEndYFt = zoneFarYFt;
+
+                if (!isLastZ)
+                {
+                    double nextRowNearYFt = signY > 0
+                        ? Math.Min(rowYList[zn.EndRow + 1].RightYFt, rowYList[zn.EndRow + 1].LeftYFt)
+                        : Math.Max(rowYList[zn.EndRow + 1].RightYFt, rowYList[zn.EndRow + 1].LeftYFt);
+                    double gapRows = Math.Abs(nextRowNearYFt - zoneFarYFt);
+                    segEndYFt = gapRows > RevitUnitHelper.MmToFeet(700.0)
+                        ? (zoneFarYFt + signY * subTransPadFt)
+                        : ((zoneFarYFt + nextRowNearYFt) * 0.5);
+                }
+
+                double segStartYFt = cursorYFt;
+                if (z > 0 && Math.Abs(segEndYFt - cursorYFt) > subTransGapFt * 2.2)
+                    segStartYFt = cursorYFt + signY * subTransGapFt;
+
+                Pipe sp = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id,
+                    new XYZ(subXFt, segStartYFt, netZFt),
+                    new XYZ(subXFt, segEndYFt, netZFt),
+                    zn.DnMm, runTag, $"Sub-Main DN{zn.DnMm:0}");
+
+                if (sp != null)
+                {
+                    report.PipesCreated++;
+                    subMainSegments.Add(sp);
+                    if (prevSubZone != null)
+                    {
+                        doc.Regenerate();
+                        XYZ transMid = new XYZ(subXFt, (cursorYFt + segStartYFt) * 0.5, netZFt);
+                        if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevSubZone, sp, transMid))
+                            report.TransitionsCreated++;
+                    }
+                    prevSubZone = sp;
+                    cursorYFt = segEndYFt;
+                }
+            }
+
+            if (subMainSegments.Count == 0) return null;
             doc.Regenerate();
 
-            // 2) لكل صف: بناء فرع اليمين (مرة واحدة فقط!) وفرع الشمال (مرة واحدة فقط!) وربط كل منهما بـ Tee حقيقي عبر BreakPipeAndConnectTeeInList!
+            // 2) لكل صف: بناء فرع اليمين وفرع الشمال وربط كل منهما بـ Tee حقيقي مضمون عبر BreakPipeAndConnectTeeInList!
             for (int r = 0; r < dirRows.Count; r++)
             {
                 var row = dirRows[r];
-                bool isLastRow = (r == dirRows.Count - 1);
-
                 var rightHeads = row.Where(h0 => h0.PtMm.X >= subMainXMm - 30.0).OrderBy(h0 => h0.PtMm.X).ToList();
                 var leftHeads = row.Where(h0 => h0.PtMm.X < subMainXMm - 30.0).OrderByDescending(h0 => h0.PtMm.X).ToList();
 
                 bool hasR = rightHeads.Count > 0;
                 bool hasL = leftHeads.Count > 0;
 
-                double rightYFt = hasR ? rightHeads.Average(p0 => p0.TopConnectXyz.Y) : row.Average(p0 => p0.TopConnectXyz.Y);
+                double rightYFt = rowYList[r].RightYFt;
+                double leftTeeYFt = rowYList[r].LeftYFt;
                 double leftHeadsYFt = hasL ? leftHeads.Average(p0 => p0.TopConnectXyz.Y) : rightYFt;
 
                 if (hasR)
@@ -539,12 +614,6 @@ namespace MepAutoBim.Revit.Engines
 
                 if (hasL)
                 {
-                    // لو اليمين والشمال قريبان جداً في Y (< 280mm): نزيح نقطة الـ Tee للشمال بمقدار 300 مم على الـ Sub-Main
-                    // ثم نعيد الخط إلى leftHeadsYFt فوراً بعد 260 مم من الـ Sub-Main ليمشي خط واحد مستقيم فوق كل رشاشات الشمال!
-                    double leftTeeYFt = (hasR && Math.Abs(leftHeadsYFt - rightYFt) < RevitUnitHelper.MmToFeet(280.0))
-                        ? (rightYFt + signY * staggerFt)
-                        : leftHeadsYFt;
-
                     XYZ lNode = new XYZ(subXFt, leftTeeYFt, netZFt);
                     Pipe leftBr = BuildConnectedBranchSide(
                         doc, lvl, sysTypeId, pipeTypeId, lNode, leftHeadsYFt, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt);
@@ -560,8 +629,8 @@ namespace MepAutoBim.Revit.Engines
                 }
             }
 
-            // إعادة أقرب مقطع Sub-Main إلى startNode لربطه بالـ Feed Main
-            return OrthogonalRouterHelper.FindSegmentContainingPoint(subMainSegments, new XYZ(subXFt, firstYFt, netZFt), out _) ?? initialSub;
+            return OrthogonalRouterHelper.FindSegmentContainingPoint(subMainSegments, new XYZ(subXFt, startNode.Y + signY * startTrimFt, netZFt), out _)
+                ?? subMainSegments[0];
         }
 
         /// <summary>
@@ -793,6 +862,14 @@ namespace MepAutoBim.Revit.Engines
                 farthestPt = bNode;
             }
 
+            // إصلاح جذري: بعد تقسيم branchSegments بـ BreakCurve قد ينقل Revit الـ ElementId الأصلي للنصف البعيد،
+            // لذلك نعيد دائماً المقطع الفعلي الملامس لنقطة الـ Sub-Main حتى يركّب Tee الـ Sub-Main بنسبة 100%!
+            if (Math.Abs(targetBranchYFt - subTeeNode.Y) <= RevitUnitHelper.MmToFeet(60.0) || distToFirstFt <= RevitUnitHelper.MmToFeet(650.0))
+            {
+                Pipe actualNearSeg = OrthogonalRouterHelper.FindSegmentContainingPoint(
+                    branchSegments, new XYZ(startXFt, branchYFt, netZFt), out _);
+                if (actualNearSeg != null) return actualNearSeg;
+            }
             return entryPipeForSubMain;
         }
 
