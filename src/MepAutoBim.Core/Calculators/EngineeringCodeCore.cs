@@ -186,13 +186,14 @@ namespace MepAutoBim.Core.Calculators
             double safeAspect = Math.Max(1.5, Math.Min(5.0, maxAspectRatio));
             double effMaxW = Math.Max(300.0, Math.Min(maxWidthMm, maxHeightMm * safeAspect));
 
-            double hMm = Math.Min(maxHeightMm, Math.Max(200.0, Math.Ceiling((Math.Sqrt(reqAreaM2 / 2.0) * 1000.0) / 50.0) * 50.0));
-            double wMm = Math.Max(200.0, Math.Ceiling(((reqAreaM2 / (hMm / 1000.0)) * 1000.0) / 50.0) * 50.0);
+            double minDimMm = cfm <= 360.0 ? 150.0 : 200.0;
+            double hMm = Math.Min(maxHeightMm, Math.Max(minDimMm, Math.Ceiling((Math.Sqrt(reqAreaM2 / 2.0) * 1000.0) / 50.0) * 50.0));
+            double wMm = Math.Max(minDimMm, Math.Ceiling(((reqAreaM2 / (hMm / 1000.0)) * 1000.0) / 50.0) * 50.0);
 
             while ((wMm > hMm * safeAspect || wMm > effMaxW) && hMm < maxHeightMm)
             {
                 hMm = Math.Min(maxHeightMm, hMm + 50.0);
-                wMm = Math.Max(200.0, Math.Ceiling(((reqAreaM2 / (hMm / 1000.0)) * 1000.0) / 50.0) * 50.0);
+                wMm = Math.Max(minDimMm, Math.Ceiling(((reqAreaM2 / (hMm / 1000.0)) * 1000.0) / 50.0) * 50.0);
             }
 
             wMm = Math.Min(effMaxW, wMm);

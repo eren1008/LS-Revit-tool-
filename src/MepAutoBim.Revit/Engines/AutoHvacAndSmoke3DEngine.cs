@@ -13,8 +13,9 @@ namespace MepAutoBim.Revit.Engines
 {
     public enum TerminalConnectionMode
     {
-        FlexDuct = 0,   // فليكسيبل تلقائي يربط الجريلة بالبرانش (الوضع الافتراضي)
-        RigidDuct = 1   // صاج صلب مباشر (Rigid Drop + Elbow/Tee)
+        FlexDuctSide = 0,   // فليكسيبل من الجنب (Side Take-Off — افتراضي SMACNA بدون تطبيب الوش)
+        FlexDuctBottom = 1, // فليكسيبل من البطن (Bottom Take-Off)
+        RigidDuct = 2       // صاج صلب مباشر (Rigid Drop + Elbow/Tee)
     }
 
     public class Hvac3DOptions
@@ -32,7 +33,7 @@ namespace MepAutoBim.Revit.Engines
         public bool AutoInsertFsdAtFireWalls { get; set; } = true;
 
         // خيارات المستخدم الصريحة (v1.5.0):
-        public TerminalConnectionMode TerminalConnection { get; set; } = TerminalConnectionMode.FlexDuct; // فليكسيبل افتراضياً
+        public TerminalConnectionMode TerminalConnection { get; set; } = TerminalConnectionMode.FlexDuctSide; // فليكسيبل افتراضياً
         public bool PlaceVolumeControlDamper { get; set; } = true;  // VCD مفعّل افتراضياً ويمكن إزالته بشكل مستقل
         public double EspSafetyPercent { get; set; } = 15.0;
     }
@@ -107,7 +108,7 @@ namespace MepAutoBim.Revit.Engines
             Hvac3DOptions opts,
             DedicatedRunSession runSession = null)
         {
-            string connLbl = opts.TerminalConnection == TerminalConnectionMode.FlexDuct ? "Flex Duct" : "Rigid Duct";
+            string connLbl = opts.TerminalConnection == TerminalConnectionMode.RigidDuct ? "Rigid Duct" : (opts.TerminalConnection == TerminalConnectionMode.FlexDuctBottom ? "Flex Duct (Bottom)" : "Flex Duct (Side)");
             var report = new Hvac3DReport
             {
                 ModeLabel = $"HVAC 3D ({connLbl} | VCD={(opts.PlaceVolumeControlDamper ? "ON" : "OFF")})",
@@ -554,10 +555,9 @@ namespace MepAutoBim.Revit.Engines
             double ductZFt = trunkNode.Z;
             double remSubCfm = dirRows.Sum(r0 => r0.Sum(x0 => x0.Cfm));
 
-            // نقطة بداية الـ Sub-Main تكون خارج جدار الـ Main Trunk بـ 110 مم لتركيب Take-Off سليم بدون أي تداخل!
+            bool isFlexSide = (opts.TerminalConnection == TerminalConnectionMode.FlexDuctSide) && (flexType != null);
             double curYFt = trunkNode.Y + signY * (parentTrunk != null ? (halfTrunkWFt + RevitUnitHelper.MmToFeet(110.0)) : 0.0);
-            double gapTransFt = RevitUnitHelper.MmToFeet(190.0);
-            double pastBranchPadFt = RevitUnitHelper.MmToFeet(820.0);
+            double gapTransFt = RevitUnitHelper.MmToFeet(200.0);
 
             Duct prevSubDuct = null;
             double prevSubW = 0.0, prevSubH = 0.0;
@@ -568,24 +568,67 @@ namespace MepAutoBim.Revit.Engines
                 bool isLastRow = (r == dirRows.Count - 1);
                 double rowYFt = RevitUnitHelper.MmToFeet(row.Average(p0 => p0.PtMm.Y));
 
+                // توحيد محور البرانش هنا بالضبط (إزاحة 580 مم باتجاه signY في وضع Flex-Side حتى لا يتداخل الصاج مع الديفيوزر ولا ينفصل أبداً عن الـ Sub-Main!)
+                double branchLineYFt = isFlexSide ? (rowYFt + signY * RevitUnitHelper.MmToFeet(580.0)) : rowYFt;
+
+                var rightTerms = row.Where(x0 => x0.PtMm.X >= subXMm - 30.0).OrderBy(x0 => x0.PtMm.X).ToList();
+                var leftTerms = row.Where(x0 => x0.PtMm.X < subXMm - 30.0).OrderByDescending(x0 => x0.PtMm.X).ToList();
+                bool hasR = rightTerms.Count > 0;
+                bool hasL = leftTerms.Count > 0;
+                bool isSingleLastCorner = isLastRow && (hasR ^ hasL);
+
                 EngineeringCodeCore.SizeRectangularDuct(
-                    Math.Max(100.0, remSubCfm), maxVel * 0.90, maxW, maxH, opts.MaxAspectRatio,
+                    Math.Max(100.0, remSubCfm), maxVel * 0.85, maxW, maxH, opts.MaxAspectRatio,
                     out double sW, out double sH, out double sVel, out double sDp);
 
-                // مسلوب نظيف (Reducer) بفجوة 190 مم بعد الصف السابق عند تغيّر المقاس
+                // ضمان عدم تضخم الارتفاع مقارنة بالمقطع السابق حتى يكون السلب (Reducer) أفقياً أنيقاً
+                if (prevSubDuct != null && prevSubH > 150.0)
+                    sH = Math.Min(sH, prevSubH);
+
+                // ضمان وجود سلب (Reducer) حقيقي واضح بعد كل صف يأخذ تدفقاً معتبراً (إذا نزل الـ CFM > 20% وبقي المقاس نفسه نصغّر العرض 50 مم إن سمحت السرعة)
+                if (prevSubDuct != null && Math.Abs(sW - prevSubW) < 10.0 && Math.Abs(sH - prevSubH) < 10.0 && prevSubW >= 250.0)
+                {
+                    double testW = prevSubW - 50.0;
+                    double qM3s = Math.Max(0.05, remSubCfm * 0.000471947);
+                    double testVel = qM3s / ((testW / 1000.0) * (sH / 1000.0));
+                    if (testVel <= maxVel * 1.05)
+                        sW = testW;
+                }
+
+                // تقدير عرض أكبر تفريعة تخرج عند هذا الصف لضمان أن الـ Sub-Main يمتد بعدها بـ 260 مم صافية للـ Take-Off ثم السلب!
+                double maxRowSideCfm = Math.Max(rightTerms.Sum(t0 => t0.Cfm), leftTerms.Sum(t0 => t0.Cfm));
+                EngineeringCodeCore.SizeRectangularDuct(
+                    Math.Max(100.0, maxRowSideCfm), maxVel * 0.65, maxW, sH, opts.MaxAspectRatio,
+                    out double estBrW, out _, out _, out _);
+                double halfEstBrWFt = RevitUnitHelper.MmToFeet(Math.Max(150.0, estBrW) * 0.5);
+
+                // فجوة المسلوب (Reducer) 200 مم بعد المقطع السابق مباشرةً
                 double segStartYFt = curYFt;
                 bool needsTrans = prevSubDuct != null && (Math.Abs(sW - prevSubW) > 10.0 || Math.Abs(sH - prevSubH) > 10.0);
-                if (needsTrans && Math.Abs(rowYFt - curYFt) > gapTransFt * 2.0)
+                if (needsTrans && signY * (branchLineYFt - curYFt) > gapTransFt * 2.0)
                     segStartYFt = curYFt + signY * gapTransFt;
 
-                // يمتد المقطع 220 مم بعد محور الصف لكي يجد Take-Off اليمين والشمال جدار صاج نظيفاً ومستقيماً
-                double segEndYFt = rowYFt + signY * pastBranchPadFt;
-                if (isLastRow && Math.Abs(rowYFt - segStartYFt) > RevitUnitHelper.MmToFeet(250.0))
-                    segEndYFt = rowYFt + signY * RevitUnitHelper.MmToFeet(180.0);
+                // نهاية مقطع الـ Sub-Main محسوبة بدقة حول branchLineYFt (يستحيل أن ينفصل الفرع عن الـ Sub-Main!)
+                double segEndYFt;
+                if (isSingleLastCorner)
+                {
+                    // آخر صف بجهة واحدة -> ننهي الـ Sub-Main قبل محور الفرع بمسافة كوع 90° نظيف!
+                    double elbowSetbackFt = RevitUnitHelper.MmToFeet(Math.Max(220.0, sW * 0.55));
+                    segEndYFt = branchLineYFt - signY * elbowSetbackFt;
+                    if (signY * (segEndYFt - segStartYFt) < RevitUnitHelper.MmToFeet(200.0))
+                    {
+                        isSingleLastCorner = false;
+                        segEndYFt = branchLineYFt + signY * (halfEstBrWFt + RevitUnitHelper.MmToFeet(260.0));
+                    }
+                }
+                else
+                {
+                    // يمتد الـ Sub-Main بمقدار halfEstBrW + 260mm بعد محور التفريعة ليركب الـ Take-Off بـ 45° وبعده السلب (Reducer) بنظافة!
+                    segEndYFt = branchLineYFt + signY * (halfEstBrWFt + RevitUnitHelper.MmToFeet(260.0));
+                }
 
-                // حماية اتجاه المقطع حتى لا ينعكس لو كان الصف قريباً جداً
                 if (signY * (segEndYFt - segStartYFt) < RevitUnitHelper.MmToFeet(220.0))
-                    segEndYFt = segStartYFt + signY * RevitUnitHelper.MmToFeet(300.0);
+                    segEndYFt = segStartYFt + signY * RevitUnitHelper.MmToFeet(320.0);
 
                 XYZ pSub1 = new XYZ(subXFt, segStartYFt, ductZFt);
                 XYZ pSub2 = new XYZ(subXFt, segEndYFt, ductZFt);
@@ -596,6 +639,7 @@ namespace MepAutoBim.Revit.Engines
                     report.DuctsCreated++;
                     straightFrictionPa += RevitUnitHelper.FeetToMeters(pSub1.DistanceTo(pSub2)) * sDp;
                     sumVel += sVel; velSamples++;
+                    doc.Regenerate();
 
                     if (prevSubDuct != null)
                     {
@@ -605,7 +649,6 @@ namespace MepAutoBim.Revit.Engines
                     }
                     else if (parentTrunk != null)
                     {
-                        // إذا كان الركن نهائياً لفرع واحد -> كوع 90° أصلي (NewElbowFitting)! وإلا Take-Off مائل حقيقي!
                         if (useCornerElbowAtTrunk)
                         {
                             if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, parentTrunk, curSubDuct, trunkNode))
@@ -633,18 +676,16 @@ namespace MepAutoBim.Revit.Engines
                     curYFt = segEndYFt;
                 }
 
-                // Level 3: بناء التفريعات يمين وشمال خارج جدار الـ Sub-Main + VCD Inline اختياري + ربط الجريلات (فليكسيبل أو صاج صلب)!
+                // Level 3: بناء التفريعات يمين وشمال من curSubDuct على نفس محور branchLineYFt بالضبط!
                 double halfSubWFt = RevitUnitHelper.MmToFeet(Math.Max(200.0, sW) * 0.5);
-                var rightTerms = row.Where(x0 => x0.PtMm.X >= subXMm - 30.0).OrderBy(x0 => x0.PtMm.X).ToList();
-                var leftTerms = row.Where(x0 => x0.PtMm.X < subXMm - 30.0).OrderByDescending(x0 => x0.PtMm.X).ToList();
-
                 foreach (var sidePair in new[] { (SignX: 1.0, Terms: rightTerms), (SignX: -1.0, Terms: leftTerms) })
                 {
                     if (sidePair.Terms.Count == 0 || curSubDuct == null) continue;
 
                     BuildConnectedBranchSideDuct(
                         doc, floorView, lvl, ductTypeId, mechSysTypeId, flexType, preferTap,
-                        curSubDuct, subXFt, rowYFt, ductZFt, halfSubWFt, sidePair.SignX, sidePair.Terms,
+                        curSubDuct, subXFt, branchLineYFt, rowYFt, ductZFt, halfSubWFt, sidePair.SignX,
+                        isSingleLastCorner, sidePair.Terms,
                         fireWalls, placedFsdPtsMm, profile, opts, isSmoke, maxVel, maxW, maxH,
                         levelName, runTag, report, ref straightFrictionPa, ref sumVel, ref velSamples);
                 }
@@ -663,10 +704,12 @@ namespace MepAutoBim.Revit.Engines
             bool preferTap,
             Duct parentSubMain,
             double subXFt,
-            double rowYFt,
+            double branchLineYFt,
+            double diffuserRowYFt,
             double ductZFt,
             double halfSubWFt,
             double signX,
+            bool connectAsCornerElbow,
             List<PlacedAirTerminalNode> sideTerms,
             List<MepWallModel> fireWalls,
             List<MepPt2D> placedFsdPtsMm,
@@ -683,7 +726,6 @@ namespace MepAutoBim.Revit.Engines
             ref double sumVel,
             ref int velSamples)
         {
-            // ارتفاع الصاج الفرعي يجب ألا يتجاوز ارتفاع الصاج الرئيسي (شرط أساسي لنجاح NewTakeoffFitting في Revit!)
             double parentHMm = maxH;
             try
             {
@@ -694,22 +736,26 @@ namespace MepAutoBim.Revit.Engines
 
             double remBrCfm = sideTerms.Sum(t0 => t0.Cfm);
             double gapTransFt = RevitUnitHelper.MmToFeet(190.0);
-            double tapClearFt = halfSubWFt + RevitUnitHelper.MmToFeet(100.0);
+            double tapClearFt = connectAsCornerElbow
+                ? (halfSubWFt + RevitUnitHelper.MmToFeet(160.0))
+                : (halfSubWFt + RevitUnitHelper.MmToFeet(110.0));
             double vcdHalfLenFt = RevitUnitHelper.MmToFeet(60.0);
-            double flexOffsetBeforeLastFt = RevitUnitHelper.MmToFeet(720.0);
-            bool isFlexMode = (opts.TerminalConnection == TerminalConnectionMode.FlexDuct) && (flexType != null);
-            double branchLineYFt = isFlexMode ? (rowYFt + RevitUnitHelper.MmToFeet(520.0)) : rowYFt;
+            bool useFlex = (opts.TerminalConnection != TerminalConnectionMode.RigidDuct) && (flexType != null);
+            bool flexFromBottom = (opts.TerminalConnection == TerminalConnectionMode.FlexDuctBottom);
+
+            // مسافة تمديد الصاج بعد آخر جريلة (320 مم) حتى يخرج الفليكسيبل دائماً من الجنب أو البطن وليس من الوش الأمامي أبداً!
+            double deadEndCushionFt = useFlex ? RevitUnitHelper.MmToFeet(320.0) : 0.0;
+            double postDiffuserPadFt = RevitUnitHelper.MmToFeet(240.0);
 
             XYZ junctionOnSub = new XYZ(subXFt, branchLineYFt, ductZFt);
             double curXFt = subXFt + signX * tapClearFt;
             Duct prevBr = null;
             double prevBrW = 0.0, prevBrH = 0.0;
 
-            // حفظ كل مقطع برانش مع الجريلة الخاصة به للربط في المرحلة الثانية (بعد إتمام جميع الـ Reducers!)
             var branchAttachments = new List<(Duct BranchDuct, PlacedAirTerminalNode Term, double BW, double BH, bool IsLast)>();
 
             // =====================================================================
-            // المرحلة 1: بناء مقاطع الصاج + Take-Off + VCD Inline + جميع الـ Reducers أولاً!
+            // المرحلة 1: بناء مقاطع البرانش + 45° Take-Off (أو كوع 90° في النهاية) + VCD Inline + السلب (Reducers) بعد كل جريلة!
             // =====================================================================
             for (int i = 0; i < sideTerms.Count; i++)
             {
@@ -717,29 +763,45 @@ namespace MepAutoBim.Revit.Engines
                 bool isLast = (i == sideTerms.Count - 1);
                 double termXFt = term.TopConnectXyz.X;
 
+                // تحجيم هادئ للبرانش (maxVel * 0.65 ≈ 4.0 m/s وفق SMACNA) حتى يتدرج المقاس بوضوح مع كل سلب (Reducer)!
                 EngineeringCodeCore.SizeRectangularDuct(
-                    Math.Max(100.0, remBrCfm), maxVel * 0.78, maxW, parentHMm, opts.MaxAspectRatio,
+                    Math.Max(100.0, remBrCfm), maxVel * 0.65, maxW, parentHMm, opts.MaxAspectRatio,
                     out double bW, out double bH, out double bVel, out double bDp);
                 bH = Math.Min(bH, parentHMm);
 
-                double targetEndXFt = termXFt;
-                if (isLast && opts.TerminalConnection == TerminalConnectionMode.FlexDuct && flexType != null)
+                // توحيد ارتفاع البرانش مع المقطع السابق إن أمكن وضمان سلب واضح في العرض بعد كل تفريعة جريلة!
+                if (prevBr != null)
                 {
-                    if (signX * (termXFt - curXFt) > flexOffsetBeforeLastFt + RevitUnitHelper.MmToFeet(350.0))
-                        targetEndXFt = termXFt - signX * flexOffsetBeforeLastFt;
+                    bH = Math.Min(bH, prevBrH);
+                    if (Math.Abs(bW - prevBrW) < 10.0 && Math.Abs(bH - prevBrH) < 10.0 && prevBrW >= 200.0)
+                    {
+                        double steppedW = prevBrW - 50.0;
+                        double qM3s = Math.Max(0.05, remBrCfm * 0.000471947);
+                        double testVel = qM3s / ((steppedW / 1000.0) * (bH / 1000.0));
+                        if (testVel <= maxVel * 0.90)
+                            bW = steppedW;
+                    }
                 }
 
-                // مسلوب نظيف (Reducer / Transition) بفجوة 190 مم عند تغيّر مقاس البرانش
+                // يمتد الصاج بعد الجريلة بـ 240 مم (للوضع الوسطي حتى يركب الـ Reducer بعدها) أو 320 مم (لآخر جريلة ليخرج الفليكسيبل من الجنب/البطن!)
+                double targetEndXFt = isLast
+                    ? (termXFt + signX * deadEndCushionFt)
+                    : (termXFt + signX * postDiffuserPadFt);
+
                 double segStartXFt = curXFt;
                 bool needsTrans = prevBr != null && (Math.Abs(bW - prevBrW) > 10.0 || Math.Abs(bH - prevBrH) > 10.0);
                 if (needsTrans && signX * (targetEndXFt - curXFt) > gapTransFt * 2.0)
                     segStartXFt = curXFt + signX * gapTransFt;
 
+                if (signX * (targetEndXFt - segStartXFt) < RevitUnitHelper.MmToFeet(260.0))
+                    targetEndXFt = segStartXFt + signX * RevitUnitHelper.MmToFeet(320.0);
+
                 Duct curBr = null;
 
                 if (i == 0 && opts.PlaceVolumeControlDamper && signX * (targetEndXFt - segStartXFt) > RevitUnitHelper.MmToFeet(620.0))
                 {
-                    double stubLenFt = RevitUnitHelper.MmToFeet(240.0);
+                    // طول وصلة الـ Take-Off قبل الـ VCD (200 مم حسب SMACNA)
+                    double stubLenFt = RevitUnitHelper.MmToFeet(220.0);
                     double vcdCenterXFt = segStartXFt + signX * (stubLenFt + vcdHalfLenFt);
 
                     XYZ stubP1 = new XYZ(segStartXFt, branchLineYFt, ductZFt);
@@ -749,14 +811,12 @@ namespace MepAutoBim.Revit.Engines
 
                     Duct stubDuct = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, stubP1, stubP2, bW, bH, runTag, $"Takeoff Stub {bW:0}x{bH:0}");
                     Duct bodyDuct = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, bodyP1, bodyP2, bW, bH, runTag, $"Branch {bW:0}x{bH:0}");
+                    doc.Regenerate();
 
                     if (stubDuct != null)
                     {
                         report.DuctsCreated++;
-                        if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentSubMain, stubDuct, junctionOnSub))
-                            report.TeesOrTakeoffsCreated++;
-                        else if (OrthogonalRouterHelper.BreakDuctAndConnectTee(doc, parentSubMain, stubDuct, junctionOnSub, out _))
-                            report.TeesOrTakeoffsCreated++;
+                        ConnectBranchEntryToSubMain(doc, parentSubMain, stubDuct, junctionOnSub, connectAsCornerElbow, report);
                     }
 
                     XYZ vcdPt = new XYZ(vcdCenterXFt, branchLineYFt, ductZFt);
@@ -772,6 +832,7 @@ namespace MepAutoBim.Revit.Engines
                         report.DuctsCreated++;
                         straightFrictionPa += RevitUnitHelper.FeetToMeters(stubP1.DistanceTo(bodyP2)) * bDp;
                         sumVel += bVel; velSamples++;
+                        doc.Regenerate();
 
                         if (stubDuct != null)
                         {
@@ -791,9 +852,6 @@ namespace MepAutoBim.Revit.Engines
                 }
                 else
                 {
-                    if (signX * (targetEndXFt - segStartXFt) < RevitUnitHelper.MmToFeet(180.0))
-                        targetEndXFt = segStartXFt + signX * RevitUnitHelper.MmToFeet(240.0);
-
                     XYZ p1 = new XYZ(segStartXFt, branchLineYFt, ductZFt);
                     XYZ p2 = new XYZ(targetEndXFt, branchLineYFt, ductZFt);
                     curBr = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, p1, p2, bW, bH, runTag, $"Branch {bW:0}x{bH:0}");
@@ -802,13 +860,11 @@ namespace MepAutoBim.Revit.Engines
                         report.DuctsCreated++;
                         straightFrictionPa += RevitUnitHelper.FeetToMeters(p1.DistanceTo(p2)) * bDp;
                         sumVel += bVel; velSamples++;
+                        doc.Regenerate();
 
                         if (i == 0)
                         {
-                            if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentSubMain, curBr, junctionOnSub))
-                                report.TeesOrTakeoffsCreated++;
-                            else if (OrthogonalRouterHelper.BreakDuctAndConnectTee(doc, parentSubMain, curBr, junctionOnSub, out _))
-                                report.TeesOrTakeoffsCreated++;
+                            ConnectBranchEntryToSubMain(doc, parentSubMain, curBr, junctionOnSub, connectAsCornerElbow, report);
                         }
                         else if (prevBr != null)
                         {
@@ -835,18 +891,18 @@ namespace MepAutoBim.Revit.Engines
             }
 
             // =====================================================================
-            // المرحلة 2: ربط كل جريلة بالصاج (FlexDuct افتراضي أو Rigid Drop) بعد إتمام جميع الـ Reducers!
+            // المرحلة 2: ربط كل جريلة من الجنب (Side Take-Off) أو البطن (Bottom Take-Off) — لا يلمس الوش الأمامي أبداً!
             // =====================================================================
+            doc.Regenerate();
             foreach (var att in branchAttachments)
             {
-                bool useFlex = (opts.TerminalConnection == TerminalConnectionMode.FlexDuct) && (flexType != null);
                 if (useFlex)
                 {
                     double flexDiaMm = MepNetworkConnectivityHelper.ComputeRecommendedFlexDiameterMm(att.Term.Cfm, Math.Min(att.BW, att.BH));
                     FlexDuct fd = MepNetworkConnectivityHelper.ConnectBranchToTerminalWithFlexDuct(
                         doc, mechSysTypeId, flexType.Id, lvl.Id,
                         att.BranchDuct, att.Term.Element, att.Term.TopConnectXyz, flexDiaMm, runTag,
-                        allowEndConnector: att.IsLast);
+                        takeOffFromBottom: flexFromBottom);
                     if (fd != null)
                     {
                         report.FlexDuctsCreated++;
@@ -855,8 +911,8 @@ namespace MepAutoBim.Revit.Engines
                 }
                 else
                 {
-                    XYZ dropTop = new XYZ(att.Term.TopConnectXyz.X, rowYFt, ductZFt - RevitUnitHelper.MmToFeet(att.BH * 0.5 + 40.0));
-                    XYZ dropBot = new XYZ(att.Term.TopConnectXyz.X, rowYFt, att.Term.TopConnectXyz.Z);
+                    XYZ dropTop = new XYZ(att.Term.TopConnectXyz.X, diffuserRowYFt, ductZFt - RevitUnitHelper.MmToFeet(att.BH * 0.5 + 40.0));
+                    XYZ dropBot = new XYZ(att.Term.TopConnectXyz.X, diffuserRowYFt, att.Term.TopConnectXyz.Z);
                     if (dropTop.Z > dropBot.Z + RevitUnitHelper.MmToFeet(80.0))
                     {
                         double dropW = Math.Min(att.BW, 300.0);
@@ -865,7 +921,8 @@ namespace MepAutoBim.Revit.Engines
                         if (dropDuct != null)
                         {
                             report.DuctsCreated++;
-                            XYZ topJunc = new XYZ(att.Term.TopConnectXyz.X, rowYFt, ductZFt);
+                            doc.Regenerate();
+                            XYZ topJunc = new XYZ(att.Term.TopConnectXyz.X, diffuserRowYFt, ductZFt);
                             if (att.IsLast && MepNetworkConnectivityHelper.TryConnectElbowAt(doc, att.BranchDuct, dropDuct, topJunc))
                                 report.ElbowsCreated++;
                             else if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, att.BranchDuct, dropDuct, topJunc))
@@ -876,6 +933,28 @@ namespace MepAutoBim.Revit.Engines
                         }
                     }
                 }
+            }
+        }
+
+        private static void ConnectBranchEntryToSubMain(
+            Document doc, Duct parentSubMain, Duct branchEntry, XYZ junctionPt, bool connectAsCornerElbow, Hvac3DReport report)
+        {
+            if (parentSubMain == null || branchEntry == null) return;
+            if (connectAsCornerElbow)
+            {
+                if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, parentSubMain, branchEntry, junctionPt))
+                    report.ElbowsCreated++;
+                else if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentSubMain, branchEntry, junctionPt))
+                    report.TeesOrTakeoffsCreated++;
+            }
+            else
+            {
+                if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentSubMain, branchEntry, junctionPt))
+                    report.TeesOrTakeoffsCreated++;
+                else if (OrthogonalRouterHelper.BreakDuctAndConnectTee(doc, parentSubMain, branchEntry, junctionPt, out _))
+                    report.TeesOrTakeoffsCreated++;
+                else if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, parentSubMain, branchEntry, junctionPt))
+                    report.ElbowsCreated++;
             }
         }
 

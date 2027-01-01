@@ -121,17 +121,17 @@ namespace MepAutoBim.Revit.UI
                 Margin = new Thickness(4, 5, 4, 4)
             };
 
-            mainTabs.Items.Add(MakeTab("Fire", BuildSystemWithArchSubTab("Fire Fighting 3D", BuildFireDesignContent())));
-            mainTabs.Items.Add(MakeTab("HVAC", BuildSystemWithArchSubTab("HVAC & Smoke 3D", BuildHvacDesignContent())));
-            mainTabs.Items.Add(MakeTab("Alarm", BuildSystemWithArchSubTab("Fire Alarm, EL & EXIT", BuildAlarmDesignContent())));
-            mainTabs.Items.Add(MakeTab("Life Safety", BuildSystemWithArchSubTab("Life Safety BIM", BuildLifeSafetyDesignContent())));
+            mainTabs.Items.Add(MakeTab("Fire", BuildSystemWithArchSubTab("Fire Fighting 3D", BuildFireDesignContent(), MepSystemSheetKind.FireFighting)));
+            mainTabs.Items.Add(MakeTab("HVAC", BuildSystemWithArchSubTab("HVAC & Smoke 3D", BuildHvacDesignContent(), MepSystemSheetKind.HvacSupply, MepSystemSheetKind.SmokeExtract)));
+            mainTabs.Items.Add(MakeTab("Alarm", BuildSystemWithArchSubTab("Fire Alarm, EL & EXIT", BuildAlarmDesignContent(), MepSystemSheetKind.FireAlarmAndLighting)));
+            mainTabs.Items.Add(MakeTab("Life Safety", BuildSystemWithArchSubTab("Life Safety BIM", BuildLifeSafetyDesignContent(), MepSystemSheetKind.LifeSafety)));
             mainTabs.Items.Add(MakeTab("About", BuildAboutTab()));
 
             dock.Children.Add(mainTabs);
             Content = dock;
         }
 
-        private UIElement BuildSystemWithArchSubTab(string sysTitle, UIElement designUi)
+        private UIElement BuildSystemWithArchSubTab(string sysTitle, UIElement designUi, params MepSystemSheetKind[] systemKinds)
         {
             var innerTabs = new TabControl
             {
@@ -148,7 +148,133 @@ namespace MepAutoBim.Revit.UI
 
             innerTabs.Items.Add(MakeTab("Arch", archCtrl));
             innerTabs.Items.Add(MakeTab("Auto Design", designUi));
+            innerTabs.Items.Add(MakeTab("Views 2D/3D", BuildSystemViewsBrowserSubTab(sysTitle, systemKinds)));
             return innerTabs;
+        }
+
+        private UIElement BuildSystemViewsBrowserSubTab(string sysTitle, MepSystemSheetKind[] systemKinds)
+        {
+            var sp = new StackPanel { Margin = new Thickness(8) };
+            sp.Children.Add(MakeTitle($"مساقط النظام المستقلة فقط — {sysTitle}"));
+
+            // أزرار فتح فوري 2D / 3D لأول نظام (والثاني لو كان HVAC + Smoke)
+            foreach (var k in systemKinds)
+                sp.Children.Add(BuildQuickOpen2D3DBar(k));
+
+            var listStack = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var lblHint = new TextBlock
+            {
+                Text = "اضغط 'تحديث القائمة' لإظهار جميع الـ Floor Plans والـ 3D Views والشيتات الخاصة بهذا النظام فقط:",
+                FontSize = 10.6, TextWrapping = TextWrapping.Wrap,
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(180, 200, 222)),
+                Margin = new Thickness(0, 4, 0, 6)
+            };
+
+            Action refreshList = () =>
+            {
+                RevitExternalEventDispatcher.Enqueue(
+                    $"List Views ({sysTitle})",
+                    (app, doc) =>
+                    {
+                        var found = AutoSheetAndViewManager.CollectSystemViewsForBrowser(doc, systemKinds);
+                        Dispatcher.Invoke(() =>
+                        {
+                            listStack.Children.Clear();
+                            if (found.Count == 0)
+                            {
+                                listStack.Children.Add(new TextBlock
+                                {
+                                    Text = "لا توجد مساقط منشأة لهذا النظام بعد — اضغط Open View 2D / 3D أو شغّل Auto Design.",
+                                    FontSize = 10.8, TextWrapping = TextWrapping.Wrap,
+                                    Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 205, 115)),
+                                    Margin = new Thickness(4)
+                                });
+                                return;
+                            }
+
+                            foreach (var item in found)
+                            {
+                                long capturedId = item.ViewElementId;
+                                string capturedName = item.ViewName;
+                                WpfColor bg = item.KindTag == "3D View"
+                                    ? WpfColor.FromRgb(30, 108, 152)
+                                    : (item.KindTag == "2D Plan" ? WpfColor.FromRgb(36, 128, 92) : WpfColor.FromRgb(82, 74, 125));
+                                string icon = item.KindTag == "3D View" ? "🧊" : (item.KindTag == "2D Plan" ? "🗺️" : "📄");
+
+                                var btn = MakeBtn($"{icon} [{item.KindTag}]  {item.ViewName}", bg, () =>
+                                {
+                                    RevitExternalEventDispatcher.Enqueue(
+                                        $"Open View {capturedName}",
+                                        (uiApp, d) =>
+                                        {
+                                            if (d.GetElement(RevitUnitHelper.MakeId(capturedId)) is View v && uiApp.ActiveUIDocument != null)
+                                            {
+                                                try { uiApp.ActiveUIDocument.RequestViewChange(v); }
+                                                catch { try { uiApp.ActiveUIDocument.ActiveView = v; } catch { } }
+                                                SetStatus($"✅ تم فتح: {capturedName}");
+                                            }
+                                        },
+                                        wrapInTransaction: false);
+                                });
+                                btn.Height = 29;
+                                btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                                btn.Padding = new Thickness(10, 0, 8, 0);
+                                listStack.Children.Add(btn);
+                            }
+                        });
+                    },
+                    wrapInTransaction: false);
+            };
+
+            sp.Children.Add(MakeBtn("🔄 تحديث قائمة مساقط هذا النظام (Refresh Views)", WpfColor.FromRgb(58, 72, 92), refreshList));
+            sp.Children.Add(lblHint);
+            sp.Children.Add(WrapDarkCard(listStack));
+            return WrapScroll(sp);
+        }
+
+        private UIElement BuildQuickOpen2D3DBar(MepSystemSheetKind kind)
+        {
+            string sysShort = AutoSheetAndViewManager.GetSystemPrefix(kind);
+            var grid = new WpfGrid { Margin = new Thickness(0, 3, 0, 3) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var btn2D = MakeBtn($"🗺️ Open View 2D ({sysShort})", WpfColor.FromRgb(32, 132, 96), () => OpenQuickSystemView(kind, open3D: false));
+            btn2D.Height = 31;
+            var btn3D = MakeBtn($"🧊 Open View 3D ({sysShort})", WpfColor.FromRgb(26, 114, 168), () => OpenQuickSystemView(kind, open3D: true));
+            btn3D.Height = 31;
+
+            WpfGrid.SetColumn(btn2D, 0);
+            WpfGrid.SetColumn(btn3D, 2);
+            grid.Children.Add(btn2D);
+            grid.Children.Add(btn3D);
+            return grid;
+        }
+
+        private void OpenQuickSystemView(MepSystemSheetKind kind, bool open3D)
+        {
+            var targetFloor = _floors.FirstOrDefault(f0 => f0.IsSelected) ?? _floors.FirstOrDefault();
+            var selectedSnap = _floors.Where(f0 => f0.IsSelected).ToList();
+            SetStatus($"جاري فتح مسقط {(open3D ? "3D" : "2D")} المنعزل لنظام {AutoSheetAndViewManager.GetSystemTitle(kind)}...");
+
+            RevitExternalEventDispatcher.Enqueue(
+                $"Open {(open3D ? "3D" : "2D")} View ({kind})",
+                (app, doc) =>
+                {
+                    var uidoc = app.ActiveUIDocument;
+                    if (uidoc == null) return;
+                    var scan = selectedSnap.Count > 0 ? RevitArchScanner.ScanSelectedLevels(doc, selectedSnap) : null;
+                    string msg;
+                    if (open3D)
+                        AutoSheetAndViewManager.OpenOrCreateIsolatedSystem3DView(uidoc, kind, targetFloor, scan, out msg);
+                    else
+                        AutoSheetAndViewManager.OpenOrCreateIsolatedSystem2DView(uidoc, kind, targetFloor, scan, out msg);
+                    SetStatus(msg);
+                },
+                wrapInTransaction: false,
+                onDone: null,
+                onError: ex => SetStatus("❌ " + ex.Message));
         }
 
         public void SyncFloorPlansFromDocument(Document doc)
@@ -357,6 +483,7 @@ namespace MepAutoBim.Revit.UI
                     onError: ex => SetStatus("❌ " + ex.Message));
             }));
 
+            sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.FireFighting));
             sp.Children.Add(MakeBtn("⚙️ Pipe Types & Built-in Standard Families Setup", WpfColor.FromRgb(62, 74, 90), OpenMapperViaEvent));
             return WrapScroll(sp);
         }
@@ -378,7 +505,8 @@ namespace MepAutoBim.Revit.UI
 
             var cmbTermConn = new WpfComboBox { Height = 26, Margin = new Thickness(0, 2, 0, 6) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbTermConn);
-            cmbTermConn.Items.Add("ربط الجريلات: فليكسيبل تلقائي (Auto Flex Duct — افتراضي)");
+            cmbTermConn.Items.Add("ربط الجريلات: فليكسيبل من الجنب (Side Take-Off Flex — افتراضي)");
+            cmbTermConn.Items.Add("ربط الجريلات: فليكسيبل من البطن (Bottom Take-Off Flex)");
             cmbTermConn.Items.Add("ربط الجريلات: صاج صلب مباشر (Rigid Duct Drop)");
             cmbTermConn.SelectedIndex = 0;
             sp.Children.Add(cmbTermConn);
@@ -406,7 +534,7 @@ namespace MepAutoBim.Revit.UI
                     MaxDuctHeightMm = ParsePosDouble(txtMaxH.Text, 400.0),
                     AutoInsertFsdAtFireWalls = chkFsd.IsChecked == true,
                     PlaceVolumeControlDamper = chkVcd.IsChecked == true,
-                    TerminalConnection = cmbTermConn.SelectedIndex == 1 ? TerminalConnectionMode.RigidDuct : TerminalConnectionMode.FlexDuct
+                    TerminalConnection = cmbTermConn.SelectedIndex == 2 ? TerminalConnectionMode.RigidDuct : (cmbTermConn.SelectedIndex == 1 ? TerminalConnectionMode.FlexDuctBottom : TerminalConnectionMode.FlexDuctSide)
                 };
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
@@ -471,7 +599,7 @@ namespace MepAutoBim.Revit.UI
                     MaxDuctHeightMm = ParsePosDouble(txtMaxH.Text, 400.0),
                     AutoInsertFsdAtFireWalls = chkFsd.IsChecked == true,
                     PlaceVolumeControlDamper = chkVcd.IsChecked == true,
-                    TerminalConnection = cmbTermConn.SelectedIndex == 1 ? TerminalConnectionMode.RigidDuct : TerminalConnectionMode.FlexDuct
+                    TerminalConnection = cmbTermConn.SelectedIndex == 2 ? TerminalConnectionMode.RigidDuct : (cmbTermConn.SelectedIndex == 1 ? TerminalConnectionMode.FlexDuctBottom : TerminalConnectionMode.FlexDuctSide)
                 };
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
@@ -521,6 +649,9 @@ namespace MepAutoBim.Revit.UI
                     onDone: null,
                     onError: ex => SetStatus("❌ " + ex.Message));
             }));
+
+            sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.HvacSupply));
+            sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.SmokeExtract));
 
             return WrapScroll(sp);
         }
@@ -604,6 +735,7 @@ namespace MepAutoBim.Revit.UI
                     onDone: null,
                     onError: ex => SetStatus("❌ " + ex.Message));
             }));
+            sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.FireAlarmAndLighting));
             return WrapScroll(sp);
         }
 
@@ -679,6 +811,7 @@ namespace MepAutoBim.Revit.UI
                     onDone: null,
                     onError: ex => SetStatus("❌ " + ex.Message));
             }));
+            sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.LifeSafety));
             return WrapScroll(sp);
         }
 

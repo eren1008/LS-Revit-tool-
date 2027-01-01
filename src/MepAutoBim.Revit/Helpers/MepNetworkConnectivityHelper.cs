@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Mechanical;
@@ -199,10 +200,63 @@ namespace MepAutoBim.Revit.Helpers
             {
                 Connector cBr = GetUnusedConnectorNearest(branchCurve, junctionPt);
                 if (cBr == null) return false;
-                doc.Create.NewTakeoffFitting(cBr, mainCurve);
+                FamilyInstance fi = doc.Create.NewTakeoffFitting(cBr, mainCurve);
+                if (fi != null && branchCurve is Duct)
+                    ApplySmacnaTakeoffLengthAndBevel(fi, branchCurve);
                 return true;
             }
             catch { return false; }
+        }
+
+        /// <summary>
+        /// يضبط طول الـ Take-Off حسب كود SMACNA ومقاس الصاج الفرعي (150 مم حتى 250 مم) وزاوية الشطف 45° إن كانت متاحة بالفاميلي
+        /// </summary>
+        private static void ApplySmacnaTakeoffLengthAndBevel(FamilyInstance takeoffFi, MEPCurve branchCurve)
+        {
+            if (takeoffFi == null) return;
+            try
+            {
+                double branchWidthMm = 250.0;
+                Parameter pw = branchCurve?.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM)
+                    ?? branchCurve?.get_Parameter(BuiltInParameter.RBS_CURVE_DIAMETER_PARAM);
+                if (pw != null && pw.HasValue)
+                    branchWidthMm = RevitUnitHelper.FeetToMm(pw.AsDouble());
+
+                // SMACNA 45° Shoe / Beveled Take-Off length: 150mm (<=250mm), 200mm (<=500mm), 250mm (>500mm)
+                double targetLenMm = branchWidthMm <= 250.0 ? 150.0 : (branchWidthMm <= 500.0 ? 200.0 : 250.0);
+                double targetLenFt = RevitUnitHelper.MmToFeet(targetLenMm);
+
+                string[] lenParamNames = { "Takeoff Length", "Length", "Neck Length", "Collar Length", "Transition Length", "Tap Length", "Duct Length" };
+                foreach (string pName in lenParamNames)
+                {
+                    Parameter p = takeoffFi.LookupParameter(pName);
+                    if (p != null && !p.IsReadOnly && p.StorageType == StorageType.Double)
+                    {
+                        try { p.Set(targetLenFt); break; } catch { }
+                    }
+                }
+
+                string[] bevelParamNames = { "Bevel Length", "Shoe Length", "Bevel", "Offset" };
+                foreach (string bName in bevelParamNames)
+                {
+                    Parameter p = takeoffFi.LookupParameter(bName);
+                    if (p != null && !p.IsReadOnly && p.StorageType == StorageType.Double)
+                    {
+                        try { p.Set(RevitUnitHelper.MmToFeet(Math.Min(120.0, targetLenMm * 0.6))); break; } catch { }
+                    }
+                }
+
+                string[] angParamNames = { "Takeoff Angle", "Bevel Angle", "Angle" };
+                foreach (string aName in angParamNames)
+                {
+                    Parameter p = takeoffFi.LookupParameter(aName);
+                    if (p != null && !p.IsReadOnly && p.StorageType == StorageType.Double)
+                    {
+                        try { p.Set(Math.PI / 4.0); break; } catch { }
+                    }
+                }
+            }
+            catch { }
         }
 
         /// <summary>
@@ -280,8 +334,8 @@ namespace MepAutoBim.Revit.Helpers
         }
 
         /// <summary>
-        /// يربط مخرج التكييف (Diffuser / Grille) بـ Flex Duct ثلاثي الأبعاد حقيقي (8" افتراضي) بمسار منحني ناعم
-        /// بنصف قطر انحناء واسع (> 3 أضعاف نصف القطر) حتى يرسمه Revit كأنبوب مرن ثلاثي الأبعاد دائماً وليس كخط رفيع!
+        /// يربط مخرج التكييف (Diffuser / Grille) بـ Flex Duct ثلاثي الأبعاد حقيقي (6"/8"/10")
+        /// من الجنب (Side Take-Off — افتراضي SMACNA) أو من البطن (Bottom Take-Off) — لا يأخذ أبداً من الوش الأمامي للصاج!
         /// </summary>
         public static FlexDuct ConnectBranchToTerminalWithFlexDuct(
             Document doc,
@@ -293,7 +347,7 @@ namespace MepAutoBim.Revit.Helpers
             XYZ fallbackTerminalTopPt,
             double diaMm,
             string runTag,
-            bool allowEndConnector = true)
+            bool takeOffFromBottom = false)
         {
             if (doc == null || flexDuctTypeId == null || flexDuctTypeId == ElementId.InvalidElementId || branchDuct == null)
                 return null;
@@ -307,44 +361,72 @@ namespace MepAutoBim.Revit.Helpers
                 LocationCurve lc = branchDuct.Location as LocationCurve;
                 if (lc == null || lc.Curve == null) return null;
 
-                XYZ ductDir = (lc.Curve.GetEndPoint(1) - lc.Curve.GetEndPoint(0)).Normalize();
-                double clampedDiaMm = Math.Max(150.0, Math.Min(250.0, diaMm)); // 6" to 10" max (never 12"!)
+                XYZ ductP0 = lc.Curve.GetEndPoint(0);
+                XYZ ductP1 = lc.Curve.GetEndPoint(1);
+                XYZ ductDir = (ductP1 - ductP0).Normalize();
+
+                double clampedDiaMm = Math.Max(150.0, Math.Min(250.0, diaMm));
                 double diaFt = RevitUnitHelper.MmToFeet(clampedDiaMm);
 
-                Connector brConn = allowEndConnector ? GetUnusedConnectorNearest(branchDuct, termPt) : null;
+                Parameter pW = branchDuct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
+                Parameter pH = branchDuct.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
+                double halfW = pW != null && pW.HasValue ? pW.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(125.0);
+                double halfH = pH != null && pH.HasValue ? pH.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(100.0);
+
+                // مسقط الجريلة على محور الصاج مع حفظ مسافة أمان 180 مم عن طرفَي الصاج حتى لا يركب أبداً على الوش الأمامي!
+                XYZ proj = lc.Curve.Project(termPt)?.XYZPoint ?? lc.Curve.Evaluate(0.5, true);
+                double ductLen = ductP0.DistanceTo(ductP1);
+                double safeMarginFt = Math.Min(ductLen * 0.25, RevitUnitHelper.MmToFeet(180.0));
+                double tAlong = ductDir.DotProduct(proj - ductP0);
+                tAlong = Math.Max(safeMarginFt, Math.Min(ductLen - safeMarginFt, tAlong));
+                XYZ safeProj = ductP0 + ductDir * tAlong;
+
                 XYZ startPt;
                 XYZ startTan;
+                XYZ p1;
+                XYZ p2;
+                XYZ endTan = new XYZ(0, 0, -1);
 
-                if (brConn != null)
+                double dz = Math.Max(RevitUnitHelper.MmToFeet(260.0), safeProj.Z - termPt.Z);
+
+                if (takeOffFromBottom)
                 {
-                    startPt = brConn.Origin;
-                    startTan = brConn.CoordinateSystem.BasisZ.Normalize();
+                    // تفريعة من البطن (Bottom Take-Off): ينزل عمودياً من أسفل الصاج وينحني بنعومة نحو الجريلة
+                    startPt = new XYZ(safeProj.X, safeProj.Y, safeProj.Z - halfH);
+                    startTan = new XYZ(0, 0, -1);
+
+                    double actualDz = Math.Max(RevitUnitHelper.MmToFeet(220.0), startPt.Z - termPt.Z);
+                    double horizB = Math.Sqrt(Math.Pow(termPt.X - startPt.X, 2) + Math.Pow(termPt.Y - startPt.Y, 2));
+                    XYZ bowB = XYZ.Zero;
+                    if (horizB < RevitUnitHelper.MmToFeet(160.0))
+                        bowB = new XYZ(-ductDir.Y, ductDir.X, 0.0) * RevitUnitHelper.MmToFeet(220.0);
+
+                    p1 = new XYZ(
+                        startPt.X + (termPt.X - startPt.X) * 0.25,
+                        startPt.Y + (termPt.Y - startPt.Y) * 0.25,
+                        startPt.Z - actualDz * 0.38) + bowB;
+                    p2 = new XYZ(
+                        startPt.X + (termPt.X - startPt.X) * 0.78,
+                        startPt.Y + (termPt.Y - startPt.Y) * 0.78,
+                        termPt.Z + actualDz * 0.35) + bowB * 0.4;
                 }
                 else
                 {
-                    // جريلة وسطية: نخرج من الوجه الجانبي للصاج (ناحية الجريلة) بمسافة واضحة حتى لا ينكسر انحناء الفليكسيبل
-                    XYZ proj = lc.Curve.Project(termPt)?.XYZPoint ?? lc.Curve.Evaluate(0.5, true);
-                    XYZ sideVec = new XYZ(termPt.X - proj.X, termPt.Y - proj.Y, 0.0);
-                    if (sideVec.GetLength() < RevitUnitHelper.MmToFeet(50.0))
+                    // تفريعة من الجنب (Side Take-Off — SMACNA القياسي): يخرج أفقياً من جدار الصاج الجانبي ناحية الجريلة!
+                    XYZ sideVec = new XYZ(termPt.X - safeProj.X, termPt.Y - safeProj.Y, 0.0);
+                    if (sideVec.GetLength() < RevitUnitHelper.MmToFeet(60.0))
                         sideVec = new XYZ(-ductDir.Y, ductDir.X, 0.0);
                     sideVec = sideVec.Normalize();
 
-                    Parameter pW = branchDuct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
-                    double halfW = pW != null && pW.HasValue ? pW.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(125.0);
-
-                    startPt = new XYZ(proj.X + sideVec.X * halfW, proj.Y + sideVec.Y * halfW, proj.Z);
+                    startPt = new XYZ(safeProj.X + sideVec.X * halfW, safeProj.Y + sideVec.Y * halfW, safeProj.Z);
                     startTan = sideVec;
+
+                    double horiz = Math.Sqrt(Math.Pow(termPt.X - startPt.X, 2) + Math.Pow(termPt.Y - startPt.Y, 2));
+                    double leadOutFt = Math.Max(RevitUnitHelper.MmToFeet(220.0), Math.Min(horiz * 0.55, RevitUnitHelper.MmToFeet(320.0)));
+
+                    p1 = new XYZ(startPt.X + sideVec.X * leadOutFt, startPt.Y + sideVec.Y * leadOutFt, startPt.Z - dz * 0.10);
+                    p2 = new XYZ(termPt.X, termPt.Y, termPt.Z + Math.Max(RevitUnitHelper.MmToFeet(220.0), dz * 0.52));
                 }
-
-                // مسافة أفقية ورأسية ناعمة لضمان 3D sweep كامل (بدون أي كسرة حادة تجعل Revit يرسم خطاً فقط!)
-                double horiz = Math.Sqrt(Math.Pow(termPt.X - startPt.X, 2) + Math.Pow(termPt.Y - startPt.Y, 2));
-                double dz = Math.Max(RevitUnitHelper.MmToFeet(180.0), startPt.Z - termPt.Z);
-
-                XYZ p1 = startPt + startTan * Math.Min(horiz * 0.45, RevitUnitHelper.MmToFeet(280.0));
-                p1 = new XYZ(p1.X, p1.Y, startPt.Z - dz * 0.12);
-
-                XYZ p2 = new XYZ(termPt.X, termPt.Y, termPt.Z + Math.Min(dz * 0.58, RevitUnitHelper.MmToFeet(300.0)));
-                XYZ endTan = new XYZ(0, 0, -1);
 
                 var pts = new List<XYZ> { startPt, p1, p2, termPt };
                 FlexDuct fd = null;
@@ -358,25 +440,20 @@ namespace MepAutoBim.Revit.Helpers
                 }
                 if (fd == null) return null;
 
-                // ضبط القطر القياسي المناسب (6" / 8" / 10") — وليس 12"!
                 Parameter pDia = fd.get_Parameter(BuiltInParameter.RBS_CURVE_DIAMETER_PARAM);
                 if (pDia != null && !pDia.IsReadOnly)
                     pDia.Set(diaFt);
 
-                AutoSheetAndViewManager.StampElementRunTag(fd, runTag, $"Flex Duct Ø{clampedDiaMm:0}mm → Diffuser");
+                string sideLbl = takeOffFromBottom ? "Bottom" : "Side";
+                AutoSheetAndViewManager.StampElementRunTag(fd, runTag, $"Flex Duct ({sideLbl} Take-Off) Ø{clampedDiaMm:0}mm → Diffuser");
+
+                doc.Regenerate();
 
                 Connector fdStart = GetUnusedConnectorNearest(fd, startPt);
                 Connector fdEnd = GetUnusedConnectorNearest(fd, termPt);
 
-                if (brConn != null && fdStart != null)
-                {
-                    try { doc.Create.NewTransitionFitting(brConn, fdStart); }
-                    catch
-                    {
-                        try { brConn.ConnectTo(fdStart); } catch { }
-                    }
-                }
-                else if (fdStart != null)
+                // ربط بداية الفليكسيبل بجدار الصاج الجانبي/السفلي بـ Round Collar Take-Off (وليس الوش الأمامي أبداً!)
+                if (fdStart != null)
                 {
                     try { doc.Create.NewTakeoffFitting(fdStart, branchDuct); } catch { }
                 }
@@ -568,34 +645,120 @@ namespace MepAutoBim.Revit.Helpers
         }
 
         /// <summary>
-        /// يبحث في المشروع عن فاميلي Take-Off مائلة (45° Beveled / Shoe Tap) ويضبطها كأولوية في DuctType
-        /// حتى يظهر الـ Take-Off بشكل هندسي واضح بدلاً من مجرد التقاء صاج على صاج!
+        /// يبحث عن فاميلي 45° Beveled / Shoe Take-Off أولاً داخل المشروع ثم في مكتبات Autodesk Revit على القرص (2020-2027)
+        /// ويحمّلها تلقائياً ويضعها كأولوية رقم 0 في Routing Preferences للـ DuctType، ويضبط PreferredJunctionType = Tap!
         /// </summary>
-        public static void EnsureBeveledTakeoffIfAvailable(Document doc, DuctType dt)
+        public static bool EnsureBeveledTakeoffIfAvailable(Document doc, DuctType dt)
         {
-            if (doc == null || dt == null || dt.RoutingPreferenceManager == null) return;
+            if (doc == null || dt == null || dt.RoutingPreferenceManager == null) return false;
             try
             {
-                var fittings = new FilteredElementCollector(doc)
-                    .OfCategory(BuiltInCategory.OST_DuctFitting)
-                    .OfClass(typeof(FamilySymbol))
-                    .Cast<FamilySymbol>()
-                    .ToList();
-
-                var beveled = fittings.FirstOrDefault(fs =>
-                    (fs.FamilyName.IndexOf("bevel", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     fs.FamilyName.IndexOf("45", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     fs.FamilyName.IndexOf("shoe", StringComparison.OrdinalIgnoreCase) >= 0) &&
-                    (fs.FamilyName.IndexOf("tap", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     fs.FamilyName.IndexOf("takeoff", StringComparison.OrdinalIgnoreCase) >= 0));
-
-                if (beveled == null) return;
-
                 var rpm = dt.RoutingPreferenceManager;
-                var rule = new RoutingPreferenceRule(beveled.Id, "MEP AUTO BIM Beveled Take-Off");
+
+                // ضمان ضبط PreferredJunctionType = Tap بأمان على كل نسخ Revit 2020-2027
+                try
+                {
+                    var prop = rpm.GetType().GetProperty("PreferredJunctionType");
+                    if (prop != null && prop.CanWrite && prop.PropertyType.IsEnum)
+                    {
+                        object tapVal = Enum.Parse(prop.PropertyType, "Tap", true);
+                        prop.SetValue(rpm, tapVal, null);
+                    }
+                }
+                catch { }
+
+                FamilySymbol beveled = FindLoadedBeveledTakeoffSymbol(doc);
+
+                // إن لم تكن محمّلة بالمشروع: ابحث في مكتبات Autodesk الرسمية على الجهاز وحمّلها تلقائياً!
+                if (beveled == null)
+                {
+                    string diskRfa = FindOfficialBeveledTakeoffRfaOnDisk(doc);
+                    if (!string.IsNullOrEmpty(diskRfa))
+                    {
+                        try
+                        {
+                            if (doc.LoadFamily(diskRfa, out Family loadedFam) && loadedFam != null)
+                            {
+                                ElementId sid = loadedFam.GetFamilySymbolIds().FirstOrDefault();
+                                if (sid != null) beveled = doc.GetElement(sid) as FamilySymbol;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+
+                if (beveled == null) return false;
+                if (!beveled.IsActive) beveled.Activate();
+
+                var rule = new RoutingPreferenceRule(beveled.Id, "MEP AUTO BIM 45° Beveled Take-Off");
+                rule.AddCriterion(PrimarySizeCriterion.All());
                 rpm.AddRule(RoutingPreferenceRuleGroupType.Junctions, rule, 0);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static FamilySymbol FindLoadedBeveledTakeoffSymbol(Document doc)
+        {
+            var fittings = new FilteredElementCollector(doc)
+                .OfCategory(BuiltInCategory.OST_DuctFitting)
+                .OfClass(typeof(FamilySymbol))
+                .Cast<FamilySymbol>()
+                .ToList();
+
+            return fittings.FirstOrDefault(fs =>
+                (fs.FamilyName.IndexOf("rect", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 fs.FamilyName.IndexOf("round", StringComparison.OrdinalIgnoreCase) < 0) &&
+                (fs.FamilyName.IndexOf("bevel", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 fs.FamilyName.IndexOf("45", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 fs.FamilyName.IndexOf("shoe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 fs.FamilyName.IndexOf("dovetail", StringComparison.OrdinalIgnoreCase) >= 0) &&
+                (fs.FamilyName.IndexOf("tap", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 fs.FamilyName.IndexOf("takeoff", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 fs.FamilyName.IndexOf("entry", StringComparison.OrdinalIgnoreCase) >= 0));
+        }
+
+        private static string FindOfficialBeveledTakeoffRfaOnDisk(Document doc)
+        {
+            try
+            {
+                string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                var roots = new List<string>();
+                string curVer = doc?.Application?.VersionNumber ?? "";
+                if (!string.IsNullOrEmpty(curVer))
+                    roots.Add(Path.Combine(progData, "Autodesk", $"RVT {curVer}", "Libraries"));
+
+                // البحث في كل نسخ Revit المثبّتة على الجهاز (2020-2027)
+                string[] years = { "2027", "2026", "2025", "2024", "2023", "2022", "2021", "2020" };
+                foreach (string y in years)
+                    roots.Add(Path.Combine(progData, "Autodesk", $"RVT {y}", "Libraries"));
+
+                string[] globs =
+                {
+                    "*Rectangular*Takeoff*Bevel*.rfa",
+                    "*Takeoff*Bevel*.rfa",
+                    "*Beveled*Takeoff*.rfa",
+                    "*Tap*Bevel*.rfa",
+                    "*Shoe*Tap*.rfa",
+                    "*Rectangular*Takeoff*45*.rfa"
+                };
+
+                foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!Directory.Exists(root)) continue;
+                    foreach (string g in globs)
+                    {
+                        try
+                        {
+                            var hits = Directory.GetFiles(root, g, SearchOption.AllDirectories);
+                            if (hits.Length > 0) return hits[0];
+                        }
+                        catch { }
+                    }
+                }
             }
             catch { }
+            return "";
         }
 
         public static FlexDuctType ResolveRoundFlexDuctType(Document doc)

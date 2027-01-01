@@ -1503,6 +1503,194 @@ namespace MepAutoBim.Revit.Helpers
             return string.IsNullOrEmpty(s) ? "Level" : s;
         }
 
+        /// <summary>
+        /// يفتح فوراً مسقط 2D المنسوخ والمنعزل لنظام محدد (Fire / HVAC / Smoke / Alarm / LifeSafety) للدور المختار؛
+        /// وإذا لم يكن موجوداً ينشئه تلقائياً بالـ View Template و Overhead View Range ويعزل المعماري ويفتحه مباشرةً!
+        /// </summary>
+        public static ViewPlan OpenOrCreateIsolatedSystem2DView(
+            UIDocument uidoc,
+            MepSystemSheetKind kind,
+            MepFloorPlanItem targetFloor,
+            ArchScanResult scan,
+            out string statusMessage)
+        {
+            statusMessage = "";
+            if (uidoc == null || uidoc.Document == null)
+            {
+                statusMessage = "افتح مشروع Revit أولاً.";
+                return null;
+            }
+
+            Document doc = uidoc.Document;
+            string prefix = GetSystemPrefix(kind);
+            string expectedPrefix = $"MEP-{prefix}";
+
+            var allPlans = new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewPlan))
+                .Cast<ViewPlan>()
+                .Where(v0 => !v0.IsTemplate && v0.ViewType == ViewType.FloorPlan && v0.GenLevel != null)
+                .ToList();
+
+            // البحث عن أحدث مسقط 2D منسوخ لهذا النظام على هذا الدور (أو أي دور لو لم يحدد دور)
+            ViewPlan found = null;
+            if (targetFloor != null)
+            {
+                found = allPlans
+                    .Where(v0 => v0.Name.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase) &&
+                                 RevitUnitHelper.GetIdValue(v0.GenLevel.Id) == targetFloor.LevelElementId)
+                    .OrderByDescending(v0 => v0.Name)
+                    .FirstOrDefault();
+            }
+            if (found == null)
+            {
+                found = allPlans
+                    .Where(v0 => v0.Name.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(v0 => v0.Name)
+                    .FirstOrDefault();
+            }
+
+            if (found == null && targetFloor != null)
+            {
+                using (var tx = new Transaction(doc, $"MEP AUTO BIM — Create 2D View ({prefix})"))
+                {
+                    tx.Start();
+                    var sess = PrepareDedicatedViewsAndSheets(doc, new List<MepFloorPlanItem> { targetFloor }, kind, new DedicatedOutputOptions
+                    {
+                        CreateDedicatedFloorPlanAndTemplate = true,
+                        CreatePerFloor3DViews = false,
+                        CreatePrintSheet = false,
+                        IsolateFromBaseArchPlan = true,
+                        OpenEditablePlanFirst = true
+                    }, scan);
+                    found = sess?.FirstDedicatedPlan;
+                    tx.Commit();
+                }
+            }
+
+            if (found != null)
+            {
+                try { uidoc.RequestViewChange(found); }
+                catch { try { uidoc.ActiveView = found; } catch { } }
+                statusMessage = $"✅ تم فتح مسقط 2D المنعزل: {found.Name}";
+            }
+            else
+            {
+                statusMessage = $"⚠️ لم يتم العثور على مسقط 2D لنظام {GetSystemTitle(kind)} — علّم دوراً في Arch أو شغّل التصميم أولاً.";
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// يفتح فوراً مسقط 3D المستقل والمنعزل لنظام محدد فقط (3D-FF / 3D-HV / 3D-SM / 3D-FA / 3D-LS) للدور المختار؛
+        /// وإذا لم يكن موجوداً ينشئه بالـ 3D View Template والـ Section Box ويفتحه فوراً!
+        /// </summary>
+        public static View3D OpenOrCreateIsolatedSystem3DView(
+            UIDocument uidoc,
+            MepSystemSheetKind kind,
+            MepFloorPlanItem targetFloor,
+            ArchScanResult scan,
+            out string statusMessage)
+        {
+            statusMessage = "";
+            if (uidoc == null || uidoc.Document == null)
+            {
+                statusMessage = "افتح مشروع Revit أولاً.";
+                return null;
+            }
+
+            Document doc = uidoc.Document;
+            string prefix = GetSystemPrefix(kind);
+            string expectedPrefix = $"3D-{prefix}";
+            string cleanLvl = targetFloor != null ? SanitizeViewName(targetFloor.LevelName) : "";
+
+            var all3D = new FilteredElementCollector(doc)
+                .OfClass(typeof(View3D))
+                .Cast<View3D>()
+                .Where(v0 => !v0.IsTemplate && v0.Name.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            View3D found = null;
+            if (!string.IsNullOrEmpty(cleanLvl))
+            {
+                found = all3D
+                    .Where(v0 => v0.Name.IndexOf(cleanLvl, StringComparison.OrdinalIgnoreCase) >= 0)
+                    .OrderByDescending(v0 => v0.Name)
+                    .FirstOrDefault();
+            }
+            if (found == null)
+                found = all3D.OrderByDescending(v0 => v0.Name).FirstOrDefault();
+
+            if (found == null)
+            {
+                using (var tx = new Transaction(doc, $"MEP AUTO BIM — Create Isolated 3D View ({prefix})"))
+                {
+                    tx.Start();
+                    var systemFilters = EnsureAllSystemParameterFilters(doc);
+                    var allLevelsAsc = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(lv => lv.Elevation).ToList();
+                    var existingNames = new HashSet<string>(
+                        new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Select(v0 => v0.Name),
+                        StringComparer.OrdinalIgnoreCase);
+
+                    string desiredName = !string.IsNullOrEmpty(cleanLvl)
+                        ? MakeUniqueName($"3D-{prefix} - {cleanLvl}", existingNames)
+                        : MakeUniqueName($"3D-{prefix}", existingNames);
+
+                    View3D tpl3D = null;
+                    found = CreateConfiguredIsolated3DView(doc, desiredName, kind, systemFilters, null, ref tpl3D, out _);
+                    if (found != null && targetFloor != null)
+                        ApplySingleFloor3DSectionBox(found, targetFloor, allLevelsAsc, scan, 3200.0);
+
+                    tx.Commit();
+                }
+            }
+
+            if (found != null)
+            {
+                try { uidoc.RequestViewChange(found); }
+                catch { try { uidoc.ActiveView = found; } catch { } }
+                statusMessage = $"✅ تم فتح مسقط 3D المنعزل ({GetSystemTitle(kind)} فقط): {found.Name}";
+            }
+            else
+            {
+                statusMessage = $"⚠️ تعذر إنشاء/فتح مسقط 3D لنظام {GetSystemTitle(kind)}.";
+            }
+            return found;
+        }
+
+        public static List<(string KindTag, string ViewName, long ViewElementId)> CollectSystemViewsForBrowser(
+            Document doc, params MepSystemSheetKind[] kinds)
+        {
+            var items = new List<(string KindTag, string ViewName, long ViewElementId)>();
+            if (doc == null || kinds == null || kinds.Length == 0) return items;
+
+            var prefixes = new HashSet<string>(kinds.Select(GetSystemPrefix), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var vp in new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
+                .Where(v0 => !v0.IsTemplate && v0.ViewType == ViewType.FloorPlan)
+                .OrderByDescending(v0 => v0.Name))
+            {
+                if (prefixes.Any(p0 => vp.Name.StartsWith($"MEP-{p0}", StringComparison.OrdinalIgnoreCase)))
+                    items.Add(("2D Plan", vp.Name, RevitUnitHelper.GetIdValue(vp.Id)));
+            }
+
+            foreach (var v3 in new FilteredElementCollector(doc).OfClass(typeof(View3D)).Cast<View3D>()
+                .Where(v0 => !v0.IsTemplate)
+                .OrderByDescending(v0 => v0.Name))
+            {
+                if (prefixes.Any(p0 => v3.Name.StartsWith($"3D-{p0}", StringComparison.OrdinalIgnoreCase)))
+                    items.Add(("3D View", v3.Name, RevitUnitHelper.GetIdValue(v3.Id)));
+            }
+
+            foreach (var sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
+                .OrderByDescending(s0 => s0.SheetNumber))
+            {
+                if (prefixes.Any(p0 => (sh.SheetNumber ?? "").StartsWith($"{p0}-", StringComparison.OrdinalIgnoreCase)))
+                    items.Add(("Sheet", $"{sh.SheetNumber} — {sh.Name}", RevitUnitHelper.GetIdValue(sh.Id)));
+            }
+
+            return items;
+        }
+
         private static string MakeUniqueName(string desired, HashSet<string> existing)
         {
             if (!existing.Contains(desired)) return desired;
