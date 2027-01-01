@@ -95,7 +95,7 @@ namespace MepAutoBim.Revit.UI
                 : (kind == MepSystemModuleKind.FireAlarm ? "alarm"
                 : (kind == MepSystemModuleKind.LifeSafety ? "lifesafety" : "about")));
             try { var ic = RibbonIconHelper.LoadIcon32(winIconKey); if (ic != null) Icon = ic; } catch { }
-            Width = kind == MepSystemModuleKind.About ? 470 : 580;
+            Width = kind == MepSystemModuleKind.About ? 470 : (kind == MepSystemModuleKind.Hvac ? 760 : 600);
             Height = kind == MepSystemModuleKind.About ? 430 : 740;
             MinWidth = 420;
             MinHeight = 360;
@@ -427,7 +427,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("Pick Fire Riser location point in Revit view...");
+                DismissWindowForWork();
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate Complete 3D Fire Network",
                     (app, doc) =>
@@ -560,7 +560,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("Calculating & generating 3D Gaseous Suppression (Cylinders Outside Door + Nozzles + Cross-Zone)...");
+                DismissWindowForWork();
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate 3D Clean Agent Suppression Systems",
                     (app, doc) =>
@@ -665,13 +665,15 @@ namespace MepAutoBim.Revit.UI
         private UIElement BuildHvacDesignContent()
         {
             var sp = new StackPanel { Margin = new Thickness(10) };
-            sp.Children.Add(MakeTitle("HVAC & Smoke 3D — Ducted Split / Central AHU / Wall Split"));
+            sp.Children.Add(MakeTitle("HVAC & Smoke 3D — Per-Room Mixed Systems (Central AHU / CHW FCU / Ducted Split / Wall Split)"));
 
             var cmbSysArch = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbSysArch);
-            cmbSysArch.Items.Add("System: Ducted Split Unit per Room (Auto Multi-Unit)");
-            cmbSysArch.Items.Add("System: Central AHU Ducted (Supply + Return Tree)");
-            cmbSysArch.Items.Add("System: Wall-Mounted Split AC (IDU + ODU | Max 3.0 TR)");
+            cmbSysArch.Items.Add("Mode: Per-Room Mixed Mode (Uses Table 'HVAC System' Column — Default)");
+            cmbSysArch.Items.Add("Preset — Set All Rooms: Ducted Split Unit per Room");
+            cmbSysArch.Items.Add("Preset — Set All Rooms: Central AHU Ducted (Supply + Return)");
+            cmbSysArch.Items.Add("Preset — Set All Rooms: Wall-Mounted Split AC (Max 3.0 TR)");
+            cmbSysArch.Items.Add("Preset — Set All Rooms: Chilled Water FCU");
             cmbSysArch.SelectedIndex = 0;
             sp.Children.Add(cmbSysArch);
 
@@ -685,12 +687,39 @@ namespace MepAutoBim.Revit.UI
 
             var cmbReturnMode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbReturnMode);
-            cmbReturnMode.Items.Add("Return: Free Ceiling Return — Matches Supply (Default)");
-            cmbReturnMode.Items.Add("Return: Ducted Ceiling Return — Matches Supply");
+            cmbReturnMode.Items.Add("Return: Ducted Ceiling Return — Matches Supply (Magenta/Pink)");
+            cmbReturnMode.Items.Add("Return: Free Ceiling Return — Matches Supply");
             cmbReturnMode.Items.Add("Return: Low-Level Return Ducted (Wall Grille @ 350mm)");
             cmbReturnMode.Items.Add("Return: Supply Only (No Return)");
             cmbReturnMode.SelectedIndex = 0;
             sp.Children.Add(cmbReturnMode);
+
+            // Batch-Assign Colored Chip Bar (identical to Full Project & Fire!)
+            var dgHvac = BuildHvacAchGrid();
+            sp.Children.Add(new TextBlock
+            {
+                Text = "Select rows (Shift/Ctrl+Click) to batch-assign HVAC System or Diffuser across rooms:",
+                FontSize = 10.6, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(185, 208, 232)),
+                Margin = new Thickness(0, 2, 0, 4)
+            });
+
+            Action<Action<MepRoomModel>> applySelected = act =>
+            {
+                var targets = dgHvac.SelectedItems.Cast<MepRoomModel>().ToList();
+                if (targets.Count == 0) targets = _rooms.ToList();
+                foreach (var rm in targets) act(rm);
+                dgHvac.Items.Refresh();
+            };
+
+            var chipBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+            chipBar.Children.Add(MakeChipBtn("Central AHU", WpfColor.FromRgb(25, 118, 175), () => applySelected(r => r.AssignedHvacSystem = RoomHvacSystemKind.CentralAHU)));
+            chipBar.Children.Add(MakeChipBtn("CHW FCU (Water)", WpfColor.FromRgb(14, 140, 185), () => applySelected(r => r.AssignedHvacSystem = RoomHvacSystemKind.ChilledWaterFCU)));
+            chipBar.Children.Add(MakeChipBtn("Ducted Split", WpfColor.FromRgb(32, 145, 118), () => applySelected(r => r.AssignedHvacSystem = RoomHvacSystemKind.DuctedSplit)));
+            chipBar.Children.Add(MakeChipBtn("Wall Split", WpfColor.FromRgb(172, 108, 30), () => applySelected(r => r.AssignedHvacSystem = RoomHvacSystemKind.WallSplit)));
+            chipBar.Children.Add(MakeChipBtn("Unconditioned", WpfColor.FromRgb(85, 92, 104), () => applySelected(r => r.AssignedHvacSystem = RoomHvacSystemKind.Unconditioned)));
+            chipBar.Children.Add(MakeChipBtn("Linear Slot", WpfColor.FromRgb(65, 95, 145), () => applySelected(r => r.AssignedDiffuserStyle = RoomDiffuserPreference.LinearSlot)));
+            chipBar.Children.Add(MakeChipBtn("Square 600x600", WpfColor.FromRgb(82, 82, 130), () => applySelected(r => r.AssignedDiffuserStyle = RoomDiffuserPreference.Square60x60)));
+            sp.Children.Add(chipBar);
 
             Action syncRoomsSizingDisplay = () =>
             {
@@ -703,27 +732,46 @@ namespace MepAutoBim.Revit.UI
                     rm.SetSuggestedUnitCountAuto(10.0);
                     rm.RefreshCalculatedCfm();
                 }
+                dgHvac.Items.Refresh();
             };
             cmbSizingMode.SelectionChanged += (s, e) => syncRoomsSizingDisplay();
             cmbSysArch.SelectionChanged += (s, e) =>
             {
-                if (cmbSysArch.SelectedIndex == 1 && cmbReturnMode.SelectedIndex == 0)
+                if (cmbSysArch.SelectedIndex == 1)
+                {
+                    foreach (var rm in _rooms)
+                        if (rm.AssignedHvacSystem != RoomHvacSystemKind.Unconditioned) rm.AssignedHvacSystem = RoomHvacSystemKind.DuctedSplit;
                     cmbReturnMode.SelectedIndex = 1;
-                else if (cmbSysArch.SelectedIndex == 0 && cmbReturnMode.SelectedIndex == 1)
+                }
+                else if (cmbSysArch.SelectedIndex == 2)
+                {
+                    foreach (var rm in _rooms)
+                        if (rm.AssignedHvacSystem != RoomHvacSystemKind.Unconditioned) rm.AssignedHvacSystem = RoomHvacSystemKind.CentralAHU;
                     cmbReturnMode.SelectedIndex = 0;
+                }
+                else if (cmbSysArch.SelectedIndex == 3)
+                {
+                    foreach (var rm in _rooms)
+                        if (rm.AssignedHvacSystem != RoomHvacSystemKind.Unconditioned) rm.AssignedHvacSystem = RoomHvacSystemKind.WallSplit;
+                }
+                else if (cmbSysArch.SelectedIndex == 4)
+                {
+                    foreach (var rm in _rooms)
+                        if (rm.AssignedHvacSystem != RoomHvacSystemKind.Unconditioned) rm.AssignedHvacSystem = RoomHvacSystemKind.ChilledWaterFCU;
+                }
                 syncRoomsSizingDisplay();
             };
 
-            sp.Children.Add(BuildHvacAchGrid());
+            sp.Children.Add(dgHvac);
 
             var cmbDiffKind = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbDiffKind);
-            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — Auto (1.2/1.5/1.8/2.4m)");
-            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — 1200mm (4ft, 2-Slot)");
-            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — 1500mm (5ft, 2-Slot)");
-            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — 1800mm (6ft, 3-Slot)");
-            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Linear Slot + Plenum — 2400mm (8ft, 3-Slot)");
-            cmbDiffKind.Items.Add("Diffusers (Sup+Ret): Square Ceiling Diffuser — 600x600mm");
+            cmbDiffKind.Items.Add("Linear Slot Size: Auto by CFM (1.2 / 1.5 / 1.8 / 2.4m)");
+            cmbDiffKind.Items.Add("Linear Slot Size: 1200mm (4ft, 2-Slot)");
+            cmbDiffKind.Items.Add("Linear Slot Size: 1500mm (5ft, 2-Slot)");
+            cmbDiffKind.Items.Add("Linear Slot Size: 1800mm (6ft, 3-Slot)");
+            cmbDiffKind.Items.Add("Linear Slot Size: 2400mm (8ft, 3-Slot)");
+            cmbDiffKind.Items.Add("Override All Diffusers: Square Ceiling Diffuser — 600x600mm");
             cmbDiffKind.SelectedIndex = 0;
             sp.Children.Add(cmbDiffKind);
 
@@ -736,7 +784,7 @@ namespace MepAutoBim.Revit.UI
             AddParamRow(pg, 0, "Sub-Main Spacing (m):", txtSubSpace);
             AddParamRow(pg, 1, "Max Main Duct Velocity (m/s):", txtMainVel);
             AddParamRow(pg, 2, "Max Duct Height (mm):", txtMaxH);
-            AddParamRow(pg, 3, "Max Tonnage per Ducted Unit (TR):", txtMaxUnitTr);
+            AddParamRow(pg, 3, "Max Tonnage per Ducted / FCU Unit (TR):", txtMaxUnitTr);
             AddParamRow(pg, 4, "Max Flex Duct Length (m | <=1.8m):", txtMaxFlexM);
             sp.Children.Add(WrapDarkCard(pg));
 
@@ -763,39 +811,45 @@ namespace MepAutoBim.Revit.UI
             sp.Children.Add(chkSheet);
             sp.Children.Add(chkReplace);
 
-            sp.Children.Add(MakeBtn("❄️ Generate HVAC 3D (Supply + Matched Return + 45° Take-Off)", WpfColor.FromRgb(32, 130, 180), () =>
+            sp.Children.Add(MakeBtn("❄️ Generate HVAC 3D (Supply Blue + Return Magenta + 45° Take-Off)", WpfColor.FromRgb(32, 130, 180), () =>
             {
                 if (!RevitLicenseGuard.EnsureAuthorized()) return;
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
                 if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor in the Arch tab first."); return; }
 
-                HvacSystemArchitecture sysArch = cmbSysArch.SelectedIndex == 0
-                    ? HvacSystemArchitecture.DuctedSplitPerRoom
-                    : (cmbSysArch.SelectedIndex == 1 ? HvacSystemArchitecture.CentralAhuDucted : HvacSystemArchitecture.WallMountedSplitAc);
-
                 HvacReturnMode retMode;
                 switch (cmbReturnMode.SelectedIndex)
                 {
-                    case 0: retMode = HvacReturnMode.FreeCeilingReturnNoDuct; break;
-                    case 1: retMode = HvacReturnMode.CeilingReturnDucted; break;
+                    case 0: retMode = HvacReturnMode.CeilingReturnDucted; break;
+                    case 1: retMode = HvacReturnMode.FreeCeilingReturnNoDuct; break;
                     case 2: retMode = HvacReturnMode.LowReturnDucted; break;
                     default: retMode = HvacReturnMode.NoReturn; break;
                 }
 
                 var szMode = (HvacLoadSizingMode)Math.Max(0, Math.Min(2, cmbSizingMode.SelectedIndex));
-                bool isSquareDiff = cmbDiffKind.SelectedIndex == 5;
-                var slotSizeOpt = isSquareDiff
+                bool isSquareOverride = cmbDiffKind.SelectedIndex == 5;
+                var slotSizeOpt = isSquareOverride
                     ? LinearSlotSizeOption.AutoByCfm
                     : (LinearSlotSizeOption)Math.Max(0, Math.Min(4, cmbDiffKind.SelectedIndex));
 
+                var editedRoomsSnapshot = _rooms.ToList();
+                if (isSquareOverride)
+                {
+                    foreach (var r0 in editedRoomsSnapshot)
+                        if (r0.AssignedDiffuserStyle != RoomDiffuserPreference.None) r0.AssignedDiffuserStyle = RoomDiffuserPreference.Square60x60;
+                }
+
+                var checkedLevelIds = new HashSet<long>(checkedFloors.Select(f0 => f0.LevelElementId));
+                bool needsAhuPick = editedRoomsSnapshot.Any(r0 => checkedLevelIds.Contains(r0.LevelElementId) && r0.AssignedHvacSystem == RoomHvacSystemKind.CentralAHU);
+
                 var opts = new Hvac3DOptions
                 {
-                    SystemArchitecture = sysArch,
+                    SystemArchitecture = HvacSystemArchitecture.CentralAhuDucted,
                     ReturnMode = retMode,
                     LoadSizingMode = szMode,
                     CoolingSafetyPercent = 25.0,
                     CfmPerTon = 400.0,
-                    DiffuserKind = isSquareDiff ? SupplyDiffuserKind.Square60x60 : SupplyDiffuserKind.LinearSlotWithPlenum,
+                    DiffuserKind = isSquareOverride ? SupplyDiffuserKind.Square60x60 : SupplyDiffuserKind.LinearSlotWithPlenum,
                     SlotSizeOption = slotSizeOpt,
                     MaxTrPerDuctedSplitUnit = ParsePosDouble(txtMaxUnitTr.Text, 10.0),
                     MaxFlexLengthM = Math.Max(0.8, Math.Min(1.8, ParsePosDouble(txtMaxFlexM.Text, 1.5))),
@@ -809,13 +863,8 @@ namespace MepAutoBim.Revit.UI
                 };
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
-                var editedRoomsSnapshot = _rooms.ToList();
 
-                SetStatus(sysArch == HvacSystemArchitecture.WallMountedSplitAc
-                    ? "Generating Wall-Mounted Split AC units (IDU + ODU, Max 3.0 TR/unit)..."
-                    : (sysArch == HvacSystemArchitecture.DuctedSplitPerRoom
-                        ? "Generating Ducted Split units + 45° Take-Offs + Matched Supply/Return..."
-                        : "Pick Central AHU / Main Duct Shaft Point in Revit view..."));
+                DismissWindowForWork();
 
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate HVAC 3D Network",
@@ -827,6 +876,7 @@ namespace MepAutoBim.Revit.UI
                         BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
                             StandardMepFamilyKind.SupplyDiffuser, StandardMepFamilyKind.ReturnGrille,
                             StandardMepFamilyKind.LowReturnGrille, StandardMepFamilyKind.DuctedSplitUnit,
+                            StandardMepFamilyKind.ChilledWaterFcu,
                             StandardMepFamilyKind.VolumeDamperVcd, StandardMepFamilyKind.FireSmokeDamperFsd,
                             StandardMepFamilyKind.WallSplitIndoorUnit, StandardMepFamilyKind.WallSplitOutdoorUnit,
                             StandardMepFamilyKind.LinearSlotDiffuserPlenum);
@@ -834,7 +884,7 @@ namespace MepAutoBim.Revit.UI
                         BuiltInStandardFamilyEngine.PrebuildBeveled45TakeoffVariants(app.Application);
                         if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
-                        XYZ ahuPt = sysArch != HvacSystemArchitecture.CentralAhuDucted
+                        XYZ ahuPt = !needsAhuPick
                             ? XYZ.Zero
                             : uidoc.Selection.PickPoint("Pick Main Duct / AHU Shaft Location");
                         bool runFailed = false;
@@ -852,15 +902,13 @@ namespace MepAutoBim.Revit.UI
                                 tx.Start();
                                 MepNetworkConnectivityHelper.AttachSilentFailureHandler(tx);
                                 session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.HvacSupply, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
-                                rep = AutoHvacAndSmoke3DEngine.BuildHvac3DNetwork(doc, ahuPt, checkedFloors, editedRoomsSnapshot, scan, opts, session);
+                                rep = AutoHvacAndSmoke3DEngine.BuildMixedPerRoomHvacNetwork(doc, ahuPt, checkedFloors, editedRoomsSnapshot, scan, opts, session);
                                 MepStatusStrip.Report("HVAC 3D: Finalizing sheets & viewports...", 95);
                                 if (session != null) AutoSheetAndViewManager.FinalizeViewportsOnSheets(doc, session);
                                 tx.Commit();
                             }
 
                             if (session != null) AutoSheetAndViewManager.ActivateFirstSheet(uidoc, session);
-                            if (rep != null)
-                                SetStatus($"✅ HVAC 3D ({rep.RunTag}): Supply={rep.TerminalsPlaced} | Return={rep.ReturnGrillesPlaced} | Ducted={rep.DuctedSplitUnitsPlaced} | Split={rep.WallSplitIndoorUnitsPlaced}+{rep.WallSplitOutdoorUnitsPlaced} ({rep.TotalCoolingTons:0.#} TR).");
                         }
                         catch { runFailed = true; throw; }
                         finally { MepStatusStrip.Complete(runFailed ? "HVAC 3D failed" : "HVAC 3D Completed!", runFailed); }
@@ -888,7 +936,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("Pick Smoke Extract Fan (SEF) location in Revit view...");
+                DismissWindowForWork();
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate Smoke Extract 3D Network",
                     (app, doc) =>
@@ -946,20 +994,22 @@ namespace MepAutoBim.Revit.UI
             var dg = new DataGrid
             {
                 ItemsSource = _rooms, AutoGenerateColumns = false, CanUserAddRows = false,
-                IsReadOnly = false, Height = 195, GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
-                FontSize = 11.0, Margin = new Thickness(0, 0, 0, 6)
+                IsReadOnly = false, SelectionMode = DataGridSelectionMode.Extended,
+                Height = 205, GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
+                FontSize = 10.8, Margin = new Thickness(0, 0, 0, 6)
             };
             WpfDarkThemeHelper.ApplyDarkDataGridTheme(dg);
             var txtStyle = WpfDarkThemeHelper.CreateDarkTextElementStyle();
             var editStyle = WpfDarkThemeHelper.CreateDarkEditingTextBoxStyle();
 
-            dg.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 48, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Floor", Binding = new System.Windows.Data.Binding("LevelName"), Width = 44, IsReadOnly = true, ElementStyle = txtStyle });
             dg.Columns.Add(new DataGridTextColumn { Header = "Room", Binding = new System.Windows.Data.Binding("RoomName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star), IsReadOnly = true, ElementStyle = txtStyle });
-            dg.Columns.Add(new DataGridComboBoxColumn { Header = "Occupancy", ItemsSource = Enum.GetValues(typeof(RoomActivityKind)), SelectedItemBinding = new System.Windows.Data.Binding("Activity") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 80 });
-            dg.Columns.Add(new DataGridTextColumn { Header = "TR", Binding = new System.Windows.Data.Binding("SuggestedTr") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 42, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "Units", Binding = new System.Windows.Data.Binding("DuctedSplitUnitCount") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 44, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "ACH", Binding = new System.Windows.Data.Binding("SuggestedAch") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 42, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
-            dg.Columns.Add(new DataGridTextColumn { Header = "CFM", Binding = new System.Windows.Data.Binding("CalculatedCfm") { StringFormat = "0" }, Width = 54, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn { Header = "HVAC System", ItemsSource = Enum.GetValues(typeof(RoomHvacSystemKind)), SelectedItemBinding = new System.Windows.Data.Binding("AssignedHvacSystem") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 98 });
+            dg.Columns.Add(new DataGridTextColumn { Header = "TR", Binding = new System.Windows.Data.Binding("SuggestedTr") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 38, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Units", Binding = new System.Windows.Data.Binding("DuctedSplitUnitCount") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 38, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "CFM", Binding = new System.Windows.Data.Binding("CalculatedCfm") { StringFormat = "0" }, Width = 48, IsReadOnly = true, ElementStyle = txtStyle });
+            dg.Columns.Add(new DataGridComboBoxColumn { Header = "Diffuser", ItemsSource = Enum.GetValues(typeof(RoomDiffuserPreference)), SelectedItemBinding = new System.Windows.Data.Binding("AssignedDiffuserStyle") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 78 });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Qty", Binding = new System.Windows.Data.Binding("EstimatedDiffuserCount"), Width = 32, IsReadOnly = true, ElementStyle = txtStyle });
             return dg;
         }
 
@@ -1002,7 +1052,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("Generating Fire Alarm, Emergency Lighting & EXIT Signs...");
+                DismissWindowForWork();
                 RevitExternalEventDispatcher.Enqueue(
                     "Auto Fire Alarm, EL & EXIT + Sheet",
                     (app, doc) =>
@@ -1087,7 +1137,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("Generating Life Safety Egress Plan & Compliance Summary...");
+                DismissWindowForWork();
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate Full Life Safety Plan + Sheet",
                     (app, doc) =>
@@ -1303,7 +1353,28 @@ namespace MepAutoBim.Revit.UI
                 onError: ex => SetStatus("❌ " + ex.Message));
         }
 
-        public void SetStatus(string msg) => Dispatcher.Invoke(() => _lblStatus.Text = msg ?? "");
+        private void DismissWindowForWork()
+        {
+            try
+            {
+                if (IsLoaded) Close();
+            }
+            catch { }
+        }
+
+        public void SetStatus(string msg)
+        {
+            if (!IsLoaded) return;
+            try
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    if (IsLoaded && _lblStatus != null)
+                        _lblStatus.Text = msg ?? "";
+                });
+            }
+            catch { }
+        }
 
         private static double ParsePosDouble(string s, double defVal) =>
             double.TryParse((s ?? "").Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double v) && v > 0.0 ? v : defVal;

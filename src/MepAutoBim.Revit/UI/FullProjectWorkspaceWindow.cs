@@ -388,7 +388,7 @@ namespace MepAutoBim.Revit.UI
                 bool replaceOld = chkReplace.IsChecked == true;
                 var editedRoomsSnap = _rooms.ToList();
 
-                SetStatus("Generating Full Building HVAC (Chillers, Pumps, CHW Piping, Roof AHUs, CHW FCU Risers, Ducted/Wall Splits & Roof ODU Farm)...");
+                DismissWindowForWork();
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate Full Building HVAC",
                     (app, doc) =>
@@ -591,10 +591,7 @@ namespace MepAutoBim.Revit.UI
                 bool replaceOld = chkReplace.IsChecked == true;
                 var editedRoomsSnap = _rooms.ToList();
 
-                SetStatus(autoRiser
-                    ? "Generating Full Building Fire Protection across all floors on an auto-aligned 6\" Riser..."
-                    : "Click in Revit view to pick the aligned Multi-Floor Fire Riser Location...");
-
+                DismissWindowForWork();
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate Full Building Fire Protection",
                     (app, doc) =>
@@ -760,7 +757,24 @@ namespace MepAutoBim.Revit.UI
                 }, wrapInTransaction: false);
         }
 
-        private void SetStatus(string msg) => Dispatcher.Invoke(() => _lblStatus.Text = msg ?? "");
+        private void DismissWindowForWork()
+        {
+            try { if (IsLoaded) Close(); } catch { }
+        }
+
+        private void SetStatus(string msg)
+        {
+            if (!IsLoaded) return;
+            try
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    if (IsLoaded && _lblStatus != null)
+                        _lblStatus.Text = msg ?? "";
+                });
+            }
+            catch { }
+        }
 
         private static TabItem MakeTab(string header, UIElement content) => new TabItem
         {

@@ -210,6 +210,7 @@ namespace MepAutoBim.Revit.Engines
                 return report;
             }
 
+            AutoHvacAndSmoke3DEngine.EnsureHvacSystemTypeGraphics(doc, supSys, retSys, null);
             MepNetworkConnectivityHelper.EnsureBeveledTakeoffIfAvailable(doc, ductType);
             PipeType chwPipeType = MepNetworkConnectivityHelper.EnsureAllSizeChwPipeType(doc);
             PipingSystemType chwsSys = ResolveHydronicSystemType(doc, MEPSystemClassification.SupplyHydronic, "chilled", "supply", "hydronic");
@@ -325,8 +326,15 @@ namespace MepAutoBim.Revit.Engines
                 double retXMm = ahu.ShaftXMm;
                 double retYMm = ahu.ShaftYMm + 1050.0;
 
-                // Build Vertical Duct Riser segments from lowest served floor upward to Roof (cumulative CFM steps up per floor!)
+                // Build Vertical Duct Riser segments cleanly stopping ABOVE each floor's horizontal trunk
+                // so REAL 90° Elbows (lowest floor) and Tees (intermediate floors) connect with ZERO stabbing through!
+                double retZClearMm = Math.Max(420.0, opts.MaxDuctHeightMm + 80.0);
                 double cumulativeCfm = 0.0;
+                var supRiserAboveByLevel = new Dictionary<long, Duct>();
+                var supRiserBelowByLevel = new Dictionary<long, Duct>();
+                var retRiserAboveByLevel = new Dictionary<long, Duct>();
+                var retRiserBelowByLevel = new Dictionary<long, Duct>();
+                var riserHalfWByLevel = new Dictionary<long, double>();
                 Duct prevSupRiser = null;
                 Duct prevRetRiser = null;
 
@@ -343,48 +351,63 @@ namespace MepAutoBim.Revit.Engines
                         Math.Max(200.0, cumulativeCfm), Math.Max(7.5, opts.MaxMainVelocityMs * 1.15), 1400.0, 800.0, 3.0,
                         out double rW, out double rH, out _, out _);
 
+                    riserHalfWByLevel[fp.LevelElementId] = Math.Max(rW, rH) * 0.5;
+                    double elbowGapZMm = Math.Max(280.0, (Math.Min(opts.MaxDuctHeightMm, 400.0) * 0.5) + 160.0);
+
                     double flZMm = fp.ElevationM * 1000.0;
                     double avgCeilH = flRooms.Count > 0 ? flRooms.Average(r0 => r0.CeilingHeightMm) : 3000.0;
                     double flSupDuctZMm = flZMm + avgCeilH + 620.0;
-                    double nextTopZMm = (fi < servedFloors.Count - 1)
-                        ? (servedFloors[fi + 1].ElevationM * 1000.0 + avgCeilH + 620.0)
-                        : roofDuctZMm;
+                    double flRetDuctZMm = flSupDuctZMm + retZClearMm;
 
-                    double segBotZMm = (fi == 0) ? (flSupDuctZMm - 200.0) : (flSupDuctZMm + 220.0);
-                    double segTopZMm = nextTopZMm - 180.0;
-                    if (segTopZMm < segBotZMm + 400.0) segTopZMm = segBotZMm + 800.0;
+                    double nextSupZMm;
+                    double nextRetZMm;
+                    if (fi < servedFloors.Count - 1)
+                    {
+                        var nextFp = servedFloors[fi + 1];
+                        var nextRooms = ahu.Rooms.Where(r0 => r0.LevelElementId == nextFp.LevelElementId).ToList();
+                        double nextCeilH = nextRooms.Count > 0 ? nextRooms.Average(r0 => r0.CeilingHeightMm) : 3000.0;
+                        nextSupZMm = nextFp.ElevationM * 1000.0 + nextCeilH + 620.0;
+                        nextRetZMm = nextSupZMm + retZClearMm;
+                    }
+                    else
+                    {
+                        nextSupZMm = roofDuctZMm;
+                        nextRetZMm = roofDuctZMm;
+                    }
 
-                    XYZ sBot = new XYZ(RevitUnitHelper.MmToFeet(supXMm), RevitUnitHelper.MmToFeet(supYMm), RevitUnitHelper.MmToFeet(segBotZMm));
-                    XYZ sTop = new XYZ(RevitUnitHelper.MmToFeet(supXMm), RevitUnitHelper.MmToFeet(supYMm), RevitUnitHelper.MmToFeet(segTopZMm));
+                    // Supply Vertical Riser starts cleanly ABOVE flSupDuctZMm (NEVER pokes below horizontal duct!)
+                    double supBotZMm = flSupDuctZMm + elbowGapZMm;
+                    double supTopZMm = nextSupZMm - ((fi < servedFloors.Count - 1) ? elbowGapZMm : 260.0);
+                    if (supTopZMm < supBotZMm + 400.0) supTopZMm = supBotZMm + 800.0;
+
+                    XYZ sBot = new XYZ(RevitUnitHelper.MmToFeet(supXMm), RevitUnitHelper.MmToFeet(supYMm), RevitUnitHelper.MmToFeet(supBotZMm));
+                    XYZ sTop = new XYZ(RevitUnitHelper.MmToFeet(supXMm), RevitUnitHelper.MmToFeet(supYMm), RevitUnitHelper.MmToFeet(supTopZMm));
                     Duct supSeg = AutoHvacAndSmoke3DEngine.CreateRectDuctSafe(doc, supSys.Id, ductType.Id, lvl.Id, sBot, sTop, rW, rH, runTag, $"{ahu.AhuTag} Supply Riser ({cumulativeCfm:0} CFM)");
                     if (supSeg != null)
                     {
                         report.DuctsCreated++;
                         ahu.SupplyRiserByLevel[fp.LevelElementId] = supSeg;
-                        if (prevSupRiser != null)
-                        {
-                            doc.Regenerate();
-                            if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevSupRiser, supSeg, sBot))
-                                report.FittingsCreated++;
-                        }
+                        supRiserAboveByLevel[fp.LevelElementId] = supSeg;
+                        if (prevSupRiser != null) supRiserBelowByLevel[fp.LevelElementId] = prevSupRiser;
                         prevSupRiser = supSeg;
                     }
 
+                    // Return Vertical Riser starts cleanly ABOVE flRetDuctZMm (exact return duct elevation!)
                     if (opts.ReturnMode == HvacReturnMode.CeilingReturnDucted || opts.ReturnMode == HvacReturnMode.LowReturnDucted)
                     {
-                        XYZ rBot = new XYZ(RevitUnitHelper.MmToFeet(retXMm), RevitUnitHelper.MmToFeet(retYMm), RevitUnitHelper.MmToFeet(segBotZMm));
-                        XYZ rTop = new XYZ(RevitUnitHelper.MmToFeet(retXMm), RevitUnitHelper.MmToFeet(retYMm), RevitUnitHelper.MmToFeet(segTopZMm));
+                        double retBotZMm = flRetDuctZMm + elbowGapZMm;
+                        double retTopZMm = nextRetZMm - ((fi < servedFloors.Count - 1) ? elbowGapZMm : 260.0);
+                        if (retTopZMm < retBotZMm + 400.0) retTopZMm = retBotZMm + 800.0;
+
+                        XYZ rBot = new XYZ(RevitUnitHelper.MmToFeet(retXMm), RevitUnitHelper.MmToFeet(retYMm), RevitUnitHelper.MmToFeet(retBotZMm));
+                        XYZ rTop = new XYZ(RevitUnitHelper.MmToFeet(retXMm), RevitUnitHelper.MmToFeet(retYMm), RevitUnitHelper.MmToFeet(retTopZMm));
                         Duct retSeg = AutoHvacAndSmoke3DEngine.CreateRectDuctSafe(doc, retSys.Id, ductType.Id, lvl.Id, rBot, rTop, rW, rH, runTag, $"{ahu.AhuTag} Return Riser ({cumulativeCfm:0} CFM)");
                         if (retSeg != null)
                         {
                             report.DuctsCreated++;
                             ahu.ReturnRiserByLevel[fp.LevelElementId] = retSeg;
-                            if (prevRetRiser != null)
-                            {
-                                doc.Regenerate();
-                                if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevRetRiser, retSeg, rBot))
-                                    report.FittingsCreated++;
-                            }
+                            retRiserAboveByLevel[fp.LevelElementId] = retSeg;
+                            if (prevRetRiser != null) retRiserBelowByLevel[fp.LevelElementId] = prevRetRiser;
                             prevRetRiser = retSeg;
                         }
                     }
@@ -527,24 +550,38 @@ namespace MepAutoBim.Revit.Engines
                     bool floorDominantSlot = flRooms.Count(r0 => r0.AssignedDiffuserStyle != RoomDiffuserPreference.Square60x60) >= (flRooms.Count / 2.0);
                     var flTreeOpts = BuildSubHvacOptions(opts, floorDominantSlot);
 
-                    // Supply Tree anchored at this AHU's Supply Riser
+                    double riserClrMm = riserHalfWByLevel.TryGetValue(fp.LevelElementId, out double rhW) ? (rhW + 190.0) : 450.0;
+
+                    // Supply Tree anchored at this AHU's Supply Riser + REAL 90° Elbow / Vertical Riser Tee!
                     if (flSupTerms.Count > 0)
                     {
                         XYZ supAnchor = new XYZ(RevitUnitHelper.MmToFeet(supXMm), RevitUnitHelper.MmToFeet(supYMm), supZFt);
+                        var supEntries = new List<Duct>();
                         AutoHvacAndSmoke3DEngine.BuildConnectedThreeLevelDuctTree(
                             doc, flView, lvl, ductType, supSys.Id, flexType,
                             supAnchor, supZFt, flSupTerms, fireWalls, placedFsdPtsMm,
-                            profile, flTreeOpts, isSmoke: false, $"{fp.LevelName}-{ahu.AhuTag}", subReportAccum);
+                            profile, flTreeOpts, isSmoke: false, $"{fp.LevelName}-{ahu.AhuTag}", subReportAccum,
+                            subMainXOffsetMm: 0.0, outEntryTrunks: supEntries, riserClearanceMm: riserClrMm);
+
+                        supRiserAboveByLevel.TryGetValue(fp.LevelElementId, out Duct supUp);
+                        supRiserBelowByLevel.TryGetValue(fp.LevelElementId, out Duct supDn);
+                        ConnectVerticalDuctRiserToFloorTrunks(doc, supUp, supDn, supEntries, supAnchor, report);
                     }
 
-                    // Return Tree anchored at this AHU's Return Riser
+                    // Return Tree anchored at this AHU's Return Riser + REAL 90° Elbow / Vertical Riser Tee!
                     if (opts.ReturnMode == HvacReturnMode.CeilingReturnDucted && flRetTerms.Count > 0 && retSys != null)
                     {
                         XYZ retAnchor = new XYZ(RevitUnitHelper.MmToFeet(retXMm), RevitUnitHelper.MmToFeet(retYMm), retZFt);
+                        var retEntries = new List<Duct>();
                         AutoHvacAndSmoke3DEngine.BuildConnectedThreeLevelDuctTree(
                             doc, flView, lvl, ductType, retSys.Id, flexType,
                             retAnchor, retZFt, flRetTerms, fireWalls, placedFsdPtsMm,
-                            profile, flTreeOpts, isSmoke: false, $"{fp.LevelName}-{ahu.AhuTag}-RET", subReportAccum, subMainXOffsetMm: 950.0);
+                            profile, flTreeOpts, isSmoke: false, $"{fp.LevelName}-{ahu.AhuTag}-RET", subReportAccum,
+                            subMainXOffsetMm: 950.0, outEntryTrunks: retEntries, riserClearanceMm: riserClrMm);
+
+                        retRiserAboveByLevel.TryGetValue(fp.LevelElementId, out Duct retUp);
+                        retRiserBelowByLevel.TryGetValue(fp.LevelElementId, out Duct retDn);
+                        ConnectVerticalDuctRiserToFloorTrunks(doc, retUp, retDn, retEntries, retAnchor, report);
                     }
                     else if (opts.ReturnMode == HvacReturnMode.LowReturnDucted && flLowRetNodes.Count > 0 && retSys != null)
                     {
@@ -570,10 +607,15 @@ namespace MepAutoBim.Revit.Engines
                             var lowOpts = BuildSubHvacOptions(opts, false);
                             lowOpts.TerminalConnection = TerminalConnectionMode.RigidDuct;
                             XYZ retAnchor = new XYZ(RevitUnitHelper.MmToFeet(retXMm), RevitUnitHelper.MmToFeet(retYMm), retZFt);
+                            var lowRetEntries = new List<Duct>();
                             AutoHvacAndSmoke3DEngine.BuildConnectedThreeLevelDuctTree(
                                 doc, flView, lvl, ductType, retSys.Id, flexType,
                                 retAnchor, retZFt, lowTops, fireWalls, placedFsdPtsMm,
-                                profile, lowOpts, isSmoke: false, $"{fp.LevelName}-{ahu.AhuTag}-LRET", subReportAccum);
+                                profile, lowOpts, isSmoke: false, $"{fp.LevelName}-{ahu.AhuTag}-LRET", subReportAccum,
+                                subMainXOffsetMm: 950.0, outEntryTrunks: lowRetEntries, riserClearanceMm: riserClrMm);
+                            retRiserAboveByLevel.TryGetValue(fp.LevelElementId, out Duct lRetUp);
+                            retRiserBelowByLevel.TryGetValue(fp.LevelElementId, out Duct lRetDn);
+                            ConnectVerticalDuctRiserToFloorTrunks(doc, lRetUp, lRetDn, lowRetEntries, retAnchor, report);
                         }
                     }
                 }
@@ -989,6 +1031,74 @@ namespace MepAutoBim.Revit.Engines
                 report.ExportedReportPath = ExportFullProjectHtmlReport(report, openInBrowser: true);
 
             return report;
+        }
+
+        /// <summary>
+        /// Connects a vertical Supply or Return Duct Riser cleanly to the horizontal floor Main Trunk(s):
+        /// • Lowest floor (upperRiser only + 1 horizontal trunk) -> REAL 90° Revit Duct Elbow!
+        /// • Lowest floor (upperRiser only + 2 opposing horizontal trunks) -> REAL Bullhead Duct Tee!
+        /// • Intermediate floor (upperRiser + lowerRiser + 1 horizontal trunk) -> REAL Vertical Riser Duct Tee!
+        /// • Intermediate floor (upperRiser + lowerRiser + 2 opposing trunks) -> REAL Duct Cross (or Tee + Take-Off fallback)!
+        /// </summary>
+        private static void ConnectVerticalDuctRiserToFloorTrunks(
+            Document doc, Duct upperRiser, Duct lowerRiser, List<Duct> floorEntryTrunks, XYZ riserNodePt, FullProjectHvacReport report)
+        {
+            if (doc == null || floorEntryTrunks == null || floorEntryTrunks.Count == 0) return;
+            try
+            {
+                doc.Regenerate();
+                Duct t1 = floorEntryTrunks[0];
+                Duct t2 = floorEntryTrunks.Count >= 2 ? floorEntryTrunks[1] : null;
+
+                if (upperRiser != null && lowerRiser == null)
+                {
+                    // Bottom-most served floor: vertical riser terminates here -> 90° Elbow (1 side) or Tee (2 sides)!
+                    if (t2 != null)
+                    {
+                        if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, t1, t2, upperRiser, riserNodePt))
+                            report.FittingsCreated++;
+                        else if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, upperRiser, t1, riserNodePt))
+                            report.FittingsCreated++;
+                    }
+                    else
+                    {
+                        if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, upperRiser, t1, riserNodePt))
+                            report.FittingsCreated++;
+                        else if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, upperRiser, t1, riserNodePt))
+                            report.FittingsCreated++;
+                    }
+                }
+                else if (upperRiser != null && lowerRiser != null)
+                {
+                    // Intermediate floor: riser continues both up and down!
+                    if (t2 != null)
+                    {
+                        if (MepNetworkConnectivityHelper.TryConnectCrossAt(doc, upperRiser, lowerRiser, t1, t2, riserNodePt))
+                            report.FittingsCreated++;
+                        else if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, upperRiser, lowerRiser, t1, riserNodePt))
+                        {
+                            report.FittingsCreated++;
+                            doc.Regenerate();
+                            if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, upperRiser, t2, riserNodePt))
+                                report.FittingsCreated++;
+                        }
+                    }
+                    else
+                    {
+                        if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, upperRiser, lowerRiser, t1, riserNodePt))
+                            report.FittingsCreated++;
+                        else
+                        {
+                            if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, lowerRiser, upperRiser, riserNodePt))
+                                report.FittingsCreated++;
+                            doc.Regenerate();
+                            if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, upperRiser, t1, riserNodePt))
+                                report.FittingsCreated++;
+                        }
+                    }
+                }
+            }
+            catch { }
         }
 
         // =====================================================================

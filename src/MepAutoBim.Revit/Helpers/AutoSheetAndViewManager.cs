@@ -902,6 +902,9 @@ namespace MepAutoBim.Revit.Helpers
                     catch { }
                 }
             }
+
+            if (kind == MepSystemSheetKind.HvacSupply || kind == MepSystemSheetKind.FullBuildingHvac)
+                ApplyDistinctSupplyReturnColorFilters(doc, view3D, includeSolidSurfaceFill: true);
         }
 
         /// <summary>
@@ -1158,6 +1161,105 @@ namespace MepAutoBim.Revit.Helpers
                     }
                     catch { }
                 }
+            }
+
+            if (kind == MepSystemSheetKind.HvacSupply || kind == MepSystemSheetKind.FullBuildingHvac)
+                ApplyDistinctSupplyReturnColorFilters(doc, view, includeSolidSurfaceFill: false);
+        }
+
+        /// <summary>
+        /// Adds dedicated Supply Air (Blue) and Return Air (Magenta/Pink) System-Classification View Filters
+        /// so Return ducts, risers, fittings, flex ducts, and grilles ALWAYS render in distinct Magenta/Pink instead of Blue!
+        /// </summary>
+        private static void ApplyDistinctSupplyReturnColorFilters(Document doc, View targetView, bool includeSolidSurfaceFill)
+        {
+            if (doc == null || targetView == null) return;
+            try
+            {
+                var hvacCatIds = new List<ElementId>
+                {
+                    new ElementId(BuiltInCategory.OST_DuctCurves),
+                    new ElementId(BuiltInCategory.OST_DuctFitting),
+                    new ElementId(BuiltInCategory.OST_DuctAccessory),
+                    new ElementId(BuiltInCategory.OST_DuctTerminal),
+                    new ElementId(BuiltInCategory.OST_FlexDuctCurves)
+                };
+                ElementId sysClassParamId = new ElementId(BuiltInParameter.RBS_SYSTEM_CLASSIFICATION_PARAM);
+
+                ParameterFilterElement supFilter = EnsureClassificationColorFilter(doc, "MEP_AUTO_COLOR_HVAC_SUPPLY", "Supply Air", hvacCatIds, sysClassParamId);
+                ParameterFilterElement retFilter = EnsureClassificationColorFilter(doc, "MEP_AUTO_COLOR_HVAC_RETURN", "Return Air", hvacCatIds, sysClassParamId);
+
+                ElementId solidFillId = ElementId.InvalidElementId;
+                if (includeSolidSurfaceFill)
+                {
+                    FillPatternElement solidPat = new FilteredElementCollector(doc)
+                        .OfClass(typeof(FillPatternElement))
+                        .Cast<FillPatternElement>()
+                        .FirstOrDefault(fp =>
+                        {
+                            try { return fp.GetFillPattern().IsSolidFill; }
+                            catch { return false; }
+                        });
+                    if (solidPat != null) solidFillId = solidPat.Id;
+                }
+
+                var existingIds = new HashSet<ElementId>(targetView.GetFilters());
+
+                if (supFilter != null)
+                {
+                    if (!existingIds.Contains(supFilter.Id)) targetView.AddFilter(supFilter.Id);
+                    targetView.SetFilterVisibility(supFilter.Id, true);
+                    var ogsSup = new OverrideGraphicSettings();
+                    var blueCol = new Color(18, 130, 225);
+                    ogsSup.SetProjectionLineColor(blueCol);
+                    ogsSup.SetCutLineColor(blueCol);
+                    ogsSup.SetProjectionLineWeight(4);
+                    if (includeSolidSurfaceFill && solidFillId != ElementId.InvalidElementId)
+                    {
+                        ogsSup.SetSurfaceForegroundPatternId(solidFillId);
+                        ogsSup.SetSurfaceForegroundPatternColor(new Color(45, 152, 235));
+                    }
+                    targetView.SetFilterOverrides(supFilter.Id, ogsSup);
+                }
+
+                if (retFilter != null)
+                {
+                    if (!existingIds.Contains(retFilter.Id)) targetView.AddFilter(retFilter.Id);
+                    targetView.SetFilterVisibility(retFilter.Id, true);
+                    var ogsRet = new OverrideGraphicSettings();
+                    var magCol = new Color(218, 48, 152);
+                    ogsRet.SetProjectionLineColor(magCol);
+                    ogsRet.SetCutLineColor(magCol);
+                    ogsRet.SetProjectionLineWeight(4);
+                    if (includeSolidSurfaceFill && solidFillId != ElementId.InvalidElementId)
+                    {
+                        ogsRet.SetSurfaceForegroundPatternId(solidFillId);
+                        ogsRet.SetSurfaceForegroundPatternColor(new Color(224, 62, 162));
+                    }
+                    targetView.SetFilterOverrides(retFilter.Id, ogsRet);
+                }
+            }
+            catch { }
+        }
+
+        private static ParameterFilterElement EnsureClassificationColorFilter(
+            Document doc, string filterName, string classificationToken, IList<ElementId> catIds, ElementId paramId)
+        {
+            var existing = new FilteredElementCollector(doc)
+                .OfClass(typeof(ParameterFilterElement))
+                .Cast<ParameterFilterElement>()
+                .FirstOrDefault(f0 => string.Equals(f0.Name, filterName, StringComparison.OrdinalIgnoreCase));
+            if (existing != null) return existing;
+
+            try
+            {
+                FilterRule rule = CreateContainsRuleSafe(paramId, classificationToken);
+                var elemFilter = new ElementParameterFilter(rule);
+                return ParameterFilterElement.Create(doc, filterName, catIds, elemFilter);
+            }
+            catch
+            {
+                return null;
             }
         }
 

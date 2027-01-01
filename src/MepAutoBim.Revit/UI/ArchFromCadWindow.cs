@@ -331,7 +331,7 @@ namespace MepAutoBim.Revit.UI
                 };
                 var floorsSnap = _cadFloors.ToList();
 
-                SetStatus($"Building {floorsSnap.Count} architectural floor(s) from CAD (Concrete Slab = {slabMm:0} mm)...");
+                DismissWindowForWork();
                 RevitExternalEventDispatcher.Enqueue(
                     "Arch Revit Create from CAD",
                     (app, doc) =>
@@ -383,7 +383,7 @@ namespace MepAutoBim.Revit.UI
                                 {
                                     if (rep != null) rep.SavedRvtFilePath = savedPath;
                                     saveSuffix = $" | 💾 Saved: {savedPath}";
-                                    Dispatcher.Invoke(() => txtSaveRvtPath.Text = savedPath);
+                                    if (IsLoaded) { try { Dispatcher.Invoke(() => { if (IsLoaded) txtSaveRvtPath.Text = savedPath; }); } catch { } }
                                 }
                                 else
                                 {
@@ -499,7 +499,24 @@ namespace MepAutoBim.Revit.UI
             _dgCadFloors?.Items.Refresh();
         }
 
-        private void SetStatus(string msg) => Dispatcher.Invoke(() => _lblStatus.Text = msg ?? "");
+        private void DismissWindowForWork()
+        {
+            try { if (IsLoaded) Close(); } catch { }
+        }
+
+        private void SetStatus(string msg)
+        {
+            if (!IsLoaded) return;
+            try
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    if (IsLoaded && _lblStatus != null)
+                        _lblStatus.Text = msg ?? "";
+                });
+            }
+            catch { }
+        }
 
         private static WpfTextBox MakeBox(string def) => new WpfTextBox
         {
