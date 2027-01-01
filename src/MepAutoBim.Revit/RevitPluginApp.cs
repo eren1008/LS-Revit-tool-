@@ -38,57 +38,33 @@ namespace MepAutoBim.Revit
                 try { application.CreateRibbonTab(TabName); } catch { }
                 string dllPath = Assembly.GetExecutingAssembly().Location;
 
-                // Panel 1: Dedicated MEP Systems (Each opens its own focused Arch + Auto Design + Views 2D/3D window!)
+                // Panel 1: Dedicated MEP Systems (Each with embedded 32x32 & 16x16 icons!)
                 RibbonPanel systemsPanel = application.CreateRibbonPanel(TabName, "MEP Systems");
-                systemsPanel.AddItem(new PushButtonData(
-                    "BTN_SYS_FIRE", "Fire\nFighting", dllPath, typeof(OpenFireModuleCommand).FullName)
-                {
-                    ToolTip = "Open Fire Fighting & Gas Suppression workspace (Arch, Sprinklers/FHC/Extinguishers, CO2/FM-200/Novec, Views 2D/3D)"
-                });
-                systemsPanel.AddItem(new PushButtonData(
-                    "BTN_SYS_HVAC", "HVAC &\nSmoke", dllPath, typeof(OpenHvacModuleCommand).FullName)
-                {
-                    ToolTip = "Open HVAC & Smoke Extract workspace (Arch, Ducted Split / Central AHU / Wall Split / Smoke, Views 2D/3D)"
-                });
-                systemsPanel.AddItem(new PushButtonData(
-                    "BTN_SYS_ALARM", "Fire\nAlarm", dllPath, typeof(OpenAlarmModuleCommand).FullName)
-                {
-                    ToolTip = "Open Fire Alarm, Emergency Lighting & EXIT workspace (Arch, Auto Design, Views 2D/3D)"
-                });
-                systemsPanel.AddItem(new PushButtonData(
-                    "BTN_SYS_LIFESAFETY", "Life\nSafety", dllPath, typeof(OpenLifeSafetyModuleCommand).FullName)
-                {
-                    ToolTip = "Open Life Safety & Egress workspace (Arch, PathOfTravel, Exit Zones & Facades, Views 2D/3D)"
-                });
+                AddIconButton(systemsPanel, "BTN_SYS_FIRE", "Fire\nFighting", dllPath, typeof(OpenFireModuleCommand).FullName, "fire",
+                    "Open Fire Fighting & Gas Suppression workspace (Arch, Sprinklers/FHC/Extinguishers, CO2/FM-200/Novec, Views 2D/3D)");
+                AddIconButton(systemsPanel, "BTN_SYS_HVAC", "HVAC &\nSmoke", dllPath, typeof(OpenHvacModuleCommand).FullName, "hvac",
+                    "Open HVAC & Smoke Extract workspace (Arch, Ducted Split / Central AHU / Wall Split / Smoke, Views 2D/3D)");
+                AddIconButton(systemsPanel, "BTN_SYS_ALARM", "Fire\nAlarm", dllPath, typeof(OpenAlarmModuleCommand).FullName, "alarm",
+                    "Open Fire Alarm, Emergency Lighting & EXIT workspace (Arch, Auto Design, Views 2D/3D)");
+                AddIconButton(systemsPanel, "BTN_SYS_LIFESAFETY", "Life\nSafety", dllPath, typeof(OpenLifeSafetyModuleCommand).FullName, "lifesafety",
+                    "Open Life Safety & Egress workspace (Arch, PathOfTravel, Exit Zones & Facades, Views 2D/3D)");
 
                 // Panel 2: Full Project Coordinated Suite
                 RibbonPanel fullProjPanel = application.CreateRibbonPanel(TabName, "Full Project");
-                fullProjPanel.AddItem(new PushButtonData(
-                    "BTN_FULL_PROJECT", "Full Project\n(HVAC + Fire)", dllPath, typeof(OpenFullProjectCommand).FullName)
-                {
-                    ToolTip = "Open Full Project Coordinated Designer: Roof Chillers, CHW FCUs, AHUs, Vertical Risers, Split ODUs & Multi-Floor Fire"
-                });
+                AddIconButton(fullProjPanel, "BTN_FULL_PROJECT", "Full Project\n(HVAC + Fire)", dllPath, typeof(OpenFullProjectCommand).FullName, "fullproject",
+                    "Open Full Project Coordinated Designer: Roof Chillers, CHW FCUs, AHUs, Vertical Risers, Split ODUs & Multi-Floor Fire");
 
                 // Panel 3: Arch Revit Create from CAD
                 RibbonPanel cadArchPanel = application.CreateRibbonPanel(TabName, "Arch Revit Create from CAD");
-                cadArchPanel.AddItem(new PushButtonData(
-                    "BTN_ARCH_FROM_CAD", "Arch Revit\nCreate from CAD", dllPath, typeof(OpenArchFromCadCommand).FullName)
-                {
-                    ToolTip = "Import CAD floors (.dwg/.dxf) floor-by-floor with mm/m units, F.F.L. heights, 25cm concrete slabs & CAD-named Revit Rooms"
-                });
+                AddIconButton(cadArchPanel, "BTN_ARCH_FROM_CAD", "Arch Revit\nCreate from CAD", dllPath, typeof(OpenArchFromCadCommand).FullName, "archcad",
+                    "Import CAD floors (.dwg/.dxf) floor-by-floor with mm/m units, F.F.L. heights, 25cm concrete slabs & CAD-named Revit Rooms");
 
                 // Panel 4: Settings, Family Setup & About
                 RibbonPanel settingsPanel = application.CreateRibbonPanel(TabName, "Settings & About");
-                settingsPanel.AddItem(new PushButtonData(
-                    "BTN_FAMILY_SETUP", "Family &\nTypes Setup", dllPath, typeof(OpenFamilyMapperCommand).FullName)
-                {
-                    ToolTip = "Configure Revit Families, Pipe/Duct Types, and Routing Preferences"
-                });
-                settingsPanel.AddItem(new PushButtonData(
-                    "BTN_ABOUT_SETTINGS", "About &\nLicense", dllPath, typeof(OpenAboutModuleCommand).FullName)
-                {
-                    ToolTip = $"{LicenseConfig.PreparedByCredit} — Settings, License Activation & Auto-Update Status"
-                });
+                AddIconButton(settingsPanel, "BTN_FAMILY_SETUP", "Family &\nTypes Setup", dllPath, typeof(OpenFamilyMapperCommand).FullName, "family",
+                    "Configure Revit Families, Pipe/Duct Types, and Routing Preferences");
+                AddIconButton(settingsPanel, "BTN_ABOUT_SETTINGS", "About &\nLicense", dllPath, typeof(OpenAboutModuleCommand).FullName, "about",
+                    $"{LicenseConfig.PreparedByCredit} — Settings, License Activation & Auto-Update Status");
 
                 return Result.Succeeded;
             }
@@ -97,6 +73,17 @@ namespace MepAutoBim.Revit
                 TaskDialog.Show("MEP AUTO BIM — Startup Error", ex.ToString());
                 return Result.Failed;
             }
+        }
+
+        private static void AddIconButton(
+            RibbonPanel panel, string id, string text, string dllPath, string className, string iconBaseName, string tooltip)
+        {
+            var data = new PushButtonData(id, text, dllPath, className)
+            {
+                ToolTip = tooltip
+            };
+            RibbonIconHelper.ApplyButtonIcons(data, iconBaseName);
+            panel.AddItem(data);
         }
 
         private void OnDocumentOpened(object sender, DocumentOpenedEventArgs e)

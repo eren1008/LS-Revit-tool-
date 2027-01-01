@@ -51,6 +51,7 @@ namespace MepAutoBim.Revit.UI
         public ArchFromCadWindow()
         {
             Title = $"MEP AUTO BIM — Arch Revit Create from CAD (v{LicenseConfig.CurrentVersion})";
+            try { var ic = RibbonIconHelper.LoadIcon32("archcad"); if (ic != null) Icon = ic; } catch { }
             Width = 880;
             Height = 640;
             MinWidth = 720;

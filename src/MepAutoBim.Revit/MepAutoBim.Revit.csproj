@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RevitVersion Condition="'$(RevitVersion)' == ''">2025</RevitVersion>
 
@@ -60,5 +60,6 @@
 
   <ItemGroup>
     <None Include="Manifests\MepAutoBim.addin" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Resources\Icons\*.png" />
   </ItemGroup>
 </Project>

@@ -74,6 +74,7 @@ namespace MepAutoBim.Revit.UI
         public FullProjectWorkspaceWindow()
         {
             Title = $"MEP AUTO BIM — Full Project Coordinated Designer (v{LicenseConfig.CurrentVersion})";
+            try { var ic = RibbonIconHelper.LoadIcon32("fullproject"); if (ic != null) Icon = ic; } catch { }
             Width = 1040;
             Height = 760;
             MinWidth = 820;

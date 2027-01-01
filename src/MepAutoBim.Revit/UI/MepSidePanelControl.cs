@@ -90,6 +90,11 @@ namespace MepAutoBim.Revit.UI
             GetModuleHeaderMeta(kind, out string winTitle, out string bannerTitle, out string bannerSub, out WpfColor accentColor);
 
             Title = $"MEP AUTO BIM — {winTitle} (v{LicenseConfig.CurrentVersion})";
+            string winIconKey = kind == MepSystemModuleKind.Fire ? "fire"
+                : (kind == MepSystemModuleKind.Hvac ? "hvac"
+                : (kind == MepSystemModuleKind.FireAlarm ? "alarm"
+                : (kind == MepSystemModuleKind.LifeSafety ? "lifesafety" : "about")));
+            try { var ic = RibbonIconHelper.LoadIcon32(winIconKey); if (ic != null) Icon = ic; } catch { }
             Width = kind == MepSystemModuleKind.About ? 470 : 580;
             Height = kind == MepSystemModuleKind.About ? 430 : 740;
             MinWidth = 420;
