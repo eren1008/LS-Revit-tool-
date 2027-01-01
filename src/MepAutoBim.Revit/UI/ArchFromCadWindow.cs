@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
@@ -52,10 +53,10 @@ namespace MepAutoBim.Revit.UI
         {
             Title = $"MEP AUTO BIM — Arch Revit Create from CAD (v{LicenseConfig.CurrentVersion})";
             try { var ic = RibbonIconHelper.LoadIcon32("archcad"); if (ic != null) Icon = ic; } catch { }
-            Width = 880;
-            Height = 640;
-            MinWidth = 720;
-            MinHeight = 520;
+            Width = 900;
+            Height = 710;
+            MinWidth = 740;
+            MinHeight = 580;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = new WpfSolidColorBrush(WpfColor.FromRgb(22, 26, 32));
             Foreground = WpfBrushes.White;
@@ -161,7 +162,7 @@ namespace MepAutoBim.Revit.UI
             DockPanel.SetDock(toolRow, Dock.Top);
             body.Children.Add(toolRow);
 
-            // Bottom Options + Create Button
+            // Bottom Options + Standalone .rvt Export Card + Create Button
             var bottomPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
             var optWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
             var chkRoof = MakeCheck("Create Roof Level & 25cm Concrete Roof Slab", true);
@@ -174,6 +175,110 @@ namespace MepAutoBim.Revit.UI
             optWrap.Children.Add(chkDelCad);
             bottomPanel.Children.Add(optWrap);
 
+            // Output Standalone .rvt File & 3D Preview Card
+            string defaultDesktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            if (string.IsNullOrEmpty(defaultDesktop) || !Directory.Exists(defaultDesktop))
+                defaultDesktop = Path.GetTempPath();
+            string defaultRvtPath = Path.Combine(defaultDesktop, "Arch_From_CAD.rvt");
+
+            var outputCard = new Border
+            {
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(26, 33, 44)),
+                BorderBrush = new WpfSolidColorBrush(WpfColor.FromRgb(56, 98, 118)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 8)
+            };
+            var outStack = new StackPanel();
+            var outCheckRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
+            var chkAutoSaveRvt = MakeCheck("Auto-save as standalone .rvt project file in chosen folder", true);
+            var chkOpen3DZoom = MakeCheck("Auto-open 3D View & Zoom Extents after build", true);
+            outCheckRow.Children.Add(chkAutoSaveRvt);
+            outCheckRow.Children.Add(chkOpen3DZoom);
+            outStack.Children.Add(outCheckRow);
+
+            var pathGrid = new WpfGrid();
+            pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var lblOut = new TextBlock
+            {
+                Text = "Save .rvt Path:  ", FontSize = 10.8,
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(185, 206, 228)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var txtSaveRvtPath = new WpfTextBox
+            {
+                Text = defaultRvtPath, Height = 26, Padding = new Thickness(6, 0, 6, 0),
+                Background = new WpfSolidColorBrush(WpfColor.FromRgb(18, 24, 32)),
+                Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(145, 232, 190)),
+                BorderBrush = new WpfSolidColorBrush(WpfColor.FromRgb(75, 95, 118)),
+                FontSize = 10.8, VerticalContentAlignment = VerticalAlignment.Center
+            };
+            var btnBrowseRvt = MakeBtn("Browse...", WpfColor.FromRgb(42, 112, 168), () =>
+            {
+                var sfd = new SaveFileDialog
+                {
+                    Title = "Choose Folder & Filename for Standalone Revit Architectural Model (.rvt)",
+                    Filter = "Revit Project (*.rvt)|*.rvt",
+                    DefaultExt = ".rvt",
+                    AddExtension = true,
+                    OverwritePrompt = false,
+                    FileName = Path.GetFileName(string.IsNullOrWhiteSpace(txtSaveRvtPath.Text) ? defaultRvtPath : txtSaveRvtPath.Text)
+                };
+                try
+                {
+                    string curDir = Path.GetDirectoryName(txtSaveRvtPath.Text);
+                    if (!string.IsNullOrEmpty(curDir) && Directory.Exists(curDir))
+                        sfd.InitialDirectory = curDir;
+                }
+                catch { }
+                if (sfd.ShowDialog() == true)
+                {
+                    txtSaveRvtPath.Text = sfd.FileName;
+                    chkAutoSaveRvt.IsChecked = true;
+                }
+            });
+            btnBrowseRvt.Height = 26;
+            btnBrowseRvt.Margin = new Thickness(0);
+
+            var btnOpenOutFolder = MakeBtn("📂 Open Folder", WpfColor.FromRgb(58, 78, 108), () =>
+            {
+                try
+                {
+                    string p = (txtSaveRvtPath.Text ?? "").Trim();
+                    if (File.Exists(p))
+                        Process.Start("explorer.exe", $"/select,\"{p}\"");
+                    else
+                    {
+                        string dir = Path.GetDirectoryName(p);
+                        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                            Process.Start("explorer.exe", $"\"{dir}\"");
+                    }
+                }
+                catch { }
+            });
+            btnOpenOutFolder.Height = 26;
+            btnOpenOutFolder.Margin = new Thickness(0);
+
+            chkAutoSaveRvt.Checked += (s, e) => { txtSaveRvtPath.IsEnabled = true; btnBrowseRvt.IsEnabled = true; };
+            chkAutoSaveRvt.Unchecked += (s, e) => { txtSaveRvtPath.IsEnabled = false; btnBrowseRvt.IsEnabled = false; };
+
+            WpfGrid.SetColumn(lblOut, 0);
+            WpfGrid.SetColumn(txtSaveRvtPath, 1);
+            WpfGrid.SetColumn(btnBrowseRvt, 3);
+            WpfGrid.SetColumn(btnOpenOutFolder, 5);
+            pathGrid.Children.Add(lblOut);
+            pathGrid.Children.Add(txtSaveRvtPath);
+            pathGrid.Children.Add(btnBrowseRvt);
+            pathGrid.Children.Add(btnOpenOutFolder);
+            outStack.Children.Add(pathGrid);
+            outputCard.Child = outStack;
+            bottomPanel.Children.Add(outputCard);
+
             bottomPanel.Children.Add(new TextBlock
             {
                 Text = "Tip: For automatic exact Room Naming from CAD text, import .DXF files (or place a .DXF copy next to your .DWG file). Each CAD file builds a dedicated Revit Floor Level.",
@@ -183,7 +288,7 @@ namespace MepAutoBim.Revit.UI
 
             var btnCreate = new Button
             {
-                Content = "🏗️ Create Multi-Floor Revit Architecture from CAD (Levels + 25cm Slabs + Walls + Rooms)",
+                Content = "🏗️ Create Multi-Floor Revit Architecture from CAD (Levels + 25cm Slabs + 3D + Save .rvt)",
                 Height = 38, FontSize = 12.2, FontWeight = FontWeights.Bold,
                 Foreground = WpfBrushes.White,
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(22, 138, 128)),
@@ -206,7 +311,10 @@ namespace MepAutoBim.Revit.UI
                     CreateRoofLevelAndSlab = chkRoof.IsChecked == true,
                     PlaceDoorsFromArcs = chkDoors.IsChecked == true,
                     CreateRoomsFromEnclosedWalls = chkRooms.IsChecked == true,
-                    RemoveRawCadImportAfterBuild = chkDelCad.IsChecked == true
+                    RemoveRawCadImportAfterBuild = chkDelCad.IsChecked == true,
+                    AutoOpen3DAndZoomExtents = chkOpen3DZoom.IsChecked == true,
+                    AutoSaveStandaloneRvt = chkAutoSaveRvt.IsChecked == true,
+                    SaveRvtFilePath = (txtSaveRvtPath.Text ?? "").Trim()
                 };
                 var floorsSnap = _cadFloors.ToList();
 
@@ -228,12 +336,39 @@ namespace MepAutoBim.Revit.UI
                                 tx.Commit();
                             }
 
-                            MepStatusStrip.Report("Arch from CAD: Syncing new floors & rooms...", 96);
+                            MepStatusStrip.Report("Arch from CAD: Syncing new floors & rooms...", 92);
                             MepProjectStateManager.SyncFloorPlansFromDocument(doc);
                             FullProjectWorkspaceWindow.NotifyFloorsUpdated();
 
+                            // Open dedicated 3D View & Zoom Extents automatically after transaction commits
+                            if (opts.AutoOpen3DAndZoomExtents && app.ActiveUIDocument != null)
+                            {
+                                MepStatusStrip.Report("Arch from CAD: Opening 3D View & Zoom Extents...", 95);
+                                AutoArchFromCadEngine.Activate3DViewAndZoomExtents(
+                                    app.ActiveUIDocument,
+                                    rep != null ? rep.Preview3DViewId : ElementId.InvalidElementId,
+                                    rep != null ? rep.CreatedArchElementIds : null);
+                            }
+
+                            // Save standalone .rvt file outside Transaction
+                            string saveSuffix = "";
+                            if (opts.AutoSaveStandaloneRvt)
+                            {
+                                MepStatusStrip.Report("Arch from CAD: Saving standalone .rvt file...", 97);
+                                if (AutoArchFromCadEngine.TrySaveStandaloneRvtFile(doc, opts.SaveRvtFilePath, out string savedPath, out string saveErr))
+                                {
+                                    if (rep != null) rep.SavedRvtFilePath = savedPath;
+                                    saveSuffix = $" | 💾 Saved: {savedPath}";
+                                    Dispatcher.Invoke(() => txtSaveRvtPath.Text = savedPath);
+                                }
+                                else
+                                {
+                                    saveSuffix = $" | ⚠️ Save .rvt skipped: {saveErr}";
+                                }
+                            }
+
                             if (rep != null)
-                                SetStatus($"✅ Arch Created: {rep.FloorsCreated} Floor(s) | {rep.LevelsCreated} New Level(s) | {rep.WallsCreated} Walls | {rep.SlabsCreated} Concrete Slabs ({slabMm:0}mm) | {rep.DoorsPlaced} Doors | {rep.RoomsCreated} Rooms ({rep.RoomsNamedFromCad} named from CAD).");
+                                SetStatus($"✅ Arch Created: {rep.FloorsCreated} Floor(s) | {rep.LevelsCreated} Level(s) | {rep.WallsCreated} Walls | {rep.SlabsCreated} Slabs ({slabMm:0}mm) | {rep.DoorsPlaced} Doors | {rep.RoomsCreated} Rooms ({rep.RoomsNamedFromCad} CAD-named){saveSuffix}");
                         }
                         catch { runFailed = true; throw; }
                         finally { MepStatusStrip.Complete(runFailed ? "Arch from CAD failed" : "Arch from CAD Completed!", runFailed); }

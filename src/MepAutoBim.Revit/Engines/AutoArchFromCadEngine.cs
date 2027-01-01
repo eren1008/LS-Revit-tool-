@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Architecture;
 using Autodesk.Revit.DB.Structure;
+using Autodesk.Revit.UI;
 using MepAutoBim.Core.Models;
 using MepAutoBim.Revit.Helpers;
 
@@ -21,6 +22,9 @@ namespace MepAutoBim.Revit.Engines
         public bool PlaceDoorsFromArcs { get; set; } = true;
         public bool CreateRoomsFromEnclosedWalls { get; set; } = true;
         public bool RemoveRawCadImportAfterBuild { get; set; } = false; // If false, hides CAD cleanly instead of deleting
+        public bool AutoOpen3DAndZoomExtents { get; set; } = true;
+        public bool AutoSaveStandaloneRvt { get; set; } = true;
+        public string SaveRvtFilePath { get; set; } = "";
     }
 
     public class ArchFromCadReport
@@ -32,6 +36,9 @@ namespace MepAutoBim.Revit.Engines
         public int DoorsPlaced { get; set; }
         public int RoomsCreated { get; set; }
         public int RoomsNamedFromCad { get; set; }
+        public ElementId Preview3DViewId { get; set; } = ElementId.InvalidElementId;
+        public string SavedRvtFilePath { get; set; } = "";
+        public List<ElementId> CreatedArchElementIds { get; } = new List<ElementId>();
         public List<string> CreatedLevelNames { get; } = new List<string>();
         public List<string> Notes { get; } = new List<string>();
     }
@@ -180,6 +187,7 @@ namespace MepAutoBim.Revit.Engines
                             {
                                 createdWalls.Add(w);
                                 report.WallsCreated++;
+                                report.CreatedArchElementIds.Add(w.Id);
                             }
                         }
                         catch { }
@@ -297,7 +305,229 @@ namespace MepAutoBim.Revit.Engines
                 }
             }
 
+            // 11) Prepare clean Architectural 3D Preview View ("3D - Arch from CAD") with Section Box off!
+            if (opts.AutoOpen3DAndZoomExtents && report.FloorsCreated > 0)
+            {
+                View3D v3d = EnsureArchPreview3DView(doc);
+                if (v3d != null) report.Preview3DViewId = v3d.Id;
+            }
+
             return report;
+        }
+
+        /// <summary>
+        /// Finds or creates a clean Isometric 3D View ("3D - Arch from CAD") configured with Fine detail,
+        /// Shaded with Edges, and no Section Box clipping so the full multi-floor building is immediately visible.
+        /// </summary>
+        private static View3D EnsureArchPreview3DView(Document doc)
+        {
+            if (doc == null) return null;
+            const string targetName = "3D - Arch from CAD";
+
+            try
+            {
+                var existing3Ds = new FilteredElementCollector(doc)
+                    .OfClass(typeof(View3D))
+                    .Cast<View3D>()
+                    .Where(v => !v.IsTemplate && !v.IsPerspective)
+                    .ToList();
+
+                View3D v3d = existing3Ds.FirstOrDefault(v => string.Equals(v.Name, targetName, StringComparison.OrdinalIgnoreCase));
+                if (v3d == null)
+                {
+                    ViewFamilyType vft3D = new FilteredElementCollector(doc)
+                        .OfClass(typeof(ViewFamilyType))
+                        .Cast<ViewFamilyType>()
+                        .FirstOrDefault(vft => vft.ViewFamily == ViewFamily.ThreeDimensional);
+
+                    if (vft3D != null)
+                    {
+                        v3d = View3D.CreateIsometric(doc, vft3D.Id);
+                        if (v3d != null)
+                        {
+                            try { v3d.Name = targetName; } catch { }
+                        }
+                    }
+                }
+
+                if (v3d == null)
+                    v3d = existing3Ds.FirstOrDefault(v => string.Equals(v.Name, "{3D}", StringComparison.OrdinalIgnoreCase)) ?? existing3Ds.FirstOrDefault();
+
+                if (v3d != null)
+                {
+                    try { v3d.ViewTemplateId = ElementId.InvalidElementId; } catch { }
+                    try { v3d.DetailLevel = ViewDetailLevel.Fine; } catch { }
+                    try { v3d.DisplayStyle = DisplayStyle.ShadingWithEdges; } catch { }
+                    try { v3d.Discipline = ViewDiscipline.Architectural; } catch { }
+                    try { if (v3d.IsSectionBoxActive) v3d.IsSectionBoxActive = false; } catch { }
+
+                    // Hide imported CAD categories inside 3D preview so the pure Revit architecture shines
+                    try
+                    {
+                        foreach (Category cat in doc.Settings.Categories)
+                        {
+                            if (cat != null && cat.CategoryType == CategoryType.Model &&
+                                (cat.Name.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase) ||
+                                 cat.Name.EndsWith(".dxf", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                if (v3d.CanCategoryBeHidden(cat.Id))
+                                    v3d.SetCategoryHidden(cat.Id, true);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                return v3d;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Activates the Architectural 3D View and performs Zoom Extents (ZoomToFit) — MUST be called OUTSIDE any Transaction!
+        /// </summary>
+        public static bool Activate3DViewAndZoomExtents(
+            UIDocument uidoc, ElementId target3DViewId, IList<ElementId> fallbackElementIds = null)
+        {
+            if (uidoc == null || uidoc.Document == null) return false;
+            Document doc = uidoc.Document;
+
+            try
+            {
+                View3D v3d = (target3DViewId != null && target3DViewId != ElementId.InvalidElementId)
+                    ? doc.GetElement(target3DViewId) as View3D
+                    : null;
+
+                if (v3d == null)
+                {
+                    var all3D = new FilteredElementCollector(doc)
+                        .OfClass(typeof(View3D))
+                        .Cast<View3D>()
+                        .Where(v => !v.IsTemplate && !v.IsPerspective)
+                        .ToList();
+                    v3d = all3D.FirstOrDefault(v => string.Equals(v.Name, "3D - Arch from CAD", StringComparison.OrdinalIgnoreCase))
+                        ?? all3D.FirstOrDefault(v => string.Equals(v.Name, "{3D}", StringComparison.OrdinalIgnoreCase))
+                        ?? all3D.FirstOrDefault();
+                }
+
+                if (v3d == null) return false;
+
+                // Activate synchronously so GetOpenUIViews() immediately includes this 3D view for ZoomToFit()
+                bool activatedSync = false;
+                try
+                {
+                    uidoc.ActiveView = v3d;
+                    activatedSync = true;
+                }
+                catch
+                {
+                    try { uidoc.RequestViewChange(v3d); } catch { }
+                }
+
+                if (activatedSync)
+                {
+                    try
+                    {
+                        var openUiViews = uidoc.GetOpenUIViews();
+                        UIView targetUiView = openUiViews.FirstOrDefault(uv => uv.ViewId == v3d.Id);
+                        if (targetUiView != null)
+                        {
+                            targetUiView.ZoomToFit();
+                        }
+                        else if (fallbackElementIds != null && fallbackElementIds.Count > 0)
+                        {
+                            uidoc.ShowElements(fallbackElementIds);
+                        }
+                        uidoc.RefreshActiveView();
+                    }
+                    catch { }
+                }
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Saves the built Architectural Revit Model as a standalone .rvt project file — MUST be called OUTSIDE any Transaction!
+        /// </summary>
+        public static bool TrySaveStandaloneRvtFile(
+            Document doc, string requestedPath, out string actualSavedPath, out string errorMsg)
+        {
+            actualSavedPath = "";
+            errorMsg = "";
+            if (doc == null)
+            {
+                errorMsg = "No active Revit document.";
+                return false;
+            }
+
+            try
+            {
+                string finalPath = (requestedPath ?? "").Trim();
+                if (string.IsNullOrWhiteSpace(finalPath))
+                {
+                    string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                    if (string.IsNullOrEmpty(desktop) || !Directory.Exists(desktop))
+                        desktop = Path.GetTempPath();
+                    finalPath = Path.Combine(desktop, $"Arch_From_CAD_{DateTime.Now:yyyyMMdd_HHmm}.rvt");
+                }
+
+                if (!finalPath.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase))
+                    finalPath += ".rvt";
+
+                string parentDir = Path.GetDirectoryName(finalPath);
+                if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+                    Directory.CreateDirectory(parentDir);
+
+                var saveOpts = new SaveAsOptions
+                {
+                    OverwriteExistingFile = true,
+                    Compact = true,
+                    MaximumBackups = 1
+                };
+
+                if (doc.IsWorkshared)
+                {
+                    saveOpts.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+                }
+
+                try
+                {
+                    doc.SaveAs(finalPath, saveOpts);
+                    actualSavedPath = finalPath;
+                    return true;
+                }
+                catch (Exception firstEx)
+                {
+                    // Fallback if target file is locked by another Revit session: save with timestamp suffix
+                    string dir = Path.GetDirectoryName(finalPath) ?? Path.GetTempPath();
+                    string baseName = Path.GetFileNameWithoutExtension(finalPath);
+                    string altPath = Path.Combine(dir, $"{baseName}_{DateTime.Now:HHmmss}.rvt");
+                    try
+                    {
+                        doc.SaveAs(altPath, saveOpts);
+                        actualSavedPath = altPath;
+                        return true;
+                    }
+                    catch
+                    {
+                        errorMsg = firstEx.Message;
+                        return false;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                errorMsg = ex.Message;
+                return false;
+            }
         }
 
         // =====================================================================
