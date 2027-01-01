@@ -35,19 +35,21 @@ jobs:
           NEW_VER: ${{ github.event.inputs.version }}
           REPO_SLUG: ${{ github.repository }}
           WEBHOOK_SECRET: ${{ secrets.REVIT_LICENSE_WEBHOOK_URL }}
+          WEBHOOK_FALLBACK: ${{ secrets.NOTIFICATION_WEBHOOK_URL }}
         run: |
           $ver = $env:NEW_VER.TrimStart('v', 'V')
           $manifestUrl = "https://github.com/$($env:REPO_SLUG)/releases/latest/download/version.json"
+          $hook = if (-not [string]::IsNullOrWhiteSpace($env:WEBHOOK_SECRET)) { $env:WEBHOOK_SECRET.Trim() } elseif (-not [string]::IsNullOrWhiteSpace($env:WEBHOOK_FALLBACK)) { $env:WEBHOOK_FALLBACK.Trim() } else { "" }
 
           $lcPath = "src/MepAutoBim.Core/Licensing/LicenseConfig.cs"
           $lc = Get-Content $lcPath -Raw -Encoding UTF8
           $lc = $lc -replace 'CurrentVersion\s*=\s*"[^"]*"', "CurrentVersion = `"$ver`""
           $lc = $lc -replace 'UpdateManifestUrl\s*=\s*"[^"]*"', "UpdateManifestUrl = `"$manifestUrl`""
-          if (-not [string]::IsNullOrWhiteSpace($env:WEBHOOK_SECRET)) {
-            $lc = $lc -replace 'NotificationWebhookUrl\s*=\s*"[^"]*"', "NotificationWebhookUrl = `"$($env:WEBHOOK_SECRET)`""
-            Write-Host "Injected REVIT_LICENSE_WEBHOOK_URL from GitHub Secrets."
+          if (-not [string]::IsNullOrWhiteSpace($hook)) {
+            $lc = $lc -replace 'NotificationWebhookUrl\s*=\s*"[^"]*"', "NotificationWebhookUrl = `"$hook`""
+            Write-Host "Injected License Webhook URL from GitHub Secrets."
           } else {
-            Write-Host "::warning::REVIT_LICENSE_WEBHOOK_URL secret is empty — users can still activate via WhatsApp/Email buttons."
+            Write-Host "::warning::Neither REVIT_LICENSE_WEBHOOK_URL nor NOTIFICATION_WEBHOOK_URL secret is set!"
           }
           Set-Content $lcPath $lc -Encoding UTF8
 
