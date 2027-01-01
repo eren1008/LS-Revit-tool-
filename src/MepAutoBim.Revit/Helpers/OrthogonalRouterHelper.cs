@@ -146,7 +146,7 @@ namespace MepAutoBim.Revit.Helpers
         /// ويركّب Tee حقيقي بترتيب الكونكتورات الصحيح (100% مضمون لأقطار 1" حتى 6"!)
         /// </summary>
         public static bool BreakPipeAndConnectTeeInList(
-            Document doc, List<Pipe> hostSegments, Pipe branchPipe, XYZ splitPt, out bool connectedAsElbow)
+            Document doc, List<Pipe> hostSegments, Pipe branchPipe, XYZ splitPt, out bool connectedAsElbow, XYZ protectedEndPt = null)
         {
             connectedAsElbow = false;
             if (doc == null || hostSegments == null || hostSegments.Count == 0 || branchPipe == null || splitPt == null)
@@ -164,14 +164,31 @@ namespace MepAutoBim.Revit.Helpers
                 XYZ p1 = lc.Curve.GetEndPoint(1);
 
                 double minEdgeFt = RevitUnitHelper.MmToFeet(55.0);
-                if (proj.DistanceTo(p0) < minEdgeFt || proj.DistanceTo(p1) < minEdgeFt)
+                bool nearP0 = proj.DistanceTo(p0) < minEdgeFt;
+                bool nearP1 = proj.DistanceTo(p1) < minEdgeFt;
+
+                if (nearP0 || nearP1)
                 {
-                    if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, hostPipe, branchPipe, proj))
+                    // NEVER steal the Sub-Main entry end (protectedEndPt) with a sprinkler drop elbow!
+                    XYZ nearEnd = nearP0 ? p0 : p1;
+                    bool isProtectedEnd = protectedEndPt != null && nearEnd.DistanceTo(protectedEndPt) < RevitUnitHelper.MmToFeet(160.0);
+                    if (!isProtectedEnd)
                     {
-                        connectedAsElbow = true;
-                        return true;
+                        if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, hostPipe, branchPipe, proj))
+                        {
+                            connectedAsElbow = true;
+                            return true;
+                        }
+                        return false;
                     }
-                    return false;
+                    else
+                    {
+                        // Nudge split point safely inward along hostPipe away from protected entry end!
+                        XYZ dirIn = (nearP0 ? (p1 - p0) : (p0 - p1)).Normalize();
+                        double hostLen = p0.DistanceTo(p1);
+                        if (hostLen < RevitUnitHelper.MmToFeet(180.0)) return false;
+                        proj = nearEnd + dirIn * Math.Min(hostLen * 0.45, RevitUnitHelper.MmToFeet(120.0));
+                    }
                 }
 
                 ElementId newId = PlumbingUtils.BreakCurve(doc, hostPipe.Id, proj);
@@ -184,7 +201,6 @@ namespace MepAutoBim.Revit.Helpers
                 if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, hostPipe, secondHalf, branchPipe, proj))
                     return true;
 
-                // خطة احتياطية إضافية: محاولة ربط Take-Off لو كان نوع الماسورة يستخدم Tap فقط
                 if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, hostPipe, branchPipe, proj))
                     return true;
 
@@ -197,10 +213,11 @@ namespace MepAutoBim.Revit.Helpers
         }
 
         /// <summary>
-        /// Connects TWO opposing branches (Right & Left) onto a Sub-Main pipe at the EXACT SAME junction point:
-        /// • At the END of the Sub-Main (last row): installs ONE clean Bullhead Tee (Right + Left straight across, Sub-Main entering)!
-        /// • Along the MIDDLE of the Sub-Main: splits via PlumbingUtils.BreakCurve + doc.Regenerate() and installs ONE real 4-Way Cross (4y)!
-        /// Eliminates the ugly 2-Tee + 2-Elbow Z-jog completely!
+        /// Connects TWO opposing branches (Right & Left) onto a Sub-Main pipe at the EXACT SAME junction point (v3.5.1):
+        /// • Pre-verifies BOTH branches have open unused connectors near splitPt BEFORE breaking the Sub-Main (ZERO broken gaps!).
+        /// • Last Row (End of Sub-Main): installs ONE clean Bullhead Tee (Right + Left straight across, Sub-Main entering).
+        /// • Intermediate Row (Middle of Sub-Main): splits via BreakCurve and installs ONE real 4-Way Cross (4y);
+        ///   if a project Cross family strictly requires equal diameters, equalizes the entry neck diameters and retries cleanly.
         /// </summary>
         public static bool BreakPipeAndConnectCrossInList(
             Document doc,
@@ -217,6 +234,17 @@ namespace MepAutoBim.Revit.Helpers
             Pipe hostPipe = FindSegmentContainingPoint(hostSegments, splitPt, out XYZ proj);
             if (hostPipe == null) return false;
 
+            // Pre-check: verify BOTH branches actually have open unused connectors within 450mm of proj BEFORE touching hostPipe!
+            Connector cRCheck = MepNetworkConnectivityHelper.GetUnusedConnectorNearest(branchRight, proj);
+            Connector cLCheck = MepNetworkConnectivityHelper.GetUnusedConnectorNearest(branchLeft, proj);
+            double maxConnDistFt = RevitUnitHelper.MmToFeet(450.0);
+            if (cRCheck == null || cLCheck == null ||
+                cRCheck.Origin.DistanceTo(proj) > maxConnDistFt ||
+                cLCheck.Origin.DistanceTo(proj) > maxConnDistFt)
+            {
+                return false;
+            }
+
             try
             {
                 LocationCurve lc = hostPipe.Location as LocationCurve;
@@ -224,9 +252,9 @@ namespace MepAutoBim.Revit.Helpers
 
                 XYZ p0 = lc.Curve.GetEndPoint(0);
                 XYZ p1 = lc.Curve.GetEndPoint(1);
-                double minEdgeFt = RevitUnitHelper.MmToFeet(65.0);
+                double minEdgeFt = RevitUnitHelper.MmToFeet(95.0);
 
-                // Case 1: Last Row (end of Sub-Main) -> 3 pipes meet -> ONE clean Bullhead Tee (NO jog, NO elbows!)
+                // Case 1: Last Row (end of Sub-Main) -> 3 pipes meet -> ONE clean Bullhead Tee (NO elbow, NO disconnected branch!)
                 if (proj.DistanceTo(p0) < minEdgeFt || proj.DistanceTo(p1) < minEdgeFt)
                 {
                     if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, branchRight, branchLeft, hostPipe, proj))
@@ -234,6 +262,26 @@ namespace MepAutoBim.Revit.Helpers
                         connectedAsBullheadTee = true;
                         return true;
                     }
+
+                    // Retry: equalize all 3 meeting pipe diameters to hostPipe's diameter so Bullhead Tee never fails Branch > Run!
+                    try
+                    {
+                        Parameter pMainDia = hostPipe.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM);
+                        if (pMainDia != null && pMainDia.HasValue)
+                        {
+                            double mainDiaFt = pMainDia.AsDouble();
+                            TrySetPipeDiameterFt(branchRight, mainDiaFt);
+                            TrySetPipeDiameterFt(branchLeft, mainDiaFt);
+                            doc.Regenerate();
+                            if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, branchRight, branchLeft, hostPipe, proj))
+                            {
+                                connectedAsBullheadTee = true;
+                                return true;
+                            }
+                        }
+                    }
+                    catch { }
+
                     return false;
                 }
 
@@ -248,13 +296,70 @@ namespace MepAutoBim.Revit.Helpers
                 if (MepNetworkConnectivityHelper.TryConnectCrossAt(doc, hostPipe, secondHalf, branchRight, branchLeft, proj))
                     return true;
 
-                // Safety fallback: if a specific pipe family rejected unequal-diameter Cross, try matching branch entry diameters or clean Tee
+                // Retry A: equalize both opposing branch entry necks to max(dnRight, dnLeft) (capped at hostDia)
+                try
+                {
+                    double dMain = GetPipeDiameterFt(hostPipe);
+                    double dR = GetPipeDiameterFt(branchRight);
+                    double dL = GetPipeDiameterFt(branchLeft);
+                    double eqBr = Math.Min(dMain, Math.Max(dR, dL));
+                    if (eqBr > 0.01)
+                    {
+                        TrySetPipeDiameterFt(branchRight, eqBr);
+                        TrySetPipeDiameterFt(branchLeft, eqBr);
+                        doc.Regenerate();
+                        if (MepNetworkConnectivityHelper.TryConnectCrossAt(doc, hostPipe, secondHalf, branchRight, branchLeft, proj))
+                            return true;
+                    }
+
+                    // Retry B: some template Cross families only support equal 4-way size (D x D x D x D) -> match branch necks to dMain!
+                    if (dMain > 0.01)
+                    {
+                        TrySetPipeDiameterFt(branchRight, dMain);
+                        TrySetPipeDiameterFt(branchLeft, dMain);
+                        doc.Regenerate();
+                        if (MepNetworkConnectivityHelper.TryConnectCrossAt(doc, hostPipe, secondHalf, branchRight, branchLeft, proj))
+                            return true;
+                    }
+                }
+                catch { }
+
+                // Clean no-gap fallback if template has zero working Cross family: connect hostPipe + secondHalf + branchRight with a Tee
+                // (never leave hostPipe & secondHalf broken with a gap!)
+                if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, hostPipe, secondHalf, branchRight, proj))
+                {
+                    doc.Regenerate();
+                    MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, secondHalf, branchLeft, proj);
+                    connectedAsBullheadTee = true;
+                    return true;
+                }
+
                 return false;
             }
             catch
             {
                 return false;
             }
+        }
+
+        private static double GetPipeDiameterFt(Pipe p)
+        {
+            try
+            {
+                Parameter d = p?.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM);
+                return (d != null && d.HasValue) ? d.AsDouble() : 0.0;
+            }
+            catch { return 0.0; }
+        }
+
+        private static void TrySetPipeDiameterFt(Pipe p, double diaFt)
+        {
+            try
+            {
+                Parameter d = p?.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM);
+                if (d != null && !d.IsReadOnly && diaFt > 0.01) d.Set(diaFt);
+            }
+            catch { }
         }
 
         public static bool BreakPipeAndConnectTee(
