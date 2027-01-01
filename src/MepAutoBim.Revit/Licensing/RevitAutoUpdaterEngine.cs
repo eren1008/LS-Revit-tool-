@@ -193,7 +193,7 @@ namespace MepAutoBim.Revit.Licensing
                 File.Delete(AppliedMarkerPath);
                 if (!string.IsNullOrEmpty(ver))
                 {
-                    LastAppliedVersionNotice = $"✅ تم تحديث MEP AUTO BIM تلقائياً إلى الإصدار v{LicenseConfig.CurrentVersion}";
+                    LastAppliedVersionNotice = $"✅ MEP AUTO BIM was automatically updated to v{LicenseConfig.CurrentVersion}";
                     WriteLog($"Confirmed silent update active: v{ver} (Running v{LicenseConfig.CurrentVersion}).");
                 }
             }
@@ -455,7 +455,7 @@ namespace MepAutoBim.Revit.Licensing
         {
             string url = (LicenseConfig.UpdateManifestUrl ?? "").Trim();
             if (string.IsNullOrWhiteSpace(url))
-                return (false, null, "رابط التحديث غير مضبوط بعد في LicenseConfig.cs.");
+                return (false, null, "Update manifest URL is not configured in LicenseConfig.cs.");
 
             try
             {
@@ -473,7 +473,7 @@ namespace MepAutoBim.Revit.Licensing
 
                     HttpResponseMessage resp = await client.GetAsync(freshUrl).ConfigureAwait(false);
                     if (!resp.IsSuccessStatusCode)
-                        return (false, null, $"السيرفر أعاد HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).");
+                        return (false, null, $"Server returned HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).");
 
                     string json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                     var m = new RevitRemoteUpdateManifest
@@ -493,14 +493,14 @@ namespace MepAutoBim.Revit.Licensing
                     }
 
                     if (string.IsNullOrWhiteSpace(m.Version))
-                        return (false, null, "صيغة version.json غير صالحة.");
+                        return (false, null, "Invalid version.json manifest format.");
 
                     return (true, m, "");
                 }
             }
             catch (Exception ex)
             {
-                return (false, null, $"تعذر الاتصال بسيرفر التحديث: {ex.Message}");
+                return (false, null, $"Could not reach update server: {ex.Message}");
             }
         }
 
@@ -734,7 +734,7 @@ finally {
 
             _lblStatus = new TextBlock
             {
-                Text = "جاري فحص ومزامنة التحديث التلقائي...",
+                Text = "Checking and syncing silent auto-updater...",
                 FontSize = 12, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 215, 110))
             };
@@ -760,7 +760,7 @@ finally {
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
             _btnSync = new Button
             {
-                Content = "Check & Sync Now (فحص ومزامنة)", Width = 210, Height = 34, Margin = new Thickness(0, 0, 8, 0),
+                Content = "Check & Sync Now", Width = 210, Height = 34, Margin = new Thickness(0, 0, 8, 0),
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(35, 150, 105)),
                 Foreground = WpfBrushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0)
             };
@@ -788,7 +788,7 @@ finally {
             _isBusy = true;
             _btnSync.IsEnabled = false;
             _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 215, 110));
-            _lblStatus.Text = "جاري فحص السحابة وتأكيد تفعيل وكيل الويندوز الصامت...";
+            _lblStatus.Text = "Checking cloud release & verifying Always-On Windows Agent...";
 
             var ignoreAgent = Task.Run(() => RevitSilentAutoUpdater.EnsureWindowsBackgroundAgentInstalled());
 
@@ -797,7 +797,7 @@ finally {
             {
                 _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 145, 115));
                 _lblStatus.Text = res.Error;
-                _txtNotes.Text = "تأكد من الاتصال بالإنترنت.";
+                _txtNotes.Text = "Please check your internet connection.";
                 _btnSync.IsEnabled = true;
                 _isBusy = false;
                 return;
@@ -813,18 +813,18 @@ finally {
                 if (staged)
                 {
                     _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(120, 240, 165));
-                    _lblStatus.Text = $"✅ تم تحميل الإصدار v{m.Version} — سيُطبّق تلقائياً فور إغلاق Revit! (ووكيل الويندوز يحدّثه تلقائياً كل 5 دقائق حتى لو كان الريفت مغلقاً).";
+                    _lblStatus.Text = $"✅ v{m.Version} downloaded — will apply automatically when Revit closes (Always-On Windows Agent also checks every 5 min).";
                 }
                 else
                 {
                     _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 185, 95));
-                    _lblStatus.Text = $"يوجد إصدار v{m.Version}، لكن حزم الـ Hot-Update غير متوفرة بعد في هذا الإصدار.";
+                    _lblStatus.Text = $"v{m.Version} is available, but hot-update packages are not attached to this release yet.";
                 }
             }
             else
             {
                 _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(135, 210, 255));
-                _lblStatus.Text = $"✅ لديك أحدث إصدار (v{LicenseConfig.CurrentVersion}) — وكيل الويندوز الصامت مفعّل ويعمل كل 5 دقائق تلقائياً حتى بدون فتح الريفت.";
+                _lblStatus.Text = $"✅ You are up to date (v{LicenseConfig.CurrentVersion}) — Always-On Silent Windows Agent is active every 5 minutes.";
             }
 
             _btnSync.IsEnabled = true;

@@ -63,7 +63,7 @@ namespace MepAutoBim.Revit.UI
 
             root.Children.Add(new TextBlock
             {
-                Text = "علّم الدور أو الأدوار المطلوبة وسيقوم البرنامج تلقائياً (بدون زر) بفحص المعماري واستخراج الغرف والطرقات والسلالم:",
+                Text = "Check one or more floors below to auto-scan architectural Rooms, Corridors, Stairs, Walls & Exits:",
                 FontSize = 10.8, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(180, 200, 222)),
                 Margin = new Thickness(0, 0, 0, 6)
@@ -82,9 +82,9 @@ namespace MepAutoBim.Revit.UI
             var quickBtns = new StackPanel { Orientation = Orientation.Horizontal };
             DockPanel.SetDock(quickBtns, Dock.Right);
 
-            var btnAll = MakeMiniBtn("الكل", () => SetAllFloorsChecked(true));
-            var btnNone = MakeMiniBtn("إلغاء", () => SetAllFloorsChecked(false));
-            var btnSpaces = MakeMiniBtn("توليد Spaces", () => _onAutoCreateSpaces?.Invoke());
+            var btnAll = MakeMiniBtn("All", () => SetAllFloorsChecked(true));
+            var btnNone = MakeMiniBtn("None", () => SetAllFloorsChecked(false));
+            var btnSpaces = MakeMiniBtn("Create Spaces", () => _onAutoCreateSpaces?.Invoke());
             quickBtns.Children.Add(btnAll);
             quickBtns.Children.Add(btnNone);
             quickBtns.Children.Add(btnSpaces);
@@ -115,7 +115,7 @@ namespace MepAutoBim.Revit.UI
             // ملخص الفحص التلقائي الحيّ
             _lblAutoScanStats = new TextBlock
             {
-                Text = "في انتظار سحب Floor Plans من مشروع Revit...",
+                Text = "Waiting to load Floor Plans from Revit project...",
                 FontSize = 11.2, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(130, 238, 180))
             };
@@ -163,7 +163,7 @@ namespace MepAutoBim.Revit.UI
             {
                 _floorsListStack.Children.Clear();
                 int count = _floors.Count;
-                _lblFloorsHeader.Text = $"Floor Plans ({count} طابق):";
+                _lblFloorsHeader.Text = $"Floor Plans ({count} Level(s)):";
 
                 // ارتفاع متغير تلقائياً حسب عدد الطوابق
                 double dynamicH = Math.Min(270.0, Math.Max(60.0, (count * 26.0) + 12.0));
@@ -173,7 +173,7 @@ namespace MepAutoBim.Revit.UI
                 {
                     _floorsListStack.Children.Add(new TextBlock
                     {
-                        Text = "افتح مشروع Revit يحتوي على Floor Plans ليتم سحبها تلقائياً.",
+                        Text = "Open a Revit project containing Floor Plans to load them automatically.",
                         FontSize = 11, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(180, 190, 205)),
                         Margin = new Thickness(4)
                     });
@@ -235,15 +235,15 @@ namespace MepAutoBim.Revit.UI
         {
             if (scan == null)
             {
-                _lblAutoScanStats.Text = "لم يتم تعليم أي دور.";
+                _lblAutoScanStats.Text = "No floors selected.";
                 return;
             }
 
             _lblAutoScanStats.Text =
-                $"الأدوار المعلّمة: {scan.ScannedFloorsSummary}  |  روابط: {scan.LinksScannedCount}\n" +
-                $"• غرف: {scan.Rooms.Count} ({scan.TotalAreaM2:0.0} m²)  |  طرقات: {scan.CorridorCount}  |  سلالم: {scan.Stairs.Count}\n" +
-                $"• جدران مقفولة: {scan.Walls.Count} (حريق: {scan.FireRatedWallsCount})  |  أعمدة: {scan.Columns.Count}\n" +
-                $"• مخارج: {scan.ExitDoorsCount}  |  مناطق خروج وواجهات هروب: {scan.ExitZones.Count}";
+                $"Selected Floors: {scan.ScannedFloorsSummary}  |  Links: {scan.LinksScannedCount}\n" +
+                $"• Rooms: {scan.Rooms.Count} ({scan.TotalAreaM2:0.0} m²)  |  Corridors: {scan.CorridorCount}  |  Stairs: {scan.Stairs.Count}\n" +
+                $"• Walls: {scan.Walls.Count} (Fire-Rated: {scan.FireRatedWallsCount})  |  Columns: {scan.Columns.Count}\n" +
+                $"• Exits: {scan.ExitDoorsCount}  |  Exit Zones & Escape Facades: {scan.ExitZones.Count}";
         }
 
         private void SetAllFloorsChecked(bool isChecked)

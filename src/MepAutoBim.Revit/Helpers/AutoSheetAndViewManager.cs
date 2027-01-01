@@ -82,12 +82,12 @@ namespace MepAutoBim.Revit.Helpers
                 views3D.Add(CombinedMultiFloor3DViewName);
 
             if (plans.Count > 0)
-                lines.Add("• مساقط Floor Plan المنسوخة للنظام:\n  - " + string.Join("\n  - ", plans));
+                lines.Add("• Dedicated 2D Floor Plans:\n  - " + string.Join("\n  - ", plans));
             if (views3D.Count > 0)
-                lines.Add("• مساقط 3D المستقلة لكل دور:\n  - " + string.Join("\n  - ", views3D));
+                lines.Add("• Isolated Per-Floor 3D Views:\n  - " + string.Join("\n  - ", views3D));
             if (!string.IsNullOrEmpty(TemplateNameUsed) || !string.IsNullOrEmpty(Template3DNameUsed))
-                lines.Add($"• View Templates المطبّقة: {TemplateNameUsed} | {Template3DNameUsed}");
-            lines.Add("• المسقط المعماري الأساسي: محفوظ ومعزول تماماً بدون أي تراكب أنظمة.");
+                lines.Add($"• View Templates Applied: {TemplateNameUsed} | {Template3DNameUsed}");
+            lines.Add("• Base Architectural Plan: Preserved & isolated with zero MEP clutter.");
 
             return lines.Count > 0 ? ("\n" + string.Join("\n", lines)) : "";
         }
@@ -243,7 +243,7 @@ namespace MepAutoBim.Revit.Helpers
                 {
                     doc.Delete(previousSameSystemIds);
                     previousSameSystemIds.Clear();
-                    session.Notes.Add($"تم تنظيف عناصر المحاولة السابقة للنظام ({prefix}) قبل إنشاء اللوحة الجديدة.");
+                    session.Notes.Add($"Cleaned previous run elements for system ({prefix}) before creating new views.");
                 }
                 catch { }
             }
@@ -277,7 +277,7 @@ namespace MepAutoBim.Revit.Helpers
                 ViewPlan basePlan = FindBaseFloorPlan(doc, fp);
                 if (basePlan == null)
                 {
-                    session.Notes.Add($"لم يتم العثور على Floor Plan أصلي للدور {fp.LevelName} لنسخه.");
+                    session.Notes.Add($"No base Floor Plan found for level {fp.LevelName} to duplicate.");
                     continue;
                 }
 
@@ -304,7 +304,7 @@ namespace MepAutoBim.Revit.Helpers
 
                 if (dupView == null)
                 {
-                    session.Notes.Add($"تعذر نسخ مسقط الدور {fp.LevelName}.");
+                    session.Notes.Add($"Could not duplicate Floor Plan for level {fp.LevelName}.");
                     continue;
                 }
 
@@ -371,7 +371,7 @@ namespace MepAutoBim.Revit.Helpers
                     }
                     catch (Exception ex)
                     {
-                        session.Notes.Add($"تعذر إنشاء Sheet للدور {fp.LevelName}: {ex.Message}");
+                        session.Notes.Add($"Could not create Sheet for level {fp.LevelName}: {ex.Message}");
                     }
                 }
 
@@ -455,7 +455,7 @@ namespace MepAutoBim.Revit.Helpers
                 }
                 catch (Exception ex)
                 {
-                    session.Notes.Add($"تعذر وضع المسقط على الشيت {item.SheetNumber}: {ex.Message}");
+                    session.Notes.Add($"Could not place Viewport on Sheet {item.SheetNumber}: {ex.Message}");
                 }
             }
         }
@@ -479,7 +479,7 @@ namespace MepAutoBim.Revit.Helpers
 
         public static string RepairAllExistingMepViewsAndCleanBasePlans(Document doc)
         {
-            if (doc == null) return "لا يوجد مشروع مفتوح.";
+            if (doc == null) return "No open Revit document.";
 
             var systemFilters = EnsureAllSystemParameterFilters(doc);
             var allLevelsAsc = new FilteredElementCollector(doc)
@@ -542,10 +542,10 @@ namespace MepAutoBim.Revit.Helpers
 
             OrthogonalRouterHelper.EnsureFineDetailOnProjectViews(doc, null);
 
-            return $"✅ تم الإصلاح بنجاح:\n" +
-                   $"• مساقط Floor Plans المحدّثة بالـ View Template و View Range العلوي: {fixedMepPlans}\n" +
-                   $"• مساقط 3D المنعزلة المحدّثة: {fixed3DViews}\n" +
-                   $"• مساقط معمارية أصلية تم تنظيفها وعزل أنظمة MEP عنها: {cleanedArchPlans}";
+            return $"✅ Repair Complete:\n" +
+                   $"• MEP Floor Plans updated with View Templates & Overhead View Range: {fixedMepPlans}\n" +
+                   $"• Isolated 3D Views updated: {fixed3DViews}\n" +
+                   $"• Base Architectural Plans cleaned & isolated: {cleanedArchPlans}";
         }
 
         /// <summary>
@@ -555,7 +555,7 @@ namespace MepAutoBim.Revit.Helpers
             Document doc, IList<MepFloorPlanItem> selectedFloors, ArchScanResult scan, out View3D firstCreatedOrUpdated)
         {
             firstCreatedOrUpdated = null;
-            if (doc == null) return "لا يوجد مشروع مفتوح.";
+            if (doc == null) return "No open Revit document.";
 
             var systemFilters = EnsureAllSystemParameterFilters(doc);
             var allLevelsAsc = new FilteredElementCollector(doc)
@@ -641,9 +641,9 @@ namespace MepAutoBim.Revit.Helpers
                 }
             }
 
-            string summary = "✅ تم تجهيز مساقط 3D المستقلة لكل دور ولكل نظام (بـ Section Box مقصوص على الدور + جدران شبه شفافة + ألوان الأنظمة):";
-            if (createdNames.Count > 0) summary += "\n• جديدة (" + createdNames.Count + "): " + string.Join(" | ", createdNames.Take(12));
-            if (updatedNames.Count > 0) summary += "\n• محدّثة (" + updatedNames.Count + "): " + string.Join(" | ", updatedNames.Take(12));
+            string summary = "✅ Per-Floor Isolated 3D Views Ready (Section Box + Translucent Walls + System Colors):";
+            if (createdNames.Count > 0) summary += "\n• Created (" + createdNames.Count + "): " + string.Join(" | ", createdNames.Take(12));
+            if (updatedNames.Count > 0) summary += "\n• Updated (" + updatedNames.Count + "): " + string.Join(" | ", updatedNames.Take(12));
             return summary;
         }
 
@@ -1542,7 +1542,7 @@ namespace MepAutoBim.Revit.Helpers
             statusMessage = "";
             if (uidoc == null || uidoc.Document == null)
             {
-                statusMessage = "افتح مشروع Revit أولاً.";
+                statusMessage = "Please open a Revit project first.";
                 return null;
             }
 
@@ -1596,11 +1596,11 @@ namespace MepAutoBim.Revit.Helpers
             {
                 try { uidoc.RequestViewChange(found); }
                 catch { try { uidoc.ActiveView = found; } catch { } }
-                statusMessage = $"✅ تم فتح مسقط 2D المنعزل: {found.Name}";
+                statusMessage = $"✅ Opened isolated 2D view: {found.Name}";
             }
             else
             {
-                statusMessage = $"⚠️ لم يتم العثور على مسقط 2D لنظام {GetSystemTitle(kind)} — علّم دوراً في Arch أو شغّل التصميم أولاً.";
+                statusMessage = $"⚠️ No 2D view found for {GetSystemTitle(kind)} — check a floor in Arch or run Auto Design first.";
             }
             return found;
         }
@@ -1619,7 +1619,7 @@ namespace MepAutoBim.Revit.Helpers
             statusMessage = "";
             if (uidoc == null || uidoc.Document == null)
             {
-                statusMessage = "افتح مشروع Revit أولاً.";
+                statusMessage = "Please open a Revit project first.";
                 return null;
             }
 
@@ -1673,11 +1673,11 @@ namespace MepAutoBim.Revit.Helpers
             {
                 try { uidoc.RequestViewChange(found); }
                 catch { try { uidoc.ActiveView = found; } catch { } }
-                statusMessage = $"✅ تم فتح مسقط 3D المنعزل ({GetSystemTitle(kind)} فقط): {found.Name}";
+                statusMessage = $"✅ Opened isolated 3D view ({GetSystemTitle(kind)}): {found.Name}";
             }
             else
             {
-                statusMessage = $"⚠️ تعذر إنشاء/فتح مسقط 3D لنظام {GetSystemTitle(kind)}.";
+                statusMessage = $"⚠️ Could not create/open 3D view for {GetSystemTitle(kind)}.";
             }
             return found;
         }

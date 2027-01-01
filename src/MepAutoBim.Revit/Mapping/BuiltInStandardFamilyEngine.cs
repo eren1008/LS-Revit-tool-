@@ -73,7 +73,7 @@ namespace MepAutoBim.Revit.Mapping
     /// </summary>
     public static class BuiltInStandardFamilyEngine
     {
-        public const string BuiltInOptionLabel = "[Built-in Standard — MEP AUTO BIM] (فاميلي قياسية مدمجة)";
+        public const string BuiltInOptionLabel = "[Built-in Standard — MEP AUTO BIM]";
 
         public static string FamiliesCacheFolder => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

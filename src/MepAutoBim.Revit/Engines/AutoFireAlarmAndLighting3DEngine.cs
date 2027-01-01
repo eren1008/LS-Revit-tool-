@@ -49,16 +49,16 @@ namespace MepAutoBim.Revit.Engines
         public string ToSummaryString()
         {
             string msg =
-                $"التشغيل: {RunTag}  |  الأدوار المنفَّذة: {LevelsProcessed}\n" +
-                $"• كواشف الدخان (SD): {SmokeDetectorsPlaced}  |  حرارة/مزدوج (HD/MD): {HeatOrMultiDetectorsPlaced}  |  حساسات CO: {CoSensorsPlaced}\n" +
-                $"• كواسر زجاج (MCP @ 1.40m): {McpPlaced}  |  سرينات (Horn/Strobe @ 2.20m): {SirensPlaced}\n" +
-                $"• إنارة الطوارئ (Emergency Lighting): {EmergencyLightsPlaced}\n" +
-                $"• لافتات المخرج (EXIT Signs): {ExitSignsPlaced}  |  اتجاهات الهروب (Escape Directions): {EscapeDirectionSignsPlaced}\n" +
-                $"• عدد اللوبات (احتياطي 20%): {LoopsCreated}  |  دوائر ElectricalSystem: {ElectricalCircuitsCreated}";
+                $"Run: {RunTag}  |  Levels Processed: {LevelsProcessed}\n" +
+                $"• Smoke Detectors (SD): {SmokeDetectorsPlaced}  |  Heat/Multi (HD/MD): {HeatOrMultiDetectorsPlaced}  |  CO Sensors: {CoSensorsPlaced}\n" +
+                $"• Manual Call Points (MCP @ 1.40m): {McpPlaced}  |  Horn/Strobes (@ 2.20m): {SirensPlaced}\n" +
+                $"• Emergency Lighting: {EmergencyLightsPlaced}\n" +
+                $"• EXIT Signs: {ExitSignsPlaced}  |  Escape Direction Signs: {EscapeDirectionSignsPlaced}\n" +
+                $"• Addressable Loops (20% Spare): {LoopsCreated}  |  Revit Electrical Circuits: {ElectricalCircuitsCreated}";
             if (CreatedSheets.Count > 0)
-                msg += "\n• الشيتات المستقلة المنشأة:\n  - " + string.Join("\n  - ", CreatedSheets);
+                msg += "\n• Dedicated Sheets:\n  - " + string.Join("\n  - ", CreatedSheets);
             if (Notes.Count > 0)
-                msg += "\n\nملاحظات:\n- " + string.Join("\n- ", Notes.Take(6));
+                msg += "\n\nNotes:\n- " + string.Join("\n- ", Notes.Take(6));
             return msg;
         }
     }
@@ -78,7 +78,7 @@ namespace MepAutoBim.Revit.Engines
             };
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
-                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                report.Notes.Add("No floors selected in the Arch tab.");
                 return report;
             }
 

@@ -81,7 +81,7 @@ namespace MepAutoBim.Revit.Collectors
             var res = new ArchScanResult();
             if (hostDoc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
-                res.ScannedFloorsSummary = "لم يتم تعليم أي دور بعد.";
+                res.ScannedFloorsSummary = "No floors selected yet.";
                 LatestScan = res;
                 return res;
             }
@@ -95,7 +95,7 @@ namespace MepAutoBim.Revit.Collectors
 
             res.ScannedFloorsSummary = selectedFloors.Count == 1
                 ? selectedFloors[0].LevelName
-                : $"{selectedFloors.Count} أدوار ({string.Join(", ", selectedFloors.Take(3).Select(f0 => f0.LevelName))}{(selectedFloors.Count > 3 ? "..." : "")})";
+                : $"{selectedFloors.Count} floors ({string.Join(", ", selectedFloors.Take(3).Select(f0 => f0.LevelName))}{(selectedFloors.Count > 3 ? "..." : "")})";
 
             // 1. مسح الموديل الحالي
             ScanSingleDocForLevels(hostDoc, Transform.Identity, isFromLink: false, linkName: "", targetLevels, levelTolMm, res);

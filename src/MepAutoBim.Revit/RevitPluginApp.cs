@@ -50,19 +50,19 @@ namespace MepAutoBim.Revit
                 mainPanel.AddItem(new PushButtonData(
                     "BTN_MEP_SIDE_PANEL", "MEP Side\nPanel", dllPath, typeof(ToggleMepSidePanelCommand).FullName)
                 {
-                    ToolTip = "إظهار أو إخفاء اللوحة الجانبية MEP Side Panel (تضم تابة Arch مسحوبة تلقائياً داخل كل نظام)"
+                    ToolTip = "Show or hide the MEP Side Panel (includes automatic Arch Floor Plans inside every system)"
                 });
 
                 mainPanel.AddItem(new PushButtonData(
                     "BTN_FAMILY_SETUP", "Family &\nTypes Setup", dllPath, typeof(OpenFamilyMapperCommand).FullName)
                 {
-                    ToolTip = "ربط الفاميليز وأنواع المواسير والصاج وإنارة الطوارئ ولافتات EXIT ومناطق الخروج"
+                    ToolTip = "Configure Revit Families, Pipe/Duct Types, and Routing Preferences"
                 });
 
                 mainPanel.AddItem(new PushButtonData(
                     "BTN_UPDATE_LICENSE", "Update &\nLicense", dllPath, typeof(UpdateAndLicenseCommand).FullName)
                 {
-                    ToolTip = "التحقق من التحديثات السحابية وحالة الترخيص"
+                    ToolTip = "Check cloud updates and manage plugin license activation"
                 });
 
                 mainPanel.AddItem(new PushButtonData(
@@ -158,7 +158,7 @@ namespace MepAutoBim.Revit
             Document doc = commandData.Application.ActiveUIDocument?.Document;
             if (doc == null)
             {
-                TaskDialog.Show("MEP AUTO BIM", "افتح مشروع Revit أولاً لربط الفاميليز.");
+                TaskDialog.Show("MEP AUTO BIM", "Please open a Revit project first to configure families.");
                 return Result.Cancelled;
             }
             new FamilyMapperDialog(doc).ShowDialog();

@@ -156,14 +156,14 @@ namespace MepAutoBim.Revit.Licensing
 
             if (string.IsNullOrWhiteSpace(keySn))
             {
-                errorMessage = "يرجى لصق كود التفعيل (Please paste your Activation KEY SN).";
+                errorMessage = "Please paste your Activation KEY SN.";
                 return false;
             }
 
             string clean = keySn.Trim().Replace("\r", "").Replace("\n", "").Replace(" ", "");
             if (!clean.StartsWith(LicenseConfig.KeyPrefixV2, StringComparison.OrdinalIgnoreCase))
             {
-                errorMessage = $"صيغة المفتاح غير صحيحة — يجب أن يبدأ بـ '{LicenseConfig.KeyPrefixV2}'.";
+                errorMessage = $"Invalid key format — must start with '{LicenseConfig.KeyPrefixV2}'.";
                 return false;
             }
 
@@ -171,7 +171,7 @@ namespace MepAutoBim.Revit.Licensing
             string[] parts = body.Split('.');
             if (parts.Length != 2)
             {
-                errorMessage = "المفتاح غير مكتمل (Corrupted KEY SN).";
+                errorMessage = "Incomplete or corrupted KEY SN.";
                 return false;
             }
 
@@ -183,7 +183,7 @@ namespace MepAutoBim.Revit.Licensing
             }
             catch
             {
-                errorMessage = "خطأ في ترميز المفتاح (Invalid Base64Url).";
+                errorMessage = "Invalid key encoding (Base64Url).";
                 return false;
             }
 
@@ -201,14 +201,14 @@ namespace MepAutoBim.Revit.Licensing
                     bool validSig = rsa.VerifyData(payloadBytes, sigBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
                     if (!validSig)
                     {
-                        errorMessage = "توقيع المفتاح غير صحيح أو مزوّر (Invalid RSA Signature).";
+                        errorMessage = "Invalid RSA key signature.";
                         return false;
                     }
                 }
             }
             catch (Exception ex)
             {
-                errorMessage = $"خطأ التحقق من التوقيع: {ex.Message}";
+                errorMessage = $"Signature verification error: {ex.Message}";
                 return false;
             }
 
@@ -218,7 +218,7 @@ namespace MepAutoBim.Revit.Licensing
 
             if (fields.Length < 7 || (fields[0] != "RVT2" && fields[0] != "V2"))
             {
-                errorMessage = "إصدار المفتاح غير مدعوم.";
+                errorMessage = "Unsupported license key version.";
                 return false;
             }
 
@@ -229,7 +229,7 @@ namespace MepAutoBim.Revit.Licensing
             if (!DateTime.TryParseExact(fields[3], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime issuedUtc) ||
                 !DateTime.TryParseExact(fields[4], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime expDateUtc))
             {
-                errorMessage = "تاريخ المفتاح غير صالح.";
+                errorMessage = "Invalid license date format.";
                 return false;
             }
 
@@ -239,7 +239,7 @@ namespace MepAutoBim.Revit.Licensing
 
             if (!string.Equals(keyMid, currentMid, StringComparison.OrdinalIgnoreCase))
             {
-                errorMessage = $"هذا المفتاح مخصص لجهاز آخر فقط!\nKey PC: {keyMid}\nYour PC: {currentMid}";
+                errorMessage = $"This license key is bound to another PC!\nKey PC: {keyMid}\nYour PC: {currentMid}";
                 return false;
             }
 
@@ -258,8 +258,8 @@ namespace MepAutoBim.Revit.Licensing
             if (DateTime.UtcNow > parsed.ExpiresUtc)
             {
                 errorMessage = parsed.Tier == RevitLicenseTier.Trial
-                    ? $"انتهت فترة التجربة المجانية بتاريخ {parsed.ExpiresUtc:yyyy-MM-dd}. اطلب كود PRO للاستمرار."
-                    : $"انتهى الاشتراك بتاريخ {parsed.ExpiresUtc:yyyy-MM-dd}. يرجى التجديد.";
+                    ? $"Free trial expired on {parsed.ExpiresUtc:yyyy-MM-dd}. Please request a PRO key to continue."
+                    : $"Subscription expired on {parsed.ExpiresUtc:yyyy-MM-dd}. Please renew your license.";
                 return false;
             }
 
@@ -279,7 +279,7 @@ namespace MepAutoBim.Revit.Licensing
                 !string.IsNullOrEmpty(consumedKid) &&
                 !string.Equals(consumedKid, parsed.KeyId, StringComparison.OrdinalIgnoreCase))
             {
-                errorMessage = "تم استهلاك التجربة المجانية (7 أيام) مسبقاً على هذا الجهاز — يرجى إدخال كود PRO.";
+                errorMessage = "The 7-day free trial has already been used on this PC — please enter a PRO key.";
                 return false;
             }
 
@@ -406,8 +406,8 @@ namespace MepAutoBim.Revit.Licensing
             {
                 res.IsActivated = false;
                 res.StatusMessage = trialUsed
-                    ? "تم استهلاك التجربة المجانية (7 أيام) على هذا الجهاز — يرجى الترقية إلى PRO."
-                    : "جاهز للتفعيل التلقائي الفوري لمدة 7 أيام مجاناً بدون انتظار!";
+                    ? "The 7-day free trial was already used on this PC — please upgrade to PRO."
+                    : "Ready for instant automatic 7-day free trial activation!";
                 return res;
             }
 
@@ -417,14 +417,14 @@ namespace MepAutoBim.Revit.Licensing
             if (maxSeenTicks > 0 && DateTime.UtcNow.Ticks < maxSeenTicks - TimeSpan.FromHours(12).Ticks)
             {
                 res.IsClockTampered = true;
-                res.StatusMessage = "تم اكتشاف ترجيع ساعة النظام! يرجى تصحيح تاريخ الجهاز.";
+                res.StatusMessage = "System clock rollback detected! Please correct your system date/time.";
                 return res;
             }
 
             if (!VerifyKeySn(profile.ActivatedKeySn, RevitHardwareIdProvider.GetMachineId(), out ParsedRevitLicenseInfo parsed, out string err))
             {
                 res.IsValid = false;
-                res.IsExpired = err.Contains("انتهت") || err.Contains("انتهى");
+                res.IsExpired = err.IndexOf("expired", StringComparison.OrdinalIgnoreCase) >= 0;
                 res.StatusMessage = err;
                 return res;
             }
@@ -434,7 +434,7 @@ namespace MepAutoBim.Revit.Licensing
                 !string.Equals(consumedKeyId, parsed.KeyId, StringComparison.OrdinalIgnoreCase))
             {
                 res.IsValid = false;
-                res.StatusMessage = "التجربة المجانية تعمل مرة واحدة فقط لهذا الجهاز — يرجى الترقية لـ PRO.";
+                res.StatusMessage = "Free trial can only be used once per PC — please upgrade to PRO.";
                 return res;
             }
 
@@ -444,8 +444,8 @@ namespace MepAutoBim.Revit.Licensing
             res.Remaining = parsed.ExpiresUtc - DateTime.UtcNow;
             int daysLeft = Math.Max(1, (int)Math.Ceiling(res.Remaining.TotalDays));
             res.StatusMessage = parsed.Tier == RevitLicenseTier.Trial
-                ? $"مفعّل (تجربة 7 أيام) — متبقي {daysLeft} يوم (حتى {parsed.ExpiresUtc:yyyy-MM-dd})"
-                : $"مفعّل PRO — متبقي {daysLeft} يوم (حتى {parsed.ExpiresUtc:yyyy-MM-dd})";
+                ? $"Activated (7-Day Trial) — {daysLeft} day(s) remaining (until {parsed.ExpiresUtc:yyyy-MM-dd})"
+                : $"Activated PRO — {daysLeft} day(s) remaining (until {parsed.ExpiresUtc:yyyy-MM-dd})";
 
             if (updateClockIfValid)
             {
@@ -572,7 +572,7 @@ namespace MepAutoBim.Revit.Licensing
                 return new RevitKeyRequestOutcome
                 {
                     Sent = false,
-                    Message = "⚠️ لطلب اشتراك PRO أدخل بريدك الإلكتروني الصحيح أولاً (مثال: name@gmail.com)."
+                    Message = "⚠️ To request a PRO key, please enter a valid email address first (e.g. name@gmail.com)."
                 };
             }
 
@@ -585,7 +585,7 @@ namespace MepAutoBim.Revit.Licensing
                 return new RevitKeyRequestOutcome
                 {
                     Sent = false,
-                    Message = "⚠️ رابط التفعيل (REVIT_LICENSE_WEBHOOK_URL) غير مضاف في GitHub Secrets — أضفه وأعد بناء النسخة."
+                    Message = "⚠️ Activation webhook URL (REVIT_LICENSE_WEBHOOK_URL) is not configured in GitHub Secrets."
                 };
             }
 
@@ -594,13 +594,13 @@ namespace MepAutoBim.Revit.Licensing
                 return new RevitKeyRequestOutcome
                 {
                     Sent = false,
-                    Message = "⚠️ رابط Apps Script ينتهي بـ /dev — يجب استخدام رابط /exec من Deploy Web App."
+                    Message = "⚠️ Apps Script URL ends with /dev — please use the /exec Web App deployment URL."
                 };
             }
 
             string reqType = isProUpgrade
-                ? "REVIT PRO SUBSCRIPTION (اشتراك ريفت مدفوع)"
-                : "AUTO 7-DAY TRIAL (تفعيل تجربة ريفت 7 أيام تلقائياً)";
+                ? "REVIT PRO SUBSCRIPTION"
+                : "AUTO 7-DAY TRIAL";
 
             try
             {
@@ -642,7 +642,7 @@ namespace MepAutoBim.Revit.Licensing
                                         AutoActivated = true,
                                         AutoKeySn = autoKey,
                                         ExpiryDate = expStr,
-                                        Message = $"✅ تم تفعيل التجربة المجانية (7 أيام) تلقائياً بنجاح حتى {expStr}!"
+                                        Message = $"✅ 7-Day Free Trial activated automatically until {expStr}!"
                                     };
                                 }
                             }
@@ -656,7 +656,7 @@ namespace MepAutoBim.Revit.Licensing
                                     AutoActivated = false,
                                     TrialAlreadyUsedOnServer = true,
                                     Message = string.IsNullOrWhiteSpace(errTxt)
-                                        ? "⚠️ تم استهلاك التجربة المجانية (7 أيام) مسبقاً على هذا الجهاز — يرجى طلب اشتراك PRO."
+                                        ? "⚠️ The 7-day free trial was already used on this PC — please request a PRO subscription."
                                         : "⚠️ " + errTxt
                                 };
                             }
@@ -665,7 +665,7 @@ namespace MepAutoBim.Revit.Licensing
                             {
                                 Sent = true,
                                 AutoActivated = false,
-                                Message = "✅ تم إرسال طلب اشتراك PRO إلى م. أحمد رضا — سيصلك الكود على إيميلك قريباً."
+                                Message = "✅ PRO subscription request sent to Eng. Ahmed Reda — your key will arrive by email shortly."
                             };
                         }
 
@@ -675,7 +675,7 @@ namespace MepAutoBim.Revit.Licensing
                             return new RevitKeyRequestOutcome
                             {
                                 Sent = false,
-                                Message = "⚠️ صلاحية Google Apps Script ليست مضبوطة على (Anyone) — عدّلها من Deploy ثم Manage deployments."
+                                Message = "⚠️ Google Apps Script access is not set to (Anyone) — update it in Deploy -> Manage deployments."
                             };
                         }
 
@@ -685,14 +685,14 @@ namespace MepAutoBim.Revit.Licensing
                             return new RevitKeyRequestOutcome
                             {
                                 Sent = false,
-                                Message = $"❌ السيرفر رفض الطلب: {(string.IsNullOrWhiteSpace(srvErr) ? "Unknown error" : srvErr)}"
+                                Message = $"❌ Server rejected request: {(string.IsNullOrWhiteSpace(srvErr) ? "Unknown error" : srvErr)}"
                             };
                         }
 
                         return new RevitKeyRequestOutcome
                         {
                             Sent = false,
-                            Message = $"تعذر الاتصال بالسيرفر (HTTP {(int)resp.StatusCode}) — تأكد من الإنترنت أو استخدم زر Email أدناه."
+                            Message = $"Could not connect to server (HTTP {(int)resp.StatusCode}) — check internet or use the Email button below."
                         };
                     }
                 }
@@ -702,7 +702,7 @@ namespace MepAutoBim.Revit.Licensing
                 return new RevitKeyRequestOutcome
                 {
                     Sent = false,
-                    Message = $"خطأ اتصال ({ex.Message}) — تأكد من الإنترنت أو استخدم زر Email أدناه."
+                    Message = $"Connection error ({ex.Message}) — check internet or use the Email button below."
                 };
             }
         }
@@ -781,7 +781,7 @@ namespace MepAutoBim.Revit.Licensing
                         if (RevitLicenseCryptoStore.ApplyAndSaveVerifiedKey(outcome.AutoKeySn, status.Profile?.Email ?? "", out ParsedRevitLicenseInfo parsed, out _))
                         {
                             MessageBox.Show(
-                                $"✅ مرحباً بك في MEP AUTO BIM (Revit)!\n\nتم تفعيل الفترة التجريبية المجانية (7 أيام) تلقائياً على جهازك.\nصالح حتى: {parsed.ExpiresUtc:yyyy-MM-dd}",
+                                $"✅ Welcome to MEP AUTO BIM (Revit)!\n\nYour 7-day free trial has been activated automatically.\nValid until: {parsed.ExpiresUtc:yyyy-MM-dd}",
                                 "Auto Trial Activated — 7 Days Free",
                                 MessageBoxButton.OK,
                                 MessageBoxImage.Information);
@@ -838,7 +838,7 @@ namespace MepAutoBim.Revit.Licensing
 
             root.Children.Add(new TextBlock
             {
-                Text = "MEP AUTO BIM for Revit — Activation (تفعيل البرنامج)",
+                Text = "MEP AUTO BIM for Revit — Activation & License",
                 FontSize = 16, FontWeight = FontWeights.Bold,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(105, 210, 255)),
                 Margin = new Thickness(0, 0, 0, 4)
@@ -881,8 +881,8 @@ namespace MepAutoBim.Revit.Licensing
             root.Children.Add(new TextBlock
             {
                 Text = _trialConsumed
-                    ? "1. بريدك الإلكتروني لاستلام كود اشتراك PRO (Your Email):"
-                    : "1. بريدك الإلكتروني (اختياري لتجربة 7 أيام التلقائية الفورية):",
+                    ? "1. Your Email Address to receive PRO Activation Key:"
+                    : "1. Your Email Address (optional for instant 7-day auto trial):",
                 FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 4)
             });
             _txtEmail = new TextBox
@@ -899,8 +899,8 @@ namespace MepAutoBim.Revit.Licensing
             _btnSendReq = new Button
             {
                 Content = _trialConsumed
-                    ? "📧 طلب كود اشتراك PRO (إرسال للمالك)"
-                    : "🚀 تفعيل تجربة 7 أيام مجاناً الآن (فوري وتلقائي)",
+                    ? "📧 Request PRO License Key (Send to Owner)"
+                    : "🚀 Activate 7-Day Free Trial Now (Instant Auto)",
                 Width = 355, Height = 34, Margin = new Thickness(0, 0, 8, 0),
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(32, 145, 115)),
                 Foreground = WpfBrushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0)
@@ -919,7 +919,7 @@ namespace MepAutoBim.Revit.Licensing
             reqRow.Children.Add(btnMail);
             root.Children.Add(reqRow);
 
-            root.Children.Add(new TextBlock { Text = $"2. أو الصق كود التفعيل PRO هنا ({LicenseConfig.KeyPrefixV2}...):", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 4) });
+            root.Children.Add(new TextBlock { Text = $"2. Or paste your PRO Activation Key here ({LicenseConfig.KeyPrefixV2}...):", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 4) });
             _txtKeySn = new TextBox
             {
                 Text = status?.Profile?.ActivatedKeySn ?? "",
@@ -943,7 +943,7 @@ namespace MepAutoBim.Revit.Licensing
             var bottomRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var btnActivate = new Button
             {
-                Content = "Activate Now (تفعيل الآن)", Width = 190, Height = 36, Margin = new Thickness(0, 0, 10, 0),
+                Content = "Activate Now", Width = 190, Height = 36, Margin = new Thickness(0, 0, 10, 0),
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(30, 117, 184)),
                 Foreground = WpfBrushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0), IsDefault = true
             };
@@ -973,15 +973,15 @@ namespace MepAutoBim.Revit.Licensing
 
                 if (_trialConsumed && !RevitOwnerNotificationService.IsValidEmailBasic(email))
                 {
-                    _lblStatus.Text = "⚠️ لطلب اشتراك PRO أدخل بريدك الإلكتروني الصحيح أولاً (مثال: name@gmail.com).";
+                    _lblStatus.Text = "⚠️ To request a PRO key, please enter a valid email address first (e.g. name@gmail.com).";
                     _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 165, 90));
                     return;
                 }
 
                 _btnSendReq.IsEnabled = false;
                 _lblStatus.Text = _trialConsumed
-                    ? "جاري إرسال طلب اشتراك PRO وبصمة جهازك (Machine ID)..."
-                    : "جاري التفعيل التلقائي الفوري للتجربة المجانية (7 أيام)...";
+                    ? "Sending PRO license request & Machine ID..."
+                    : "Activating instant 7-day free trial...";
                 _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 215, 110));
 
                 var res = await RevitOwnerNotificationService.RequestAutoTrialOrProAsync(email, _machineId, _trialConsumed);
@@ -996,7 +996,7 @@ namespace MepAutoBim.Revit.Licensing
                         if (RevitLicenseCryptoStore.ApplyAndSaveVerifiedKey(res.AutoKeySn, email, out ParsedRevitLicenseInfo parsed, out string applyErr))
                         {
                             MessageBox.Show(
-                                $"✅ تم تفعيل التجربة المجانية (7 أيام) تلقائياً بنجاح!\nصالح حتى: {parsed.ExpiresUtc:yyyy-MM-dd}",
+                                $"✅ 7-Day Free Trial activated automatically!\nValid until: {parsed.ExpiresUtc:yyyy-MM-dd}",
                                 "Auto Trial Activated", MessageBoxButton.OK, MessageBoxImage.Information);
                             DialogResult = true;
                             Close();
@@ -1011,7 +1011,7 @@ namespace MepAutoBim.Revit.Licensing
                     {
                         _trialConsumed = true;
                         RevitLicenseCryptoStore.MarkTrialConsumedPermanently("SERVER_USED");
-                        _btnSendReq.Content = "📧 طلب كود اشتراك PRO (إرسال للمالك)";
+                        _btnSendReq.Content = "📧 Request PRO License Key (Send to Owner)";
                     }
 
                     _lblStatus.Text = res.Message;
@@ -1024,7 +1024,7 @@ namespace MepAutoBim.Revit.Licensing
             {
                 Dispatcher.Invoke(() =>
                 {
-                    _lblStatus.Text = "❌ خطأ غير متوقع: " + ex.Message;
+                    _lblStatus.Text = "❌ Unexpected error: " + ex.Message;
                     _lblStatus.Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 125, 125));
                     _btnSendReq.IsEnabled = true;
                 });
@@ -1042,7 +1042,7 @@ namespace MepAutoBim.Revit.Licensing
             }
 
             MessageBox.Show(
-                $"✅ تم تفعيل MEP AUTO BIM (Revit) بنجاح!\nالباقة: {parsed.Tier}\nصالح حتى: {parsed.ExpiresUtc:yyyy-MM-dd}",
+                $"✅ MEP AUTO BIM (Revit) activated successfully!\nTier: {parsed.Tier}\nValid until: {parsed.ExpiresUtc:yyyy-MM-dd}",
                 "Activation Successful", MessageBoxButton.OK, MessageBoxImage.Information);
             DialogResult = true;
             Close();

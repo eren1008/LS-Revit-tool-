@@ -58,24 +58,24 @@ namespace MepAutoBim.Revit.Engines
         {
             var lines = new List<string>
             {
-                $"الأدوار المنفَّذة: {LevelsProcessed}",
-                $"• الشخص الواقف (Most Remote Point): {StandingPersonsPlaced}",
-                $"• مسارات الهروب (PathOfTravel): {PathsOfTravelCreated}",
-                $"• مناطق الخروج المظللة (Exit Zones): {ExitZonesHatched}  |  واجهات الهروب (Escape Facades): {EscapeFacadesDrawn}",
-                $"• الجدران المقاومة للحريق الملوّنة: {FireWallsColored}",
+                $"Levels Processed: {LevelsProcessed}",
+                $"• Standing Person (Most Remote Point): {StandingPersonsPlaced}",
+                $"• PathOfTravel Routes: {PathsOfTravelCreated}",
+                $"• Exit Zones Hatched: {ExitZonesHatched}  |  Escape Facades: {EscapeFacadesDrawn}",
+                $"• Fire-Rated Walls Highlighted: {FireWallsColored}",
                 ""
             };
             foreach (var fs in FloorSummaries)
             {
                 lines.Add(
-                    $"[{fs.LevelName}] إشغال={fs.TotalOccupants} شخص | أبعد غرفة: {fs.MostRemoteRoomName}\n" +
+                    $"[{fs.LevelName}] Occupants={fs.TotalOccupants} | Remote Room: {fs.MostRemoteRoomName}\n" +
                     $"   TD = {fs.TravelDistanceM:0.1} m / {fs.MaxAllowedTravelM:0} m ({(fs.TravelPass ? "PASS ✅" : "FAIL ❌")})  |  " +
                     $"CP = {fs.CommonPathM:0.1} m / {fs.MaxAllowedCommonPathM:0} m ({(fs.CommonPathPass ? "PASS ✅" : "FAIL ❌")})");
             }
             if (CreatedSheets.Count > 0)
-                lines.Add("\nالشيتات المستقلة المنشأة:\n  - " + string.Join("\n  - ", CreatedSheets));
+                lines.Add("\nDedicated Sheets:\n  - " + string.Join("\n  - ", CreatedSheets));
             if (Notes.Count > 0)
-                lines.Add("\nملاحظات:\n- " + string.Join("\n- ", Notes.Take(5)));
+                lines.Add("\nNotes:\n- " + string.Join("\n- ", Notes.Take(5)));
             return string.Join("\n", lines);
         }
     }
@@ -99,7 +99,7 @@ namespace MepAutoBim.Revit.Engines
             var report = new LifeSafetyReport { RunTag = runSession != null ? runSession.RunTag : "LS-DIRECT" };
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
-                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                report.Notes.Add("No floors selected in the Arch tab.");
                 return report;
             }
 
@@ -121,7 +121,7 @@ namespace MepAutoBim.Revit.Engines
                 ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, ResolveFloorPlanView(doc, fp)) : ResolveFloorPlanView(doc, fp);
                 if (lvl == null || floorView == null)
                 {
-                    report.Notes.Add($"لم يتم العثور على Floor Plan View للدور {fp.LevelName}.");
+                    report.Notes.Add($"No Floor Plan View found for level {fp.LevelName}.");
                     continue;
                 }
                 report.LevelsProcessed++;
@@ -253,7 +253,7 @@ namespace MepAutoBim.Revit.Engines
                         tdM = (Math.Abs(sortedExits[0].X - remotePtMm.X) + Math.Abs(sortedExits[0].Y - remotePtMm.Y)) / 1000.0;
                         cpM = sortedExits.Count >= 2 ? Math.Min(tdM, EstimateRoomInternalCommonPathM(remoteRoom, remotePtMm)) : tdM;
                         DrawFallbackOrthogonalPath(doc, floorView, startXyz, exit1Xyz, floorZFt);
-                        report.Notes.Add($"الدور {fp.LevelName}: تم استخدام مسار متعامد احتياطي لأن PathOfTravel لم يجد فتحة باب حرة في الـ Link.");
+                        report.Notes.Add($"Level {fp.LevelName}: Used orthogonal fallback path because PathOfTravel could not find a clear door opening in the linked model.");
                     }
                 }
 

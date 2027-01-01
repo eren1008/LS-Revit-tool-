@@ -43,24 +43,24 @@ namespace MepAutoBim.Revit.Engines
         public string ToSummaryString()
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"أنظمة الإطفاء الغازية (CO2 / FM-200 / Novec 1230)  |  التشغيل: {RunTag}");
-            sb.AppendLine($"• الغرف المحمية: {RoomsProtected}  |  إجمالي الأسطوانات: {CylindersPlaced}  |  النوزلات (360°): {NozzlesPlaced}");
-            sb.AppendLine($"• المواسير: {PipesCreated} (تيهات/كيعان: {TeesAndElbowsCreated})");
-            sb.AppendLine($"• الإنذار المزدوج (Cross-Zone): كواشف دخان SD={SmokeDetectorsPlaced} | كواشف حرارة HD={HeatDetectorsPlaced} | لوحات وإطلاق يدوي={PanelsAndStationsPlaced}");
+            sb.AppendLine($"Gaseous Fire Suppression (CO2 / FM-200 / Novec 1230)  |  Run: {RunTag}");
+            sb.AppendLine($"• Protected Rooms: {RoomsProtected}  |  Total Cylinders (Outside Door): {CylindersPlaced}  |  360° Nozzles: {NozzlesPlaced}");
+            sb.AppendLine($"• Piping Segments: {PipesCreated} (Tees/Elbows: {TeesAndElbowsCreated})");
+            sb.AppendLine($"• Cross-Zone Alarm: Smoke SD={SmokeDetectorsPlaced} | Heat HD={HeatDetectorsPlaced} | Panels/Stations={PanelsAndStationsPlaced}");
 
             foreach (var r in RoomCalculations)
             {
                 sb.AppendLine(
                     $"  ▸ [{r.LevelName} - {r.RoomName}] {r.AgentDisplayName} | V={r.VolumeM3:0.1} m³ | " +
-                    $"الغاز={r.TotalAgentWeightKg:0} kg | أسطوانات={r.TotalCylinderCount}×{r.CylinderCapacityKg:0}kg | نوزلات={r.NozzleCount} | SD={r.SmokeDetectorCount}+HD={r.HeatDetectorCount}");
+                    $"Agent={r.TotalAgentWeightKg:0} kg | Cylinders={r.TotalCylinderCount}x{r.CylinderCapacityKg:0}kg | Nozzles={r.NozzleCount} | SD={r.SmokeDetectorCount}+HD={r.HeatDetectorCount}");
             }
 
             if (!string.IsNullOrEmpty(ExportedReportPath))
-                sb.AppendLine($"\n📄 تم إصدار التقرير الهندسي الكامل:\n  {ExportedReportPath}");
+                sb.AppendLine($"\n📄 Engineering Report Exported:\n  {ExportedReportPath}");
             if (CreatedSheets.Count > 0)
-                sb.AppendLine("\n• الشيتات المستقلة المنشأة:\n  - " + string.Join("\n  - ", CreatedSheets));
+                sb.AppendLine("\n• Dedicated Sheets:\n  - " + string.Join("\n  - ", CreatedSheets));
             if (Notes.Count > 0)
-                sb.AppendLine("\nملاحظات:\n- " + string.Join("\n- ", Notes.Take(5)));
+                sb.AppendLine("\nNotes:\n- " + string.Join("\n- ", Notes.Take(5)));
             return sb.ToString().TrimEnd();
         }
     }
@@ -104,7 +104,7 @@ namespace MepAutoBim.Revit.Engines
 
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
-                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                report.Notes.Add("No floors selected in the Arch tab.");
                 return report;
             }
 
@@ -317,7 +317,7 @@ namespace MepAutoBim.Revit.Engines
             }
             else
             {
-                report.Notes.Add("لم يتم اختيار أي غرفة لنظام CO2 أو FM-200 أو Novec 1230 — اختر النظام للغرفة المطلوبة من الجدول أولاً.");
+                report.Notes.Add("No rooms assigned to CO2, FM-200, or Novec 1230 — select a system in the table first.");
             }
 
             return report;
@@ -610,7 +610,7 @@ namespace MepAutoBim.Revit.Engines
             string fullPath = Path.Combine(desktop, fileName);
 
             var sb = new StringBuilder();
-            sb.AppendLine("<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='utf-8'/>");
+            sb.AppendLine("<!DOCTYPE html><html lang='en' dir='ltr'><head><meta charset='utf-8'/>");
             sb.AppendLine("<title>MEP AUTO BIM — Gaseous Fire Suppression Engineering Report</title>");
             sb.AppendLine("<style>");
             sb.AppendLine("body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;background:#f4f6f9;color:#1e293b;margin:0;padding:24px;}");
@@ -619,17 +619,17 @@ namespace MepAutoBim.Revit.Engines
             sb.AppendLine("table{width:100%;border-collapse:collapse;margin:14px 0 22px;font-size:13px;}");
             sb.AppendLine("th{background:#1e293b;color:#fff;padding:9px 8px;text-align:center;border:1px solid #334155;}");
             sb.AppendLine("td{padding:8px;border:1px solid #cbd5e1;text-align:center;} tr:nth-child(even){background:#f8fafc;}");
-            sb.AppendLine(".card{border:1px solid #cbd5e1;border-right:5px solid #9333ea;border-radius:6px;padding:14px 16px;margin-bottom:14px;background:#faf5ff;}");
+            sb.AppendLine(".card{border:1px solid #cbd5e1;border-left:5px solid #9333ea;border-radius:6px;padding:14px 16px;margin-bottom:14px;background:#faf5ff;}");
             sb.AppendLine(".card h3{margin:0 0 8px;color:#581c87;font-size:15px;} .meta{font-size:12.5px;line-height:1.7;color:#334155;}");
             sb.AppendLine(".foot{margin-top:22px;padding-top:12px;border-top:1px solid #cbd5e1;font-size:12px;color:#64748b;display:flex;justify-content:space-between;}");
             sb.AppendLine("@media print{body{background:#fff;padding:0;}.wrap{box-shadow:none;}}");
             sb.AppendLine("</style></head><body><div class='wrap'>");
-            sb.AppendLine("<h1>تقرير التصميم الهندسي لأنظمة الإطفاء الغازية (CO2 / FM-200 / Novec 1230)</h1>");
-            sb.AppendLine($"<div class='sub'>MEP AUTO BIM for Revit v{LicenseConfig.CurrentVersion}  |  {LicenseConfig.PreparedByCredit}  |  تاريخ الإصدار: {DateTime.Now:yyyy-MM-dd HH:mm}</div>");
+            sb.AppendLine("<h1>Gaseous Fire Suppression Engineering Report (CO2 / FM-200 / Novec 1230)</h1>");
+            sb.AppendLine($"<div class='sub'>MEP AUTO BIM for Revit v{LicenseConfig.CurrentVersion}  |  {LicenseConfig.PreparedByCredit}  |  Generated: {DateTime.Now:yyyy-MM-dd HH:mm}</div>");
 
             sb.AppendLine("<table><thead><tr>");
-            sb.AppendLine("<th>الدور</th><th>الغرفة</th><th>النظام والكود</th><th>المساحة (m²)</th><th>الارتفاع (m)</th><th>الحجم (m³)</th>");
-            sb.AppendLine("<th>التركيز %</th><th>كمية الغاز (kg)</th><th>الأسطوانات</th><th>النوزلات (360°)</th><th>أقطار المواسير</th><th>كواشف Cross-Zone</th>");
+            sb.AppendLine("<th>Level</th><th>Room</th><th>System & Code</th><th>Area (m²)</th><th>Height (m)</th><th>Volume (m³)</th>");
+            sb.AppendLine("<th>Conc. %</th><th>Agent Weight (kg)</th><th>Cylinders</th><th>360° Nozzles</th><th>Pipe Sizes</th><th>Cross-Zone Detectors</th>");
             sb.AppendLine("</tr></thead><tbody>");
 
             foreach (var r in calcs)
@@ -647,15 +647,15 @@ namespace MepAutoBim.Revit.Engines
             }
             sb.AppendLine("</tbody></table>");
 
-            sb.AppendLine("<h2 style='font-size:17px;color:#0f172a;'>تفاصيل التركيب ولوحات الإنذار لكل غرفة (Installation & Panel Specs)</h2>");
+            sb.AppendLine("<h2 style='font-size:17px;color:#0f172a;'>Installation & Releasing Panel Specifications per Room</h2>");
             foreach (var r in calcs)
             {
                 sb.AppendLine("<div class='card'>");
                 sb.AppendLine($"<h3>{Esc(r.LevelName)} — {Esc(r.RoomName)} ({Esc(r.AgentDisplayName)})</h3>");
                 sb.AppendLine("<div class='meta'>");
-                sb.AppendLine($"<b>• زمن التفريغ القياسي:</b> {r.DischargeTimeSec} ثانية  |  <b>لوحة الإطفاء:</b> {Esc(r.ReleasingPanelSpec)}<br/>");
-                sb.AppendLine($"<b>• ملحقات الإنذار والتحكم:</b> {r.SmokeDetectorCount} كاشف دخان (Zone 1) + {r.HeatDetectorCount} كاشف حرارة (Zone 2) + 1 مفتاح إطلاق يدوي (Manual Release @ 1.40m) + 1 مفتاح إلغاء (Abort @ 1.40m) + 1 سرينة وفلاشر تحذير إخلاء (@ 2.20m) + إغلاق دامبرات التكييف FSD.<br/>");
-                sb.AppendLine($"<b>• طريقة التركيب واشتراطات الاستلام:</b> {Esc(r.InstallationNotesAr)}");
+                sb.AppendLine($"<b>• Standard Discharge Time:</b> {r.DischargeTimeSec} sec  |  <b>Releasing Panel:</b> {Esc(r.ReleasingPanelSpec)}<br/>");
+                sb.AppendLine($"<b>• Alarm & Control Devices:</b> {r.SmokeDetectorCount} Smoke Detectors (Zone 1 @ 9m) + {r.HeatDetectorCount} Heat Detectors (Zone 2 @ 7m) + 1 Manual Release (@ 1.40m) + 1 Abort Switch (@ 1.40m) + 1 Warning Horn/Strobe (@ 2.20m) + HVAC FSD Interlock.<br/>");
+                sb.AppendLine($"<b>• Installation & Commissioning Notes:</b> {Esc(r.InstallationNotesAr)}");
                 sb.AppendLine("</div></div>");
             }
 

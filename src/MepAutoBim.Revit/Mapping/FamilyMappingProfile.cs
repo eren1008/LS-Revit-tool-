@@ -103,8 +103,8 @@ namespace MepAutoBim.Revit.Mapping
         public bool IsComplete => HasElbow && HasJunction && HasTransition;
 
         public string SummaryText => IsComplete
-            ? "✅ جاهز 100% (كيعان + مشتركات/تفريعات + مساليب مفعّلة في Routing Preferences)"
-            : $"⚠️ ناقص في Routing Preferences: {(HasElbow ? "" : "[كوع] ")}{(HasJunction ? "" : "[مشترك/تفريعة] ")}{(HasTransition ? "" : "[مسلوب]")}";
+            ? "✅ Ready 100% (Elbows + Junctions + Transitions configured in Routing Preferences)"
+            : $"⚠️ Missing in Routing Preferences: {(HasElbow ? "" : "[Elbow] ")}{(HasJunction ? "" : "[Junction] ")}{(HasTransition ? "" : "[Transition]")}";
     }
 
     public static class RevitFamilyCatalogHelper

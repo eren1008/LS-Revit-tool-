@@ -97,7 +97,7 @@ namespace MepAutoBim.Revit.UI
             {
                 Text = !string.IsNullOrEmpty(RevitSilentAutoUpdater.LastAppliedVersionNotice)
                     ? RevitSilentAutoUpdater.LastAppliedVersionNotice
-                    : "جاهز — التحديث الصامت يعمل بالخلفية ويتم إنشاء شيت مستقل لكل نظام تلقائياً.",
+                    : "Ready — Silent Auto-Updater active. Dedicated 2D, 3D & Sheets created automatically.",
                 FontSize = 10.8, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(125, 235, 175))
             };
@@ -124,7 +124,7 @@ namespace MepAutoBim.Revit.UI
             };
 
             mainTabs.Items.Add(MakeTab("Fire", BuildSystemWithArchSubTab("Fire Fighting 3D", BuildFireDesignContent(), MepSystemSheetKind.FireFighting)));
-            mainTabs.Items.Add(MakeTab("Other Sys", BuildSystemWithArchSubTab("أنظمة أخرى — CO2 / FM-200 / Novec 1230", BuildCleanAgentDesignContent(), MepSystemSheetKind.CleanAgentSuppression)));
+            mainTabs.Items.Add(MakeTab("Other Sys", BuildSystemWithArchSubTab("Gaseous Fire — CO2 / FM-200 / Novec 1230", BuildCleanAgentDesignContent(), MepSystemSheetKind.CleanAgentSuppression)));
             mainTabs.Items.Add(MakeTab("HVAC", BuildSystemWithArchSubTab("HVAC & Smoke 3D", BuildHvacDesignContent(), MepSystemSheetKind.HvacSupply, MepSystemSheetKind.SmokeExtract)));
             mainTabs.Items.Add(MakeTab("Alarm", BuildSystemWithArchSubTab("Fire Alarm, EL & EXIT", BuildAlarmDesignContent(), MepSystemSheetKind.FireAlarmAndLighting)));
             mainTabs.Items.Add(MakeTab("Life Safety", BuildSystemWithArchSubTab("Life Safety BIM", BuildLifeSafetyDesignContent(), MepSystemSheetKind.LifeSafety)));
@@ -158,7 +158,7 @@ namespace MepAutoBim.Revit.UI
         private UIElement BuildSystemViewsBrowserSubTab(string sysTitle, MepSystemSheetKind[] systemKinds)
         {
             var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle($"مساقط النظام المستقلة فقط — {sysTitle}"));
+            sp.Children.Add(MakeTitle($"Isolated System Views — {sysTitle}"));
 
             // أزرار فتح فوري 2D / 3D لأول نظام (والثاني لو كان HVAC + Smoke)
             foreach (var k in systemKinds)
@@ -167,7 +167,7 @@ namespace MepAutoBim.Revit.UI
             var listStack = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
             var lblHint = new TextBlock
             {
-                Text = "اضغط 'تحديث القائمة' لإظهار جميع الـ Floor Plans والـ 3D Views والشيتات الخاصة بهذا النظام فقط:",
+                Text = "Click 'Refresh Views' to list all isolated 2D Floor Plans, 3D Views, and Sheets for this system only:",
                 FontSize = 10.6, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(180, 200, 222)),
                 Margin = new Thickness(0, 4, 0, 6)
@@ -187,7 +187,7 @@ namespace MepAutoBim.Revit.UI
                             {
                                 listStack.Children.Add(new TextBlock
                                 {
-                                    Text = "لا توجد مساقط منشأة لهذا النظام بعد — اضغط Open View 2D / 3D أو شغّل Auto Design.",
+                                    Text = "No views generated for this system yet — click Open View 2D / 3D or run Auto Design.",
                                     FontSize = 10.8, TextWrapping = TextWrapping.Wrap,
                                     Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(255, 205, 115)),
                                     Margin = new Thickness(4)
@@ -214,7 +214,7 @@ namespace MepAutoBim.Revit.UI
                                             {
                                                 try { uiApp.ActiveUIDocument.RequestViewChange(v); }
                                                 catch { try { uiApp.ActiveUIDocument.ActiveView = v; } catch { } }
-                                                SetStatus($"✅ تم فتح: {capturedName}");
+                                                SetStatus($"✅ Opened: {capturedName}");
                                             }
                                         },
                                         wrapInTransaction: false);
@@ -229,7 +229,7 @@ namespace MepAutoBim.Revit.UI
                     wrapInTransaction: false);
             };
 
-            sp.Children.Add(MakeBtn("🔄 تحديث قائمة مساقط هذا النظام (Refresh Views)", WpfColor.FromRgb(58, 72, 92), refreshList));
+            sp.Children.Add(MakeBtn("🔄 Refresh System Views List", WpfColor.FromRgb(58, 72, 92), refreshList));
             sp.Children.Add(lblHint);
             sp.Children.Add(WrapDarkCard(listStack));
             return WrapScroll(sp);
@@ -259,7 +259,7 @@ namespace MepAutoBim.Revit.UI
         {
             var targetFloor = _floors.FirstOrDefault(f0 => f0.IsSelected) ?? _floors.FirstOrDefault();
             var selectedSnap = _floors.Where(f0 => f0.IsSelected).ToList();
-            SetStatus($"جاري فتح مسقط {(open3D ? "3D" : "2D")} المنعزل لنظام {AutoSheetAndViewManager.GetSystemTitle(kind)}...");
+            SetStatus($"Opening isolated {(open3D ? "3D" : "2D")} view for {AutoSheetAndViewManager.GetSystemTitle(kind)}...");
 
             RevitExternalEventDispatcher.Enqueue(
                 $"Open {(open3D ? "3D" : "2D")} View ({kind})",
@@ -302,7 +302,7 @@ namespace MepAutoBim.Revit.UI
                 _floors.Clear();
                 foreach (var fp in collected) _floors.Add(fp);
                 ApplyScanResultToUi(scan);
-                SetStatus($"تم سحب {collected.Count} طابق (Floor Plan) وفحص الأدوار المعلّمة تلقائياً.");
+                SetStatus($"Loaded {collected.Count} Floor Plan(s) and auto-scanned selected floors.");
             });
         }
 
@@ -315,11 +315,11 @@ namespace MepAutoBim.Revit.UI
             {
                 _rooms.Clear();
                 foreach (var sub in _archSubTabs) sub.UpdateScanStats(null);
-                SetStatus("علّم دوراً واحداً على الأقل من تابة Arch لبدء الفحص التلقائي.");
+                SetStatus("Check at least one floor in the Arch tab to run auto-scan.");
                 return;
             }
 
-            SetStatus($"جاري الفحص المعماري التلقائي لـ {checkedFloors.Count} طابق...");
+            SetStatus($"Auto-scanning architectural model for {checkedFloors.Count} floor(s)...");
             RevitExternalEventDispatcher.Enqueue(
                 $"Auto-Scan {checkedFloors.Count} Floor(s)",
                 (app, doc) =>
@@ -328,20 +328,20 @@ namespace MepAutoBim.Revit.UI
                     Dispatcher.Invoke(() =>
                     {
                         ApplyScanResultToUi(scan);
-                        SetStatus($"✅ تم الفحص التلقائي: {scan.Rooms.Count} غرفة | {scan.CorridorCount} طرقة | {scan.Stairs.Count} سلم.");
+                        SetStatus($"✅ Auto-Scan Complete: {scan.Rooms.Count} Rooms | {scan.CorridorCount} Corridors | {scan.Stairs.Count} Stairs.");
                     });
                 },
                 wrapInTransaction: false,
                 onDone: null,
-                onError: ex => SetStatus("❌ خطأ الفحص التلقائي: " + ex.Message));
+                onError: ex => SetStatus("❌ Auto-Scan Error: " + ex.Message));
         }
 
         private void RunAutoCreateSpacesForCheckedFloors()
         {
             var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-            if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل أولاً."); return; }
+            if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor first."); return; }
 
-            SetStatus("جاري توليد MEP Spaces من الجدران المقفولة...");
+            SetStatus("Creating MEP Spaces from enclosed architectural walls...");
             RevitExternalEventDispatcher.Enqueue(
                 "Auto Create Spaces from Closed Walls",
                 (app, doc) =>
@@ -351,7 +351,7 @@ namespace MepAutoBim.Revit.UI
                     Dispatcher.Invoke(() =>
                     {
                         ApplyScanResultToUi(scan);
-                        SetStatus($"✅ تم توليد {created} فراغ جديد وإعادة الفحص تلقائياً ({scan.Rooms.Count} غرفة).");
+                        SetStatus($"✅ Created {created} new Space(s) and re-scanned automatically ({scan.Rooms.Count} rooms).");
                     });
                 },
                 wrapInTransaction: false,
@@ -377,7 +377,7 @@ namespace MepAutoBim.Revit.UI
         private UIElement BuildFireDesignContent()
         {
             var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle("مكافحة الحريق 3D — التوزيع الهرمي (رئيسي 6\" → فرعي كل 20م → يمين وشمال 2\"/1.5\")"));
+            sp.Children.Add(MakeTitle("Fire Fighting 3D — Tree Network (6\" Main → Sub-Mains → L/R Branches)"));
 
             var cmbHazard = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 6) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbHazard);
@@ -389,7 +389,7 @@ namespace MepAutoBim.Revit.UI
 
             var cmbPattern = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 6) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbPattern);
-            cmbPattern.Items.Add("Tree: Feed Main (6\") → Sub-Mains (كل X م) → L/R Branches");
+            cmbPattern.Items.Add("Tree: Feed Main (6\") → Sub-Mains (every X m) → L/R Branches");
             cmbPattern.Items.Add("Direct: Single Main → Branch Lines");
             cmbPattern.SelectedIndex = 0;
             sp.Children.Add(cmbPattern);
@@ -403,27 +403,27 @@ namespace MepAutoBim.Revit.UI
             var txtBrSpace = MakeParamBox("0");
             var txtSpkCeilLvl = MakeParamBox("2.80");
             var txtMainPipeLvl = MakeParamBox("3.50");
-            AddParamRow(pg, 0, "قطر الرئيسي Feed Main (mm | 150=6\"):", txtFeedDn);
-            AddParamRow(pg, 1, "المسافة بين الخطوط الفرعية Sub-Main (m):", txtSubSpace);
-            AddParamRow(pg, 2, "قطر الخط الفرعي Sub-Main (mm | 0=Auto):", txtSubDn);
-            AddParamRow(pg, 3, "أقصى قطر برانش يمين/شمال (mm | 50=2\"):", txtMaxBrDn);
-            AddParamRow(pg, 4, "تباعد البرانشات (m | 0=تلقائي بالكود):", txtBrSpace);
-            AddParamRow(pg, 5, "منسوب السقف/الرشاشات Ceiling Level (m | 0=Auto):", txtSpkCeilLvl);
-            AddParamRow(pg, 6, "منسوب الماسورة العمومية 6\" Main Level (m | 0=Auto):", txtMainPipeLvl);
+            AddParamRow(pg, 0, "Feed Main Diameter (mm | 150=6\"):", txtFeedDn);
+            AddParamRow(pg, 1, "Sub-Main Spacing (m):", txtSubSpace);
+            AddParamRow(pg, 2, "Sub-Main Diameter (mm | 0=Auto):", txtSubDn);
+            AddParamRow(pg, 3, "Max Branch Diameter (mm | 50=2\"):", txtMaxBrDn);
+            AddParamRow(pg, 4, "Branch Spacing Override (m | 0=Code):", txtBrSpace);
+            AddParamRow(pg, 5, "Sprinkler Ceiling Level (m | 0=Auto):", txtSpkCeilLvl);
+            AddParamRow(pg, 6, "Main 6\" Pipe Level (m | 0=Auto):", txtMainPipeLvl);
             sp.Children.Add(WrapDarkCard(pg));
 
             var cmbFhcPipe = new WpfComboBox { Height = 26, Margin = new Thickness(0, 2, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbFhcPipe);
-            cmbFhcPipe.Items.Add("ماسورة فرع صندوق الحريق FHC (100 GPM): 2 بوصة (50 mm — افتراضي)");
-            cmbFhcPipe.Items.Add("ماسورة فرع صندوق الحريق FHC (100 GPM): 1.5 بوصة (40 mm)");
+            cmbFhcPipe.Items.Add("FHC Branch Size (100 GPM): 2 inch (50 mm — Default)");
+            cmbFhcPipe.Items.Add("FHC Branch Size (100 GPM): 1.5 inch (40 mm)");
             cmbFhcPipe.SelectedIndex = 0;
             sp.Children.Add(cmbFhcPipe);
 
-            var chkFhc = MakeCheck("توزيع صناديق FHC تلقائياً في الطرقات (تغطية أسوأ مسار 30م + سحب قبل ZCV)", true);
-            var chkExt = MakeCheck("توزيع طفايات الحريق في الطرقات (كل 22م + تلقائياً داخل أي غرفة > 22م)", true);
-            var chkZcv = MakeCheck("وضع TDV في أبعد نقطة + PRV للأبراج العالية فقط (بدون صندوق ZCV أمام الرايزر)", false);
-            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) لكل دور (الدبلكيت والـ 3D لكل دور يعملان دائماً)", true);
-            var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
+            var chkFhc = MakeCheck("Auto-place Corridor FHCs (30m worst-case reach, upstream of ZCV)", true);
+            var chkExt = MakeCheck("Auto-place Fire Extinguishers (22m corridors + rooms > 22m)", true);
+            var chkZcv = MakeCheck("Place TDV at remote end + PRV for high-rise only", false);
+            var chkSheet = MakeCheck("Export Dedicated Print Sheet per Floor (2D + 3D always created)", true);
+            var chkReplace = MakeCheck("Delete previous run before regenerating", false);
             sp.Children.Add(chkFhc);
             sp.Children.Add(chkExt);
             sp.Children.Add(chkZcv);
@@ -434,7 +434,7 @@ namespace MepAutoBim.Revit.UI
             {
                 if (!RevitLicenseGuard.EnsureAuthorized()) return;
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-                if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل من تابة Arch أولاً."); return; }
+                if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor in the Arch tab first."); return; }
 
                 var opts = new FireNetwork3DOptions
                 {
@@ -459,7 +459,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("اضغط في المسقط لتحديد نقطة الرايزر (Fire Riser Point)...");
+                SetStatus("Pick Fire Riser location point in Revit view...");
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate Complete 3D Fire Network",
                     (app, doc) =>
@@ -473,7 +473,7 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.ZoneControlValve, StandardMepFamilyKind.TestDrainValve,
                             StandardMepFamilyKind.PressureReducingValve, StandardMepFamilyKind.FireExtinguisher);
 
-                        XYZ riserPt = uidoc.Selection.PickPoint("اختر نقطة الرايزر (Fire Riser Location)");
+                        XYZ riserPt = uidoc.Selection.PickPoint("Pick Fire Riser Location");
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
 
                         DedicatedRunSession session = null;
@@ -498,7 +498,7 @@ namespace MepAutoBim.Revit.UI
                         if (rep != null)
                         {
                             TaskDialog.Show("MEP AUTO BIM — Fire Network 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
-                            SetStatus($"✅ الحريق 3D ({rep.RunTag}): {rep.SubMainsCreated} Sub-Main | {rep.SprinklersPlaced} رشاش | {rep.FhcPlaced} FHC.");
+                            SetStatus($"✅ Fire 3D ({rep.RunTag}): {rep.SubMainsCreated} Sub-Mains | {rep.SprinklersPlaced} Sprinklers | {rep.FhcPlaced} FHC | {rep.ExtinguishersPlaced} FE.");
                         }
                     },
                     wrapInTransaction: false,
@@ -514,10 +514,10 @@ namespace MepAutoBim.Revit.UI
         private UIElement BuildCleanAgentDesignContent()
         {
             var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle("أنظمة الإطفاء الأخرى — CO2 / FM-200 / Novec 1230 (حساب أوتوماتيك + 3D + تقرير)"));
+            sp.Children.Add(MakeTitle("Other Fire Systems — CO2 / FM-200 / Novec 1230 (Auto 3D + Report)"));
             sp.Children.Add(new TextBlock
             {
-                Text = "اختر الغرف الخدمية/الكهربائية من الجدول أدناه وحدّد نوع الغاز (وعدّل ارتفاع الغرفة إذا رغبت — المساحة محسوبة تلقائياً)؛ سيتم استثناء هذه الغرف تلقائياً من رشاشات المياه:",
+                Text = "Select rooms below and assign a gas system (edit Height if needed — Area is auto-calculated). Assigned rooms are automatically excluded from Water Sprinklers:",
                 FontSize = 10.6, TextWrapping = TextWrapping.Wrap,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(185, 205, 225)),
                 Margin = new Thickness(0, 0, 0, 6)
@@ -527,19 +527,19 @@ namespace MepAutoBim.Revit.UI
 
             var cmbCo2Mode = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbCo2Mode);
-            cmbCo2Mode.Items.Add("تصميم CO2 (NFPA 12): حريق سطحي/غرف كهرباء 34% (0.8–1.0 kg/m³ — افتراضي)");
-            cmbCo2Mode.Items.Add("تصميم CO2 (NFPA 12): عميق/أنفاق كابلات 50% (1.33 kg/m³)");
+            cmbCo2Mode.Items.Add("CO2 Design (NFPA 12): Surface / Electrical 34% (0.8-1.0 kg/m³ — Default)");
+            cmbCo2Mode.Items.Add("CO2 Design (NFPA 12): Deep-Seated / Cable Vault 50% (1.33 kg/m³)");
             cmbCo2Mode.SelectedIndex = 0;
             sp.Children.Add(cmbCo2Mode);
 
             var pgGas = MakeParamGrid();
             var txtNzlSp = MakeParamBox("0");
-            AddParamRow(pgGas, 0, "تباعد النوزلات (m | 0=تلقائي: CO2=6.1م, FM/Novec=9.1م):", txtNzlSp);
+            AddParamRow(pgGas, 0, "Nozzle Max Spacing (m | 0=Auto: CO2=6.1, FM/Novec=9.1):", txtNzlSp);
             sp.Children.Add(WrapDarkCard(pgGas));
 
-            var chkReserve = MakeCheck("إضافة أسطوانات احتياطية 100% (Main + Reserve Cylinder Bank)", false);
-            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) + مسقط 2D و 3D منعزل للأنظمة الغازية", true);
-            var chkReplace = MakeCheck("حذف المحاولة السابقة لأنظمة الغاز قبل إعادة الرسم", false);
+            var chkReserve = MakeCheck("Include 100% Reserve Cylinder Bank (Main + Reserve)", false);
+            var chkSheet = MakeCheck("Export Dedicated Print Sheet per Floor (2D + 3D always created)", true);
+            var chkReplace = MakeCheck("Delete previous gas system run before regenerating", false);
             sp.Children.Add(chkReserve);
             sp.Children.Add(chkSheet);
             sp.Children.Add(chkReplace);
@@ -548,12 +548,12 @@ namespace MepAutoBim.Revit.UI
             {
                 if (!RevitLicenseGuard.EnsureAuthorized()) return;
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-                if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل من تابة Arch أولاً."); return; }
+                if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor in the Arch tab first."); return; }
 
                 var editedSnap = _rooms.ToList();
                 if (!editedSnap.Any(r0 => r0.IsCleanAgentRoom))
                 {
-                    SetStatus("⚠️ اختر غرفة واحدة على الأقل بنظام CO2 أو FM-200 أو Novec 1230 من عمود System في الجدول.");
+                    SetStatus("⚠️ Please assign at least one room to CO2, FM-200, or Novec 1230 in the System column.");
                     return;
                 }
 
@@ -568,7 +568,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("جاري حساب وتوليد أنظمة الإطفاء الغازية 3D (الأسطوانات + النوزلات + المواسير + كواشف Cross-Zone + اللوحة)...");
+                SetStatus("Calculating & generating 3D Gaseous Suppression (Cylinders Outside Door + Nozzles + Cross-Zone)...");
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate 3D Clean Agent Suppression Systems",
                     (app, doc) =>
@@ -614,7 +614,7 @@ namespace MepAutoBim.Revit.UI
                         if (rep != null)
                         {
                             TaskDialog.Show("MEP AUTO BIM — Clean Agent Suppression Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
-                            SetStatus($"✅ أنظمة الغاز ({rep.RunTag}): {rep.RoomsProtected} غرفة | {rep.CylindersPlaced} أسطوانة | {rep.NozzlesPlaced} نوزل | SD={rep.SmokeDetectorsPlaced}+HD={rep.HeatDetectorsPlaced}.");
+                            SetStatus($"✅ Gas Systems ({rep.RunTag}): {rep.RoomsProtected} Rooms | {rep.CylindersPlaced} Cylinders | {rep.NozzlesPlaced} Nozzles | SD={rep.SmokeDetectorsPlaced}+HD={rep.HeatDetectorsPlaced}.");
                         }
                     },
                     wrapInTransaction: false,
@@ -622,7 +622,7 @@ namespace MepAutoBim.Revit.UI
                     onError: ex => SetStatus("❌ " + ex.Message));
             }));
 
-            sp.Children.Add(MakeBtn("📄 إصدار التقرير الهندسي الكامل فقط (Export Report HTML/PDF)", WpfColor.FromRgb(40, 132, 118), () =>
+            sp.Children.Add(MakeBtn("📄 Export Full Engineering Report Only (HTML / Print PDF)", WpfColor.FromRgb(40, 132, 118), () =>
             {
                 var editedSnap = _rooms.ToList();
                 var calcs = AutoCleanAgentSuppressionEngine.ComputeRoomCalculationsOnly(editedSnap, new CleanAgentOptions
@@ -635,11 +635,11 @@ namespace MepAutoBim.Revit.UI
                 });
                 if (calcs.Count == 0)
                 {
-                    SetStatus("⚠️ اختر غرفة واحدة على الأقل بنظام CO2 أو FM-200 أو Novec 1230 من الجدول أولاً.");
+                    SetStatus("⚠️ Please assign at least one room to CO2, FM-200, or Novec 1230 in the table first.");
                     return;
                 }
                 string path = AutoCleanAgentSuppressionEngine.ExportCleanAgentHtmlReport(calcs, openInBrowser: true);
-                SetStatus($"✅ تم إصدار وفتح التقرير الهندسي على سطح المكتب: {System.IO.Path.GetFileName(path)}");
+                SetStatus($"✅ Engineering Report exported to Desktop: {System.IO.Path.GetFileName(path)}");
             }));
 
             sp.Children.Add(BuildQuickOpen2D3DBar(MepSystemSheetKind.CleanAgentSuppression));
@@ -963,14 +963,14 @@ namespace MepAutoBim.Revit.UI
         private UIElement BuildAlarmDesignContent()
         {
             var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle("إنذار الحريق + إنارة الطوارئ + EXIT Signs + اتجاهات الهروب (بفاميليز قياسية وشيت مستقل)"));
+            sp.Children.Add(MakeTitle("Fire Alarm (NFPA 72) + Emergency Lighting + EXIT & Escape Signs"));
 
-            var chkDet = MakeCheck("توزيع كواشف الحريق (SD/HD/MD) و CO بانتظام S/2 + S-Pattern", true);
-            var chkMcp = MakeCheck("وضع MCP (1.40m) و Horn/Strobe (2.20m) بجوار أبواب المخارج", true);
-            var chkEm = MakeCheck("توزيع إنارة الطوارئ (Emergency Lighting) في الطرقات والسلالم", true);
-            var chkExit = MakeCheck("توزيع لافتات EXIT Sign فوق المخارج + أسهم اتجاهات الهروب", true);
-            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) لكل دور (الدبلكيت والـ 3D لكل دور يعملان دائماً)", true);
-            var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
+            var chkDet = MakeCheck("Distribute Fire Detectors (SD @ 9m / HD @ 7m / CO) + 90° Loops", true);
+            var chkMcp = MakeCheck("Place Manual Call Points (1.40m) & Horn/Strobes (2.20m) at Exits", true);
+            var chkEm = MakeCheck("Distribute Emergency Lighting (BS 5266) in Corridors & Stairs", true);
+            var chkExit = MakeCheck("Place Illuminated EXIT Signs & Escape Direction Arrows", true);
+            var chkSheet = MakeCheck("Export Dedicated Print Sheet per Floor (2D + 3D always created)", true);
+            var chkReplace = MakeCheck("Delete previous run before regenerating", false);
             sp.Children.Add(chkDet);
             sp.Children.Add(chkMcp);
             sp.Children.Add(chkEm);
@@ -982,7 +982,7 @@ namespace MepAutoBim.Revit.UI
             {
                 if (!RevitLicenseGuard.EnsureAuthorized()) return;
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-                if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل من تابة Arch أولاً."); return; }
+                if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor in the Arch tab first."); return; }
 
                 var opts = new FireAlarmAndLightingOptions
                 {
@@ -996,7 +996,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("جاري توليد كواشف الإنذار وإنارة الطوارئ ولافتات EXIT في شيت مستقل...");
+                SetStatus("Generating Fire Alarm, Emergency Lighting & EXIT Signs...");
                 RevitExternalEventDispatcher.Enqueue(
                     "Auto Fire Alarm, EL & EXIT + Sheet",
                     (app, doc) =>
@@ -1032,7 +1032,7 @@ namespace MepAutoBim.Revit.UI
                         if (rep != null)
                         {
                             TaskDialog.Show("MEP AUTO BIM — Alarm & Emergency Lighting Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
-                            SetStatus($"✅ الإنذار والطوارئ ({rep.RunTag}): {rep.SmokeDetectorsPlaced + rep.HeatOrMultiDetectorsPlaced} كاشف | {rep.EmergencyLightsPlaced} طوارئ | {rep.ExitSignsPlaced} EXIT.");
+                            SetStatus($"✅ Alarm & EL ({rep.RunTag}): {rep.SmokeDetectorsPlaced + rep.HeatOrMultiDetectorsPlaced} Detectors | {rep.EmergencyLightsPlaced} EM Lights | {rep.ExitSignsPlaced} EXIT.");
                         }
                     },
                     wrapInTransaction: false,
@@ -1046,14 +1046,14 @@ namespace MepAutoBim.Revit.UI
         private UIElement BuildLifeSafetyDesignContent()
         {
             var sp = new StackPanel { Margin = new Thickness(8) };
-            sp.Children.Add(MakeTitle("مخطط السلامة المعمارية الشامل (SBC 201 / NFPA 101 — شيت مستقل)"));
+            sp.Children.Add(MakeTitle("Life Safety & Egress Plan (SBC 201 / NFPA 101)"));
 
-            var chkSpk = MakeCheck("المبنى محمي بالرشاشات (Sprinklered: TD≤91m, CP≤30m, DE≤15m)", true);
-            var chkPerson = MakeCheck("وضع فاميلي الشخص الواقف القياسية في أبعد غرفة + PathOfTravel", true);
-            var chkZones = MakeCheck("توليد مناطق الخروج (Exit Zones) وواجهات الهروب (Escape Facades)", true);
-            var chkWalls = MakeCheck("تلوين جدران الحريق (2-HR أحمر / 1-HR برتقالي) + Occupant Load", true);
-            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) لكل دور (الدبلكيت والـ 3D لكل دور يعملان دائماً)", true);
-            var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
+            var chkSpk = MakeCheck("Building is Sprinklered (TD ≤ 91m, CP ≤ 30m, DE ≤ 15m)", true);
+            var chkPerson = MakeCheck("Place Standing Person at Most Remote Point + PathOfTravel", true);
+            var chkZones = MakeCheck("Generate Exit Zones & Exterior Escape Facades", true);
+            var chkWalls = MakeCheck("Highlight Fire-Rated Walls (2-HR Red / 1-HR Orange) + Occupant Load", true);
+            var chkSheet = MakeCheck("Export Dedicated Print Sheet per Floor (2D + 3D always created)", true);
+            var chkReplace = MakeCheck("Delete previous run before regenerating", false);
             sp.Children.Add(chkSpk);
             sp.Children.Add(chkPerson);
             sp.Children.Add(chkZones);
@@ -1065,7 +1065,7 @@ namespace MepAutoBim.Revit.UI
             {
                 if (!RevitLicenseGuard.EnsureAuthorized()) return;
                 var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-                if (checkedFloors.Count == 0) { SetStatus("⚠️ علّم دوراً واحداً على الأقل من تابة Arch أولاً."); return; }
+                if (checkedFloors.Count == 0) { SetStatus("⚠️ Please check at least one floor in the Arch tab first."); return; }
 
                 var opts = new LifeSafetyOptions
                 {
@@ -1077,7 +1077,7 @@ namespace MepAutoBim.Revit.UI
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
 
-                SetStatus("جاري بناء مخطط السلامة المعمارية في شيت مستقل...");
+                SetStatus("Generating Life Safety Egress Plan & Compliance Summary...");
                 RevitExternalEventDispatcher.Enqueue(
                     "Generate Full Life Safety Plan + Sheet",
                     (app, doc) =>
@@ -1108,7 +1108,7 @@ namespace MepAutoBim.Revit.UI
                         if (rep != null)
                         {
                             TaskDialog.Show("MEP AUTO BIM — Life Safety Plan Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
-                            SetStatus($"✅ السلامة المعمارية ({rep.RunTag}): {rep.StandingPersonsPlaced} شخص | {rep.PathsOfTravelCreated} PathOfTravel.");
+                            SetStatus($"✅ Life Safety ({rep.RunTag}): {rep.StandingPersonsPlaced} Remote Point(s) | {rep.PathsOfTravelCreated} PathOfTravel.");
                         }
                     },
                     wrapInTransaction: false,
@@ -1122,11 +1122,11 @@ namespace MepAutoBim.Revit.UI
         private UIElement BuildAboutTab()
         {
             var sp = new StackPanel { Margin = new Thickness(10) };
-            sp.Children.Add(MakeTitle("الإعدادات والترخيص وبيانات المطور"));
+            sp.Children.Add(MakeTitle("Settings, Licensing & Developer Information"));
 
             sp.Children.Add(MakeBtn("⚙️ Family & Routing Preferences Setup", WpfColor.FromRgb(42, 120, 195), OpenMapperViaEvent));
-            sp.Children.Add(MakeBtn("🔑 Activation & License (التفعيل والترخيص)", WpfColor.FromRgb(185, 115, 32), () => RevitLicenseGuard.EnsureAuthorized(forceOpenDialog: true)));
-            sp.Children.Add(MakeBtn("☁️ Silent Auto-Update Status (حالة التحديث الصامت)", WpfColor.FromRgb(45, 118, 155), () => new RevitSilentUpdateStatusDialog().ShowDialog()));
+            sp.Children.Add(MakeBtn("🔑 Activation & License", WpfColor.FromRgb(185, 115, 32), () => RevitLicenseGuard.EnsureAuthorized(forceOpenDialog: true)));
+            sp.Children.Add(MakeBtn("☁️ Silent Auto-Update Status", WpfColor.FromRgb(45, 118, 155), () => new RevitSilentUpdateStatusDialog().ShowDialog()));
             sp.Children.Add(MakeBtn("🔄 Refresh Floor Plans from Revit", WpfColor.FromRgb(35, 145, 120), () =>
                 RevitExternalEventDispatcher.Enqueue("Refresh Floor Plans", (app, doc) => SyncFloorPlansFromDocument(doc))));
 
@@ -1154,7 +1154,7 @@ namespace MepAutoBim.Revit.UI
                 {
                     var dlg = new FamilyMapperDialog(doc);
                     if (dlg.ShowDialog() == true)
-                        SetStatus("✅ تم حفظ ربط الفاميليز القياسية و Routing Preferences.");
+                        SetStatus("✅ Saved Family Mapping & Routing Preferences.");
                 },
                 wrapInTransaction: false,
                 onDone: null,

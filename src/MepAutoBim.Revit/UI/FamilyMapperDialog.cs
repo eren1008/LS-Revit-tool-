@@ -52,7 +52,7 @@ namespace MepAutoBim.Revit.UI
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var btnLoadBuiltIn = new Button
             {
-                Content = "📦 Load Standard Families (توليد وتحميل المكتبة)",
+                Content = "📦 Load Built-in Standard Families",
                 Width = 280, Height = 36, Margin = new Thickness(0, 0, 10, 0),
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(36, 118, 195)),
                 Foreground = WpfBrushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0)
@@ -61,7 +61,7 @@ namespace MepAutoBim.Revit.UI
 
             var btnSave = new Button
             {
-                Content = "Save Family Mapping (حفظ الإعدادات)",
+                Content = "Save Family Mapping",
                 Width = 235, Height = 36, Margin = new Thickness(0, 0, 10, 0),
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(35, 155, 100)),
                 Foreground = WpfBrushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0), IsDefault = true
@@ -88,7 +88,7 @@ namespace MepAutoBim.Revit.UI
 
             root.Children.Add(new TextBlock
             {
-                Text = "Family & Routing Preferences Mapper (فاميليز الريفت الأصلية وكيعانها)",
+                Text = "Family & Routing Preferences Mapper",
                 FontSize = 15.5, FontWeight = FontWeights.Bold,
                 Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(105, 210, 255)),
                 Margin = new Thickness(0, 0, 0, 8)
@@ -109,10 +109,10 @@ namespace MepAutoBim.Revit.UI
             _lblDuctRoutingStatus = MakeStatusText();
             _cmbDuctType.SelectionChanged += (s, e) => RefreshRoutingStatus();
 
-            AddRow(gRoute, r++, "Fire Pipe Type (نوع مواسير الحريق):", _cmbFirePipeType);
+            AddRow(gRoute, r++, "Fire Pipe Type:", _cmbFirePipeType);
             AddRow(gRoute, r++, "Fire Piping System:", _cmbFireSysType);
             AddRow(gRoute, r++, "Pipe Routing Preflight:", _lblPipeRoutingStatus);
-            AddRow(gRoute, r++, "HVAC/Smoke Duct Type (نوع الصاج):", _cmbDuctType);
+            AddRow(gRoute, r++, "HVAC / Smoke Duct Type:", _cmbDuctType);
             AddRow(gRoute, r++, "Supply/Fresh System Type:", _cmbHvacSysType);
             AddRow(gRoute, r++, "Return Air System Type:", _cmbHvacRetSysType);
             AddRow(gRoute, r++, "Smoke Extract System Type:", _cmbSmokeSysType);
@@ -133,14 +133,14 @@ namespace MepAutoBim.Revit.UI
             _cmbTdv = MakeFamilyCombo(pipeAccList, _profile.TestDrainValveFamily, "tdv", "test", "drain");
             _cmbPrv = MakeFamilyCombo(pipeAccList, _profile.PressureReducingValveFamily, "prv", "reducing", "pressure");
             _cmbBreeching = MakeFamilyCombo(fireEqList, _profile.BreechingInletFamily, "breech", "siamese", "fdc", "fire dept");
-            AddRow(gFire, r++, "Pendent Sprinkler (رشاش معلق):", _cmbSpkPend);
-            AddRow(gFire, r++, "Upright Sprinkler (رشاش علوي):", _cmbSpkUp);
-            AddRow(gFire, r++, "Fire Hose Cabinet (صندوق حريق FHC):", _cmbFhc);
+            AddRow(gFire, r++, "Pendent Sprinkler:", _cmbSpkPend);
+            AddRow(gFire, r++, "Upright Sprinkler:", _cmbSpkUp);
+            AddRow(gFire, r++, "Fire Hose Cabinet (FHC):", _cmbFhc);
             AddRow(gFire, r++, "Zone Control Valve (ZCV):", _cmbZcv);
             AddRow(gFire, r++, "Test & Drain Valve (TDV):", _cmbTdv);
             AddRow(gFire, r++, "Pressure Reducing Valve (PRV):", _cmbPrv);
-            AddRow(gFire, r++, "Breeching Inlet / Siamese (وصلة الدفاع المدني):", _cmbBreeching);
-            root.Children.Add(WrapCard("2. Fire Fighting 3D Families (الشبكة الكاملة + الصناديق والملحقات)", gFire));
+            AddRow(gFire, r++, "Breeching Inlet / Siamese:", _cmbBreeching);
+            root.Children.Add(WrapCard("2. Fire Fighting 3D Families", gFire));
 
             // 3. HVAC & Smoke Extract
             var termList = RevitFamilyCatalogHelper.GetFamilySymbolNames(doc, BuiltInCategory.OST_DuctTerminal);
@@ -157,15 +157,15 @@ namespace MepAutoBim.Revit.UI
             _cmbVcd = MakeFamilyCombo(ductAccList, _profile.VolumeDamperVcdFamily, "vcd", "volume", "balancing", "damper");
             _cmbFsd = MakeFamilyCombo(ductAccList, _profile.FireSmokeDamperFsdFamily, "fsd", "fire", "smoke");
             _cmbSefFan = MakeFamilyCombo(fanList, _profile.SmokeFanSefFamily, "sef", "smoke fan", "exhaust fan", "extract fan");
-            AddRow(gHvac, r++, "Supply Diffuser 60×60 (ديفيوزر مربع):", _cmbDiffuser);
-            AddRow(gHvac, r++, "Linear Slot + Plenum (سلوت ديفيوزر + بلينام):", _cmbLinearSlot);
-            AddRow(gHvac, r++, "Ceiling Return Grille (جريلة سيلينج ريتيرن):", _cmbRetGrille);
-            AddRow(gHvac, r++, "Low-Level Return Grille (جريلة لو ريتيرن):", _cmbLowRetGrille);
-            AddRow(gHvac, r++, "Ducted Split Unit (ماكينة اسبليت دكتد):", _cmbDuctedSplit);
-            AddRow(gHvac, r++, "Smoke / Exhaust Grille (جريلة سحب الدخان):", _cmbSmokeGrille);
+            AddRow(gHvac, r++, "Supply Diffuser (600x600):", _cmbDiffuser);
+            AddRow(gHvac, r++, "Linear Slot Diffuser + Plenum:", _cmbLinearSlot);
+            AddRow(gHvac, r++, "Ceiling Return Grille:", _cmbRetGrille);
+            AddRow(gHvac, r++, "Low-Level Return Grille:", _cmbLowRetGrille);
+            AddRow(gHvac, r++, "Ducted Split Unit (FCU):", _cmbDuctedSplit);
+            AddRow(gHvac, r++, "Smoke / Exhaust Grille:", _cmbSmokeGrille);
             AddRow(gHvac, r++, "Volume Control Damper (VCD):", _cmbVcd);
-            AddRow(gHvac, r++, "Fire/Smoke Damper (FSD للجدران):", _cmbFsd);
-            AddRow(gHvac, r++, "Smoke Extract Fan (مروحة SEF):", _cmbSefFan);
+            AddRow(gHvac, r++, "Fire / Smoke Damper (FSD):", _cmbFsd);
+            AddRow(gHvac, r++, "Smoke Extract Fan (SEF):", _cmbSefFan);
             root.Children.Add(WrapCard("3. HVAC & Smoke Extract 3D Families", gHvac));
 
             // 4. Fire Alarm, CO, Emergency Lighting, Exit Signs & Escape Directions
@@ -183,12 +183,12 @@ namespace MepAutoBim.Revit.UI
             _cmbEscapeArrow = MakeFamilyCombo(lightList, _profile.EscapeDirectionSignFamily, "escape", "direction", "arrow");
             AddRow(gFa, r++, "Smoke Detector (SD):", _cmbSmokeDet);
             AddRow(gFa, r++, "Heat Detector (HD):", _cmbHeatDet);
-            AddRow(gFa, r++, "CO Gas Sensor (حساس CO):", _cmbCoSensor);
+            AddRow(gFa, r++, "CO Gas Sensor:", _cmbCoSensor);
             AddRow(gFa, r++, "Manual Call Point (MCP):", _cmbMcp);
-            AddRow(gFa, r++, "Horn / Strobe Siren (سرينة):", _cmbSiren);
-            AddRow(gFa, r++, "Emergency Lighting (إنارة الطوارئ):", _cmbEmLight);
-            AddRow(gFa, r++, "EXIT Sign (لافتة مخرج الطوارئ):", _cmbExitSign);
-            AddRow(gFa, r++, "Escape Direction Sign (اتجاه الهروب):", _cmbEscapeArrow);
+            AddRow(gFa, r++, "Horn / Strobe Siren:", _cmbSiren);
+            AddRow(gFa, r++, "Emergency Lighting:", _cmbEmLight);
+            AddRow(gFa, r++, "Illuminated EXIT Sign:", _cmbExitSign);
+            AddRow(gFa, r++, "Escape Direction Sign:", _cmbEscapeArrow);
             root.Children.Add(WrapCard("4. Fire Alarm, CO, Emergency Lighting & EXIT Signs", gFa));
 
             // 5. Life Safety (Standing Person + Exit Zones / Escape Facades)
@@ -198,9 +198,9 @@ namespace MepAutoBim.Revit.UI
             r = 0;
             _cmbPerson = MakeFamilyCombo(personList, _profile.StandingPersonFamily, "person", "man", "rpc", "human", "entourage");
             _cmbExitRegion = MakeCombo(regionList, _profile.ExitZoneFilledRegionType, "solid", "green", "exit", "diag");
-            AddRow(gLs, r++, "Standing Person (شخص مخطط السلامة):", _cmbPerson);
-            AddRow(gLs, r++, "Exit Zones / Facades Hatch (تهشير مناطق الخروج):", _cmbExitRegion);
-            root.Children.Add(WrapCard("5. Life Safety (الشخص الواقف + مناطق الخروج وواجهات الهروب)", gLs));
+            AddRow(gLs, r++, "Standing Person (Remote Point):", _cmbPerson);
+            AddRow(gLs, r++, "Exit Zones / Facades Hatch:", _cmbExitRegion);
+            root.Children.Add(WrapCard("5. Life Safety Families & Regions", gLs));
 
             scroll.Content = root;
             dock.Children.Add(scroll);
@@ -312,7 +312,7 @@ namespace MepAutoBim.Revit.UI
             }
             if (all.Count == 0)
             {
-                cb.Items.Add("(غير متوفر في المشروع)");
+                cb.Items.Add("(Not available in project)");
                 cb.SelectedIndex = 0;
                 return cb;
             }
@@ -335,8 +335,8 @@ namespace MepAutoBim.Revit.UI
                 }
 
                 string msg = loaded > 0
-                    ? $"✅ تم توليد وتحميل {loaded} فاميلي قياسية (.rfa) داخل مشروعك بنجاح! (الكاش: {built})"
-                    : "ℹ️ لا توجد قوالب .rft مثبّتة على هذا الجهاز — سيستخدم البرنامج تلقائياً المجسمات القياسية 3D + الرموز الهندسية 2D المدمجة (Built-in Standard) بدون الحاجة لأي فاميلي خارجية.";
+                    ? $"✅ Built and loaded {loaded} standard (.rfa) families into your project! (Cached: {built})"
+                    : "ℹ️ No .rft family templates found on this PC — built-in 3D geometry & 2D symbols will be used automatically.";
                 MessageBox.Show(msg, "MEP AUTO BIM — Standard Families", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)

@@ -57,16 +57,16 @@ namespace MepAutoBim.Revit.Engines
         public string ToSummaryString()
         {
             string msg =
-                $"رقم التشغيل (Run): {RunTag}  |  الأدوار المنفَّذة: {LevelsProcessed}\n" +
-                $"• الخطوط الفرعية (Sub-Mains): {SubMainsCreated}  |  الرشاشات: {SprinklersPlaced} (مربوطة فعلياً بـ TAB: {SprinklersConnected})\n" +
-                $"• صناديق الحريق في الطرقات (FHC — 30m): {FhcPlaced}  |  طفايات الحريق (22m): {ExtinguishersPlaced}\n" +
-                $"• المواسير (Pipe.Create): {PipesCreated}  |  غرف معفاة لأنظمة الغاز: {CleanAgentRoomsSkipped}\n" +
-                $"• القطع الأصلية: كيعان={ElbowsCreated} | مشتركات Tee={TeesCreated} | تقاطعات Cross={CrossesCreated} | مساليب={TransitionsCreated}\n" +
-                $"• الملحقات (ZCV / TDV / PRV / Breeching): {AccessoriesPlaced}";
+                $"Run: {RunTag}  |  Levels Processed: {LevelsProcessed}\n" +
+                $"• Sub-Mains: {SubMainsCreated}  |  Sprinklers: {SprinklersPlaced} (TAB Connected: {SprinklersConnected})\n" +
+                $"• Corridor FHC (30m): {FhcPlaced}  |  Fire Extinguishers (22m): {ExtinguishersPlaced}\n" +
+                $"• Pipes Created: {PipesCreated}  |  Clean-Agent Rooms Excluded: {CleanAgentRoomsSkipped}\n" +
+                $"• Fittings: Elbows={ElbowsCreated} | Tees={TeesCreated} | Crosses={CrossesCreated} | Reducers={TransitionsCreated}\n" +
+                $"• Accessories (TDV / PRV): {AccessoriesPlaced}";
             if (CreatedSheets.Count > 0)
-                msg += "\n• الشيتات المستقلة المنشأة:\n  - " + string.Join("\n  - ", CreatedSheets);
+                msg += "\n• Dedicated Sheets:\n  - " + string.Join("\n  - ", CreatedSheets);
             if (Notes.Count > 0)
-                msg += "\n\nملاحظات:\n- " + string.Join("\n- ", Notes.Take(6));
+                msg += "\n\nNotes:\n- " + string.Join("\n- ", Notes.Take(6));
             return msg;
         }
     }
@@ -104,7 +104,7 @@ namespace MepAutoBim.Revit.Engines
 
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
             {
-                report.Notes.Add("لا توجد أدوار معلّمة في تابة Arch.");
+                report.Notes.Add("No floors selected in the Arch tab.");
                 return report;
             }
 
@@ -117,7 +117,7 @@ namespace MepAutoBim.Revit.Engines
 
             if (basePipeType == null || sysType == null)
             {
-                report.Notes.Add("لم يتم العثور على PipeType أو PipingSystemType مناسب في المشروع.");
+                report.Notes.Add("No suitable PipeType or PipingSystemType found in project.");
                 return report;
             }
 
@@ -126,7 +126,7 @@ namespace MepAutoBim.Revit.Engines
 
             var rtCheck = RevitFamilyCatalogHelper.CheckPipeRoutingPreferences(doc, pipeType.Name);
             if (!rtCheck.IsComplete)
-                report.Notes.Add($"تنبيه Routing Preferences ({pipeType.Name}): {rtCheck.SummaryText}");
+                report.Notes.Add($"Routing Preferences Notice ({pipeType.Name}): {rtCheck.SummaryText}");
 
             string runTag = report.RunTag;
             var orderedFloors = selectedFloors.OrderBy(f0 => f0.ElevationM).ToList();

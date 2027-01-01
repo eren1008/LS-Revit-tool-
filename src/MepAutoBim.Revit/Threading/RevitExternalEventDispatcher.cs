@@ -40,7 +40,7 @@ namespace MepAutoBim.Revit.Threading
         {
             if (Instance == null || Instance._extEvent == null)
             {
-                onError?.Invoke(new InvalidOperationException("ExternalEventDispatcher غير مهيّأ بعد."));
+                onError?.Invoke(new InvalidOperationException("ExternalEventDispatcher is not initialized yet."));
                 return;
             }
 
@@ -66,7 +66,7 @@ namespace MepAutoBim.Revit.Threading
                     Document doc = uidoc?.Document;
                     if (doc == null)
                     {
-                        task.OnDone?.Invoke("⚠️ افتح مشروع Revit أولاً.");
+                        task.OnDone?.Invoke("⚠️ Please open a Revit project first.");
                         continue;
                     }
 
@@ -74,7 +74,7 @@ namespace MepAutoBim.Revit.Threading
                     {
                         if (doc.IsReadOnly)
                         {
-                            task.OnDone?.Invoke("⚠️ المشروع للقراءة فقط.");
+                            task.OnDone?.Invoke("⚠️ The active Revit document is read-only.");
                             continue;
                         }
                         using (var tx = new Transaction(doc, $"MEP AUTO BIM — {task.Title}"))

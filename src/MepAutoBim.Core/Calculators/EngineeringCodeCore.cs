@@ -610,9 +610,9 @@ namespace MepAutoBim.Core.Calculators
                 res.BranchPipeDnMm = 25.0;
                 res.ReleasingPanelSpec = "CO2 Gas Releasing Panel (Cross-Zone) + 30s Pre-Discharge Delay + Lock-Off Valve (Outside Door)";
                 res.InstallationNotesAr =
-                    $"تركيب الأسطوانات خارج باب الغرفة (Out of the Door) على Manifold مع Check Valve ومفتاح قفل أمان (Odorizer + Lock-Off)، " +
-                    $"ومواسير فولاذ غير ملحوم Schedule 80 (ASTM A106 Gr.B) مع نوزلات CO2 360° بتباعد أقصى {res.NozzleMaxSpacingM:0.1} م ({res.NozzleMaxSpacingM * res.NozzleMaxSpacingM * 10.764:0} ft²/نوزل وفق NFPA 12)، " +
-                    $"وكواشف Cross-Zone متبادلة ومفصولة (دخان بتباعد 9 م + حرارة بتباعد 7 م وفق NFPA 72) + لوحة الإطفاء ومفتاح الإطلاق اليدوي والإلغاء والسرينة خارج الباب.";
+                    $"Install cylinder bank outside the room door on a common manifold with check valves, odorizer, and lock-off valve. " +
+                    $"Use seamless Schedule 80 steel piping (ASTM A106 Gr.B) with 360° CO2 ceiling nozzles spaced at max {res.NozzleMaxSpacingM:0.1} m ({res.NozzleMaxSpacingM * res.NozzleMaxSpacingM * 10.764:0} ft²/nozzle per NFPA 12). " +
+                    $"Provide staggered Cross-Zone detection (Smoke @ 9.0 m + Heat @ 7.0 m per NFPA 72) with Gas Releasing Panel, Manual Release/Abort switches, and Warning Horn/Strobe outside the door.";
             }
             else if (agent == SuppressionSystemKind.FM200)
             {
@@ -638,8 +638,9 @@ namespace MepAutoBim.Core.Calculators
                 res.BranchPipeDnMm = res.NozzleCount > 1 ? 32.0 : 25.0;
                 res.ReleasingPanelSpec = "FM-200 Addressable Releasing Panel (Cross-Zone) + 30s Countdown + Solenoid Actuator (Outside Door)";
                 res.InstallationNotesAr =
-                    $"تركيب الأسطوانات ولوحة الإطفاء ومفتاح الإطلاق اليدوي/الإلغاء خارج باب الغرفة، ومواسير Schedule 40/80 غير ملحومة بتركيبات 3000# مع نوزلات FM-200 360° بتباعد أقصى {res.NozzleMaxSpacingM:0.1} م (30×30 ft وفق NFPA 2001)، " +
-                    $"وكواشف Cross-Zone متبادلة (دخان 9 م + حرارة 7 م وفق NFPA 72) مع اختبار إحكام الغرفة (Door Fan Test) و Pressure Relief Damper.";
+                    $"Install FM-200 cylinder bank, Releasing Control Panel, and Manual Release/Abort switches outside the room door. " +
+                    $"Use seamless Schedule 40/80 piping with 3000# fittings and 360° FM-200 nozzles spaced at max {res.NozzleMaxSpacingM:0.1} m (30x30 ft per NFPA 2001). " +
+                    $"Provide staggered Cross-Zone detection (Smoke @ 9.0 m + Heat @ 7.0 m per NFPA 72), Door Fan Room Integrity Test, HVAC FSD shutdown interlock, and Pressure Relief Damper.";
             }
             else // Novec 1230 (FK-5-1-12)
             {
@@ -664,8 +665,9 @@ namespace MepAutoBim.Core.Calculators
                 res.BranchPipeDnMm = res.NozzleCount > 1 ? 32.0 : 25.0;
                 res.ReleasingPanelSpec = "Novec 1230 Releasing Control Panel (Cross-Zone) + 30s Delay + Solenoid Actuator (Outside Door)";
                 res.InstallationNotesAr =
-                    $"تركيب أسطوانات Novec 1230 ولوحة الإطفاء خارج باب الغرفة، ومواسير فولاذ غير ملحوم Schedule 40/80 مع نوزلات 360° بتباعد أقصى {res.NozzleMaxSpacingM:0.1} م وتفريغ خلال 10 ثوانٍ، " +
-                    $"وكواشف Cross-Zone مفصولة (دخان 9 م + حرارة 7 م وفق NFPA 72) مع إغلاق دامبرات التكييف FSD و Pressure Relief Vent.";
+                    $"Install Novec 1230 cylinders and Releasing Control Panel outside the room door. " +
+                    $"Use seamless Schedule 40/80 steel piping with 360° discharge nozzles spaced at max {res.NozzleMaxSpacingM:0.1} m for full discharge within 10 seconds (NFPA 2001). " +
+                    $"Provide staggered Cross-Zone detection (Smoke @ 9.0 m + Heat @ 7.0 m per NFPA 72), HVAC FSD shutdown interlock, Door Fan Test, and Pressure Relief Vent.";
             }
 
             res.ReserveCylinderCount = includeReserveBank ? res.MainCylinderCount : 0;
