@@ -821,45 +821,6 @@ namespace MepAutoBim.Revit.UI
             sp.Children.Add(MakeTitle("الإعدادات والترخيص وبيانات المطور"));
 
             sp.Children.Add(MakeBtn("⚙️ Family & Routing Preferences Setup", WpfColor.FromRgb(42, 120, 195), OpenMapperViaEvent));
-            sp.Children.Add(MakeBtn("🎨 Fix MEP Views & Templates (إظهار المواسير والصاج وعزل المعماري)", WpfColor.FromRgb(30, 145, 110), () =>
-                RevitExternalEventDispatcher.Enqueue(
-                    "Repair MEP Views & Apply Templates",
-                    (app, doc) =>
-                    {
-                        string msg = AutoSheetAndViewManager.RepairAllExistingMepViewsAndCleanBasePlans(doc);
-                        TaskDialog.Show("MEP AUTO BIM — View Templates & Range Applied", msg);
-                        SetStatus("✅ تم تطبيق View Templates وإصلاح View Range وعزل المساقط المعمارية.");
-                    },
-                    wrapInTransaction: true,
-                    onDone: null,
-                    onError: ex => SetStatus("❌ " + ex.Message))));
-            sp.Children.Add(MakeBtn("🧊 Generate Per-Floor 3D Views (3D-FF / HV / SM / FA لكل دور)", WpfColor.FromRgb(25, 118, 165), () =>
-            {
-                var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
-                RevitExternalEventDispatcher.Enqueue(
-                    "Generate Isolated 3D Views per System",
-                    (app, doc) =>
-                    {
-                        var scan = checkedFloors.Count > 0 ? RevitArchScanner.ScanSelectedLevels(doc, checkedFloors) : null;
-                        View3D firstV3 = null;
-                        string msg = "";
-                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Generate Isolated 3D Views"))
-                        {
-                            tx.Start();
-                            msg = AutoSheetAndViewManager.CreateOrUpdateAllMasterIsolated3DViews(doc, checkedFloors, scan, out firstV3);
-                            tx.Commit();
-                        }
-                        if (firstV3 != null && app.ActiveUIDocument != null)
-                        {
-                            try { app.ActiveUIDocument.RequestViewChange(firstV3); } catch { }
-                        }
-                        TaskDialog.Show("MEP AUTO BIM — Isolated 3D Views Ready", msg);
-                        SetStatus("✅ تم إنشاء/تحديث مساقط 3D المستقلة: 3D-FF | 3D-HV | 3D-SM | 3D-FA | 3D-LS.");
-                    },
-                    wrapInTransaction: false,
-                    onDone: null,
-                    onError: ex => SetStatus("❌ " + ex.Message));
-            }));
             sp.Children.Add(MakeBtn("🔑 Activation & License (التفعيل والترخيص)", WpfColor.FromRgb(185, 115, 32), () => RevitLicenseGuard.EnsureAuthorized(forceOpenDialog: true)));
             sp.Children.Add(MakeBtn("☁️ Silent Auto-Update Status (حالة التحديث الصامت)", WpfColor.FromRgb(45, 118, 155), () => new RevitSilentUpdateStatusDialog().ShowDialog()));
             sp.Children.Add(MakeBtn("🔄 Refresh Floor Plans from Revit", WpfColor.FromRgb(35, 145, 120), () =>
@@ -875,7 +836,7 @@ namespace MepAutoBim.Revit.UI
             var cStack = new StackPanel();
             cStack.Children.Add(new TextBlock { Text = LicenseConfig.PreparedByCredit, FontSize = 14, FontWeight = FontWeights.Bold, Foreground = WpfBrushes.White });
             cStack.Children.Add(new TextBlock { Text = LicenseConfig.DeveloperTitle, FontSize = 11.4, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(120, 200, 255)), Margin = new Thickness(0, 3, 0, 4) });
-            cStack.Children.Add(new TextBlock { Text = $"Phone / WhatsApp: {LicenseConfig.OwnerPhoneDisplay}\nEmail: {LicenseConfig.OwnerEmail}\nVersion: v{LicenseConfig.CurrentVersion}", FontSize = 11.2, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(210, 220, 232)) });
+            cStack.Children.Add(new TextBlock { Text = $"Email: {LicenseConfig.OwnerEmail}\nVersion: v{LicenseConfig.CurrentVersion}", FontSize = 11.2, Foreground = new WpfSolidColorBrush(WpfColor.FromRgb(210, 220, 232)) });
             card.Child = cStack;
             sp.Children.Add(card);
             return WrapScroll(sp);

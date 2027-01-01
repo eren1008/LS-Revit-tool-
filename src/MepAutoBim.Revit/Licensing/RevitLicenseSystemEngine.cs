@@ -692,7 +692,7 @@ namespace MepAutoBim.Revit.Licensing
                         return new RevitKeyRequestOutcome
                         {
                             Sent = false,
-                            Message = $"تعذر الاتصال بالسيرفر (HTTP {(int)resp.StatusCode}) — تأكد من الإنترنت أو استخدم WhatsApp أدناه."
+                            Message = $"تعذر الاتصال بالسيرفر (HTTP {(int)resp.StatusCode}) — تأكد من الإنترنت أو استخدم زر Email أدناه."
                         };
                     }
                 }
@@ -702,7 +702,7 @@ namespace MepAutoBim.Revit.Licensing
                 return new RevitKeyRequestOutcome
                 {
                     Sent = false,
-                    Message = $"خطأ اتصال ({ex.Message}) — تأكد من الإنترنت أو استخدم WhatsApp أدناه."
+                    Message = $"خطأ اتصال ({ex.Message}) — تأكد من الإنترنت أو استخدم زر Email أدناه."
                 };
             }
         }
@@ -901,30 +901,21 @@ namespace MepAutoBim.Revit.Licensing
                 Content = _trialConsumed
                     ? "📧 طلب كود اشتراك PRO (إرسال للمالك)"
                     : "🚀 تفعيل تجربة 7 أيام مجاناً الآن (فوري وتلقائي)",
-                Width = 295, Height = 34, Margin = new Thickness(0, 0, 8, 0),
+                Width = 355, Height = 34, Margin = new Thickness(0, 0, 8, 0),
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(32, 145, 115)),
                 Foreground = WpfBrushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0)
             };
             _btnSendReq.Click += OnSendRequestClick;
 
-            var btnWa = new Button
-            {
-                Content = "WhatsApp", Width = 90, Height = 34, Margin = new Thickness(0, 0, 8, 0),
-                Background = new WpfSolidColorBrush(WpfColor.FromRgb(37, 155, 85)),
-                Foreground = WpfBrushes.White, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0)
-            };
-            btnWa.Click += (s, e) => RevitOwnerNotificationService.OpenWhatsAppRequest(_txtEmail.Text.Trim(), _machineId, _trialConsumed);
-
             var btnMail = new Button
             {
-                Content = "Email", Width = 75, Height = 34,
+                Content = "Email", Width = 115, Height = 34,
                 Background = new WpfSolidColorBrush(WpfColor.FromRgb(70, 82, 100)),
                 Foreground = WpfBrushes.White, BorderThickness = new Thickness(0)
             };
             btnMail.Click += (s, e) => RevitOwnerNotificationService.OpenMailtoRequest(_txtEmail.Text.Trim(), _machineId, _trialConsumed);
 
             reqRow.Children.Add(_btnSendReq);
-            reqRow.Children.Add(btnWa);
             reqRow.Children.Add(btnMail);
             root.Children.Add(reqRow);
 

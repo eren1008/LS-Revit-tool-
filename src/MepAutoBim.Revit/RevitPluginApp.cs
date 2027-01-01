@@ -183,7 +183,7 @@ namespace MepAutoBim.Revit
         {
             TaskDialog.Show(
                 "About — MEP AUTO BIM",
-                $"{LicenseConfig.PreparedByCredit}\n{LicenseConfig.DeveloperTitle}\n\nPhone / WhatsApp: {LicenseConfig.OwnerPhoneDisplay}\nEmail: {LicenseConfig.OwnerEmail}\nVersion: v{LicenseConfig.CurrentVersion}");
+                $"{LicenseConfig.PreparedByCredit}\n{LicenseConfig.DeveloperTitle}\n\nEmail: {LicenseConfig.OwnerEmail}\nVersion: v{LicenseConfig.CurrentVersion}");
             return Result.Succeeded;
         }
     }

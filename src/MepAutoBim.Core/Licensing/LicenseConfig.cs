@@ -3,7 +3,7 @@
     public static class LicenseConfig
     {
         public const string ProductName = "MEP AUTO BIM for Revit (2020-2027)";
-        public const string CurrentVersion = "2.2.0";
+        public const string CurrentVersion = "2.2.1";
         public const string KeyPrefixV2 = "MEPRVT2-";
 
         // يُملأ تلقائياً أثناء البناء على GitHub Actions من المستودع و GitHub Secrets
@@ -13,8 +13,8 @@
         public const string PreparedByCredit = "Prepared by eng.ahmed reda";
         public const string DeveloperTitle = "Senior Mechanical Engineer — MEP & Fire/Life Safety";
         public const string OwnerEmail = "ahmed6389034@gmail.com";
-        public const string OwnerWhatsAppDigits = "966567161956";
-        public const string OwnerPhoneDisplay = "+966567161956";
+        public const string OwnerWhatsAppDigits = "";
+        public const string OwnerPhoneDisplay = "";
         public const int DefaultTrialDays = 7;
 
         // المفتاح العام RSA-2048 فقط (آمن تماماً للرفع على GitHub)
