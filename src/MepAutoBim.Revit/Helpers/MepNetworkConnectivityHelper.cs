@@ -1186,6 +1186,9 @@ namespace MepAutoBim.Revit.Helpers
             if (doc == null || dt == null || dt.RoutingPreferenceManager == null) return false;
             if (dt.Shape != ConnectorProfileType.Rectangular) return false;
 
+            // Always ensure Rectangular Elbow - Radius is promoted to Rule #0 of Elbows (instead of sharp Mitered Elbow)!
+            EnsureRadiusElbowIfAvailable(doc, dt);
+
             try
             {
                 var rpm = dt.RoutingPreferenceManager;
@@ -1335,6 +1338,138 @@ namespace MepAutoBim.Revit.Helpers
                                     string fn = Path.GetFileNameWithoutExtension(p);
                                     return IsPureRectangularBeveledTakeoff(fn);
                                 })
+                                .ToList();
+                            if (hits.Count > 0) return hits[0];
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private static bool IsPureRectangularRadiusElbow(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            if (n.Contains("round") || n.Contains("oval") || n.Contains("miter") ||
+                n.Contains("pipe") || n.Contains("conduit") || n.Contains("tray") ||
+                n.Contains("tee") || n.Contains("takeoff") || n.Contains("tap") ||
+                n.Contains("cross") || n.Contains("transition") || n.Contains("wye"))
+                return false;
+
+            return n.Contains("elbow") && (n.Contains("radius") || n.Contains("rad") || n.Contains("curved") || n.Contains("sweep"));
+        }
+
+        /// <summary>
+        /// Searches loaded families and Autodesk Revit Libraries (2020-2027) for "Rectangular Elbow - Radius"
+        /// and promotes it to Rule #0 in RoutingPreferenceRuleGroupType.Elbows (PrimarySizeCriterion.All()),
+        /// replacing sharp Mitered Elbows with smooth curved Radius Elbows automatically!
+        /// </summary>
+        public static bool EnsureRadiusElbowIfAvailable(Document doc, DuctType dt)
+        {
+            if (doc == null || dt == null || dt.RoutingPreferenceManager == null) return false;
+            if (dt.Shape != ConnectorProfileType.Rectangular) return false;
+
+            try
+            {
+                var rpm = dt.RoutingPreferenceManager;
+
+                // Fast check: if Rule #0 of Elbows is ALREADY a Rectangular Radius Elbow, nothing to do!
+                try
+                {
+                    if (rpm.GetNumberOfRules(RoutingPreferenceRuleGroupType.Elbows) > 0)
+                    {
+                        var r0 = rpm.GetRule(RoutingPreferenceRuleGroupType.Elbows, 0);
+                        if (r0 != null && r0.MEPPartId != null && r0.MEPPartId != ElementId.InvalidElementId)
+                        {
+                            if (doc.GetElement(r0.MEPPartId) is FamilySymbol fs0 && IsPureRectangularRadiusElbow(fs0.FamilyName))
+                                return true;
+                        }
+                    }
+                }
+                catch { }
+
+                // 1) Look for already-loaded Rectangular Radius Elbow in project
+                var allDuctFittings = new FilteredElementCollector(doc)
+                    .OfCategory(BuiltInCategory.OST_DuctFitting)
+                    .OfClass(typeof(FamilySymbol))
+                    .Cast<FamilySymbol>()
+                    .ToList();
+
+                FamilySymbol radiusElbow = allDuctFittings
+                    .Where(fs => IsPureRectangularRadiusElbow(fs.FamilyName))
+                    .OrderByDescending(fs => fs.FamilyName.IndexOf("rect", StringComparison.OrdinalIgnoreCase) >= 0)
+                    .ThenBy(fs => fs.FamilyName.IndexOf("1.5", StringComparison.OrdinalIgnoreCase) >= 0 ? 0 : 1)
+                    .FirstOrDefault();
+
+                // 2) If not loaded in project, auto-load from Autodesk Revit Libraries on disk (2020-2027)
+                if (radiusElbow == null)
+                {
+                    string diskRfa = FindOfficialRectRadiusElbowRfaOnDisk(doc);
+                    if (!string.IsNullOrEmpty(diskRfa))
+                    {
+                        try
+                        {
+                            if (doc.LoadFamily(diskRfa, out Family loadedFam) && loadedFam != null)
+                            {
+                                ElementId sid = loadedFam.GetFamilySymbolIds().FirstOrDefault();
+                                if (sid != null && doc.GetElement(sid) is FamilySymbol lfs && IsPureRectangularRadiusElbow(lfs.FamilyName))
+                                    radiusElbow = lfs;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+
+                if (radiusElbow == null) return false;
+                if (!radiusElbow.IsActive) radiusElbow.Activate();
+
+                PromoteRuleToTopWithoutDuplicate(rpm, RoutingPreferenceRuleGroupType.Elbows, radiusElbow.Id, "MEP AUTO BIM Rectangular Radius Elbow");
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string FindOfficialRectRadiusElbowRfaOnDisk(Document doc)
+        {
+            try
+            {
+                string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                var roots = new List<string>();
+                string curVer = doc?.Application?.VersionNumber ?? "";
+                if (!string.IsNullOrEmpty(curVer))
+                    roots.Add(Path.Combine(progData, "Autodesk", $"RVT {curVer}", "Libraries"));
+
+                string[] years = { "2027", "2026", "2025", "2024", "2023", "2022", "2021", "2020" };
+                foreach (string y in years)
+                    roots.Add(Path.Combine(progData, "Autodesk", $"RVT {y}", "Libraries"));
+
+                string[] globs =
+                {
+                    "*Rectangular*Elbow*Radius*.rfa",
+                    "*Elbow*Radius*Rect*.rfa",
+                    "*M_Rectangular Elbow - Radius*.rfa",
+                    "*Rectangular Elbow - Radius*.rfa"
+                };
+
+                foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!Directory.Exists(root)) continue;
+                    foreach (string g in globs)
+                    {
+                        try
+                        {
+                            var hits = Directory.GetFiles(root, g, SearchOption.AllDirectories)
+                                .Where(p =>
+                                {
+                                    string fn = Path.GetFileNameWithoutExtension(p);
+                                    return IsPureRectangularRadiusElbow(fn);
+                                })
+                                .OrderBy(p => p.IndexOf("1.5", StringComparison.OrdinalIgnoreCase) >= 0 ? 0 : 1)
                                 .ToList();
                             if (hits.Count > 0) return hits[0];
                         }

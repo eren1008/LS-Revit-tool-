@@ -1,5 +1,5 @@
 ﻿#define MyAppName "MEP AUTO BIM for Autodesk Revit (2020-2027)"
-#define MyAppVersion "3.6.1"
+#define MyAppVersion "3.6.2"
 #define MyAppPublisher "Eng. Ahmed Reda"
 #define MyManifestUrl ""
 
