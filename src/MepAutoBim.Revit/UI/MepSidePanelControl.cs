@@ -281,7 +281,7 @@ namespace MepAutoBim.Revit.UI
 
             var chkFhc = MakeCheck("توزيع صناديق الحريق FHC في الطرقات (30m + DN65)", true);
             var chkZcv = MakeCheck("وضع ZCV + TDV + PRV + Breeching Inlet", true);
-            var chkSheet = MakeCheck("إنشاء مسقط وشيت مستقل تلقائياً وفتحه (Dedicated Sheet)", true);
+            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) لكل دور (الدبلكيت والـ 3D لكل دور يعملان دائماً)", true);
             var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
             sp.Children.Add(chkFhc);
             sp.Children.Add(chkZcv);
@@ -333,8 +333,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Fire Fighting 3D + Dedicated Sheet"))
                         {
                             tx.Start();
-                            if (createSheet)
-                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireFighting, replaceOld);
+                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireFighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
 
                             rep = AutoFireFighting3DEngine.BuildCompleteNetworkFromRiser(doc, riserPt, checkedFloors, scan, opts, session);
 
@@ -349,7 +348,7 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — Fire Network 3D Complete", rep.ToSummaryString());
+                            TaskDialog.Show("MEP AUTO BIM — Fire Network 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ الحريق 3D ({rep.RunTag}): {rep.SubMainsCreated} Sub-Main | {rep.SprinklersPlaced} رشاش | {rep.FhcPlaced} FHC.");
                         }
                     },
@@ -386,7 +385,7 @@ namespace MepAutoBim.Revit.UI
 
             var chkVcd = MakeCheck("إضافة Volume Control Damper (VCD) مدمج مع الفاميلي على التفريعات", true);
             var chkFsd = MakeCheck("تركيب Fire/Smoke Damper (FSD) تلقائياً عند اختراق جدران الحريق", true);
-            var chkSheet = MakeCheck("إنشاء مسقط وشيت مستقل تلقائياً وفتحه (Dedicated Sheet)", true);
+            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) لكل دور (الدبلكيت والـ 3D لكل دور يعملان دائماً)", true);
             var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
             sp.Children.Add(chkVcd);
             sp.Children.Add(chkFsd);
@@ -424,6 +423,7 @@ namespace MepAutoBim.Revit.UI
                         BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
                             StandardMepFamilyKind.SupplyDiffuser, StandardMepFamilyKind.VolumeDamperVcd,
                             StandardMepFamilyKind.FireSmokeDamperFsd);
+                        if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
                         XYZ ahuPt = uidoc.Selection.PickPoint("اختر نقطة بداية الصاج الرئيسي (AHU / Shaft Location)");
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
@@ -434,8 +434,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — HVAC 3D + Dedicated Sheet"))
                         {
                             tx.Start();
-                            if (createSheet)
-                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.HvacSupply, replaceOld);
+                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.HvacSupply, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
 
                             rep = AutoHvacAndSmoke3DEngine.BuildHvac3DNetwork(doc, ahuPt, checkedFloors, editedRoomsSnapshot, scan, opts, session);
 
@@ -450,7 +449,7 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — HVAC 3D Complete", rep.ToSummaryString());
+                            TaskDialog.Show("MEP AUTO BIM — HVAC 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ التكييف 3D ({rep.RunTag}): {rep.SubMainsCreated} Sub-Main | {rep.TerminalsPlaced} مخرج ({rep.TotalCfm:0} CFM).");
                         }
                     },
@@ -488,6 +487,7 @@ namespace MepAutoBim.Revit.UI
                         BuiltInStandardFamilyEngine.PrebuildStandardRfaLibrary(app.Application,
                             StandardMepFamilyKind.SmokeGrille, StandardMepFamilyKind.SmokeFanSef,
                             StandardMepFamilyKind.VolumeDamperVcd, StandardMepFamilyKind.FireSmokeDamperFsd);
+                        if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
                         XYZ fanPt = uidoc.Selection.PickPoint("اختر مكان مروحة سحب الدخان (SEF Location)");
                         var scan = RevitArchScanner.ScanSelectedLevels(doc, checkedFloors);
@@ -498,8 +498,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Smoke Extract 3D + Dedicated Sheet"))
                         {
                             tx.Start();
-                            if (createSheet)
-                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.SmokeExtract, replaceOld);
+                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.SmokeExtract, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
 
                             rep = AutoHvacAndSmoke3DEngine.BuildSmokeExtract3DNetwork(doc, fanPt, checkedFloors, scan, opts, session);
 
@@ -514,7 +513,7 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — Smoke Extract 3D Complete", rep.ToSummaryString());
+                            TaskDialog.Show("MEP AUTO BIM — Smoke Extract 3D Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ سحب الدخان 3D ({rep.RunTag}): {rep.TerminalsPlaced} SMG | ESP={rep.EstimatedEspPa:0} Pa.");
                         }
                     },
@@ -535,7 +534,7 @@ namespace MepAutoBim.Revit.UI
             var chkMcp = MakeCheck("وضع MCP (1.40m) و Horn/Strobe (2.20m) بجوار أبواب المخارج", true);
             var chkEm = MakeCheck("توزيع إنارة الطوارئ (Emergency Lighting) في الطرقات والسلالم", true);
             var chkExit = MakeCheck("توزيع لافتات EXIT Sign فوق المخارج + أسهم اتجاهات الهروب", true);
-            var chkSheet = MakeCheck("إنشاء مسقط وشيت مستقل تلقائياً وفتحه (Dedicated Sheet)", true);
+            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) لكل دور (الدبلكيت والـ 3D لكل دور يعملان دائماً)", true);
             var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
             sp.Children.Add(chkDet);
             sp.Children.Add(chkMcp);
@@ -582,8 +581,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Fire Alarm & EL + Dedicated Sheet"))
                         {
                             tx.Start();
-                            if (createSheet)
-                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireAlarmAndLighting, replaceOld);
+                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.FireAlarmAndLighting, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
 
                             rep = AutoFireAlarmAndLighting3DEngine.BuildAlarmLightingAndExitSystem(doc, checkedFloors, scan, opts, session);
 
@@ -598,7 +596,7 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — Alarm & Emergency Lighting Complete", rep.ToSummaryString());
+                            TaskDialog.Show("MEP AUTO BIM — Alarm & Emergency Lighting Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ الإنذار والطوارئ ({rep.RunTag}): {rep.SmokeDetectorsPlaced + rep.HeatOrMultiDetectorsPlaced} كاشف | {rep.EmergencyLightsPlaced} طوارئ | {rep.ExitSignsPlaced} EXIT.");
                         }
                     },
@@ -618,7 +616,7 @@ namespace MepAutoBim.Revit.UI
             var chkPerson = MakeCheck("وضع فاميلي الشخص الواقف القياسية في أبعد غرفة + PathOfTravel", true);
             var chkZones = MakeCheck("توليد مناطق الخروج (Exit Zones) وواجهات الهروب (Escape Facades)", true);
             var chkWalls = MakeCheck("تلوين جدران الحريق (2-HR أحمر / 1-HR برتقالي) + Occupant Load", true);
-            var chkSheet = MakeCheck("إنشاء مسقط وشيت مستقل تلقائياً وفتحه (Dedicated Sheet)", true);
+            var chkSheet = MakeCheck("تصدير شيت طباعة مستقل (Sheet) لكل دور (الدبلكيت والـ 3D لكل دور يعملان دائماً)", true);
             var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
             sp.Children.Add(chkSpk);
             sp.Children.Add(chkPerson);
@@ -658,8 +656,7 @@ namespace MepAutoBim.Revit.UI
                         using (var tx = new Transaction(doc, "MEP AUTO BIM — Life Safety Plan + Dedicated Sheet"))
                         {
                             tx.Start();
-                            if (createSheet)
-                                session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.LifeSafety, replaceOld);
+                            session = AutoSheetAndViewManager.PrepareDedicatedViewsAndSheets(doc, checkedFloors, MepSystemSheetKind.LifeSafety, new DedicatedOutputOptions { CreateDedicatedFloorPlanAndTemplate = true, CreatePerFloor3DViews = true, CreatePrintSheet = createSheet, IsolateFromBaseArchPlan = true, OpenEditablePlanFirst = true, DeletePreviousRunsOfSameSystem = replaceOld }, scan);
 
                             rep = AutoLifeSafetyEngine.GenerateFullLifeSafetyPlan(doc, checkedFloors, scan, opts, session);
 
@@ -674,7 +671,7 @@ namespace MepAutoBim.Revit.UI
 
                         if (rep != null)
                         {
-                            TaskDialog.Show("MEP AUTO BIM — Life Safety Plan Complete", rep.ToSummaryString());
+                            TaskDialog.Show("MEP AUTO BIM — Life Safety Plan Complete", rep.ToSummaryString() + (session != null ? session.BuildOutputsSummaryBlock() : ""));
                             SetStatus($"✅ السلامة المعمارية ({rep.RunTag}): {rep.StandingPersonsPlaced} شخص | {rep.PathsOfTravelCreated} PathOfTravel.");
                         }
                     },
@@ -691,6 +688,45 @@ namespace MepAutoBim.Revit.UI
             sp.Children.Add(MakeTitle("الإعدادات والترخيص وبيانات المطور"));
 
             sp.Children.Add(MakeBtn("⚙️ Family & Routing Preferences Setup", WpfColor.FromRgb(42, 120, 195), OpenMapperViaEvent));
+            sp.Children.Add(MakeBtn("🎨 Fix MEP Views & Templates (إظهار المواسير والصاج وعزل المعماري)", WpfColor.FromRgb(30, 145, 110), () =>
+                RevitExternalEventDispatcher.Enqueue(
+                    "Repair MEP Views & Apply Templates",
+                    (app, doc) =>
+                    {
+                        string msg = AutoSheetAndViewManager.RepairAllExistingMepViewsAndCleanBasePlans(doc);
+                        TaskDialog.Show("MEP AUTO BIM — View Templates & Range Applied", msg);
+                        SetStatus("✅ تم تطبيق View Templates وإصلاح View Range وعزل المساقط المعمارية.");
+                    },
+                    wrapInTransaction: true,
+                    onDone: null,
+                    onError: ex => SetStatus("❌ " + ex.Message))));
+            sp.Children.Add(MakeBtn("🧊 Generate Per-Floor 3D Views (3D-FF / HV / SM / FA لكل دور)", WpfColor.FromRgb(25, 118, 165), () =>
+            {
+                var checkedFloors = _floors.Where(f0 => f0.IsSelected).ToList();
+                RevitExternalEventDispatcher.Enqueue(
+                    "Generate Isolated 3D Views per System",
+                    (app, doc) =>
+                    {
+                        var scan = checkedFloors.Count > 0 ? RevitArchScanner.ScanSelectedLevels(doc, checkedFloors) : null;
+                        View3D firstV3 = null;
+                        string msg = "";
+                        using (var tx = new Transaction(doc, "MEP AUTO BIM — Generate Isolated 3D Views"))
+                        {
+                            tx.Start();
+                            msg = AutoSheetAndViewManager.CreateOrUpdateAllMasterIsolated3DViews(doc, checkedFloors, scan, out firstV3);
+                            tx.Commit();
+                        }
+                        if (firstV3 != null && app.ActiveUIDocument != null)
+                        {
+                            try { app.ActiveUIDocument.RequestViewChange(firstV3); } catch { }
+                        }
+                        TaskDialog.Show("MEP AUTO BIM — Isolated 3D Views Ready", msg);
+                        SetStatus("✅ تم إنشاء/تحديث مساقط 3D المستقلة: 3D-FF | 3D-HV | 3D-SM | 3D-FA | 3D-LS.");
+                    },
+                    wrapInTransaction: false,
+                    onDone: null,
+                    onError: ex => SetStatus("❌ " + ex.Message));
+            }));
             sp.Children.Add(MakeBtn("🔑 Activation & License (التفعيل والترخيص)", WpfColor.FromRgb(185, 115, 32), () => RevitLicenseGuard.EnsureAuthorized(forceOpenDialog: true)));
             sp.Children.Add(MakeBtn("☁️ Silent Auto-Update Status (حالة التحديث الصامت)", WpfColor.FromRgb(45, 118, 155), () => new RevitSilentUpdateStatusDialog().ShowDialog()));
             sp.Children.Add(MakeBtn("🔄 Refresh Floor Plans from Revit", WpfColor.FromRgb(35, 145, 120), () =>

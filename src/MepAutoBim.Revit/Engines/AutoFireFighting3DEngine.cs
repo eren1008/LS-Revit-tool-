@@ -447,7 +447,9 @@ namespace MepAutoBim.Revit.Engines
         }
 
         /// <summary>
-        /// يبني نصف Sub-Main (أعلى أو أسفل الـ Feed Main) ويربطه بجميع البرانشات يمين وشمال عبر Tees / Crosses / Elbows حقيقية
+        /// يبني نصف Sub-Main كخط واحد مستمر ثم يقسمه بدقة عند كل صف باستخدام PlumbingUtils.BreakCurve:
+        /// • صف بجهة واحدة -> Tee حقيقي (أو Elbow في آخر صف)
+        /// • صف بجهتين (4-Way): إذا وُجدت قطعة Cross في الـ PipeType يركّب Cross، وإلا يباعد الفرعين 260 مم ويركّب مشتركين Tee حقيقيين بدون أي فجوات!
         /// </summary>
         private static Pipe BuildConnectedSubMainHalf(
             Document doc,
@@ -466,90 +468,143 @@ namespace MepAutoBim.Revit.Engines
         {
             if (dirRows == null || dirRows.Count == 0) return null;
 
+            PipeType pType = doc.GetElement(pipeTypeId) as PipeType;
+            bool hasCrossInTemplate = MepNetworkConnectivityHelper.HasPipeCrossRule(pType);
+
             double subXFt = startNode.X;
             double netZFt = startNode.Z;
-            double trimSubFt = RevitUnitHelper.MmToFeet(80.0);
-            double staggerFt = RevitUnitHelper.MmToFeet(190.0);
+            double staggerFt = RevitUnitHelper.MmToFeet(260.0);
+            double startTrimFt = RevitUnitHelper.MmToFeet(95.0);
 
-            int remHeads = dirRows.Sum(r0 => r0.Count);
-            var subSegs = new List<Pipe>();
-            var rowNodes = new List<XYZ>();
+            // 1) تحديد نهاية الخط المستمر للـ Sub-Main عند أبعد صف (مع إضافة مسافة Stagger إن كان آخر صف بجهتين وبدون Cross)
+            var lastRow = dirRows[dirRows.Count - 1];
+            double lastRowYFt = RevitUnitHelper.MmToFeet(lastRow.Average(p0 => p0.PtMm.Y));
+            bool lastHasBoth =
+                lastRow.Any(h0 => h0.PtMm.X >= subMainXMm - 30.0) &&
+                lastRow.Any(h0 => h0.PtMm.X < subMainXMm - 30.0);
+            double endYFt = lastRowYFt + ((lastHasBoth && !hasCrossInTemplate) ? signY * staggerFt : 0.0);
 
-            // 1) بناء مقاطع الـ Sub-Main مع ترك فجوة نظيفة 80 مم حول كل تقاطع برانش
-            for (int r = 0; r < dirRows.Count; r++)
-            {
-                double yPrev = (r == 0) ? startNode.Y : RevitUnitHelper.MmToFeet(dirRows[r - 1].Average(p0 => p0.PtMm.Y));
-                double yNext = RevitUnitHelper.MmToFeet(dirRows[r].Average(p0 => p0.PtMm.Y));
-                bool isLastRow = (r == dirRows.Count - 1);
+            double firstYFt = startNode.Y + signY * startTrimFt;
+            if (signY * (endYFt - firstYFt) < RevitUnitHelper.MmToFeet(120.0))
+                firstYFt = startNode.Y;
 
-                double span = Math.Abs(yNext - yPrev);
-                double sOff = (span > trimSubFt * 2.5) ? trimSubFt : 0.0;
-                double eOff = (!isLastRow && span > trimSubFt * 2.5) ? trimSubFt : 0.0;
+            int totalSubHeads = dirRows.Sum(r0 => r0.Count);
+            double autoSubDn = EngineeringCodeCore.GetFirePipeDnMm(Math.Max(1, totalSubHeads));
+            double subDn = opts.SubMainDnMm > 20.0 ? Math.Max(opts.SubMainDnMm, Math.Min(opts.FeedMainDnMm, autoSubDn)) : autoSubDn;
 
-                XYZ p1 = new XYZ(subXFt, yPrev + signY * sOff, netZFt);
-                XYZ p2 = new XYZ(subXFt, yNext - signY * eOff, netZFt);
+            // إنشاء Sub-Main واحد مستمر بالكامل (بدون أي فجوات مقصوصة مسبقاً!)
+            Pipe curSubPipe = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id,
+                new XYZ(subXFt, firstYFt, netZFt),
+                new XYZ(subXFt, endYFt, netZFt),
+                subDn, runTag, $"Sub-Main DN{subDn:0}");
+            if (curSubPipe == null) return null;
+            report.PipesCreated++;
 
-                double autoSubDn = EngineeringCodeCore.GetFirePipeDnMm(Math.Max(1, remHeads));
-                double subDn = opts.SubMainDnMm > 20.0 ? Math.Max(opts.SubMainDnMm, Math.Min(opts.FeedMainDnMm, autoSubDn)) : autoSubDn;
+            Pipe firstSubPipeForParent = curSubPipe;
 
-                Pipe sp = null;
-                if (p1.DistanceTo(p2) > RevitUnitHelper.MmToFeet(100.0))
-                {
-                    sp = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id, p1, p2, subDn, runTag, $"Sub-Main DN{subDn:0}");
-                    if (sp != null) report.PipesCreated++;
-                }
-
-                subSegs.Add(sp);
-                rowNodes.Add(new XYZ(subXFt, yNext, netZFt));
-                remHeads -= dirRows[r].Count;
-            }
-
-            // 2) لكل صف: بناء البرانش اليمين والبرانش الشمال + Drops + ربط كل رشاش بـ Tee / Elbow
+            // 2) تقسيم الـ Sub-Main بدقة عند كل صف (من الأقرب إلى الأبعد) وتركيب Tees / Crosses / Elbows حقيقية!
             for (int r = 0; r < dirRows.Count; r++)
             {
                 var row = dirRows[r];
-                XYZ rNode = rowNodes[r];
-                Pipe sIn = subSegs[r];
-                Pipe sOut = (r + 1 < subSegs.Count) ? subSegs[r + 1] : null;
+                bool isLastRow = (r == dirRows.Count - 1);
+                double rowYFt = RevitUnitHelper.MmToFeet(row.Average(p0 => p0.PtMm.Y));
 
                 var rightHeads = row.Where(h0 => h0.PtMm.X >= subMainXMm - 30.0).OrderBy(h0 => h0.PtMm.X).ToList();
                 var leftHeads = row.Where(h0 => h0.PtMm.X < subMainXMm - 30.0).OrderByDescending(h0 => h0.PtMm.X).ToList();
 
-                Pipe firstRightBr = rightHeads.Count > 0
-                    ? BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, rNode, +1.0, rightHeads, maxBranchDn, runTag, report, ref farthestPt)
-                    : null;
-                Pipe firstLeftBr = leftHeads.Count > 0
-                    ? BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, rNode, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt)
-                    : null;
+                bool hasR = rightHeads.Count > 0;
+                bool hasL = leftHeads.Count > 0;
 
-                // محاولة ربط رباعي (Cross) أو ثلاثي (Tee) — ولو لم يوجد Cross في القالب نقسّم sIn أو نركب Tee لكل جانب
-                if (!ConnectFourWayPipeJunction(doc, sIn, sOut, firstRightBr, firstLeftBr, rNode, report))
+                if (hasR && hasL && hasCrossInTemplate && !isLastRow)
                 {
-                    // خطة بديلة مضمونة إذا لم يكن لدى الـ PipeType قطعة Cross: إنشاء وصلة قصيرة وربط Tee منفصل لكل جهة
-                    if (sIn != null && firstRightBr != null && firstLeftBr != null)
+                    // الحالة المثالية: يوجد فاميلي Cross في القالب
+                    XYZ jNode = new XYZ(subXFt, rowYFt, netZFt);
+                    Pipe rightBr = BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, jNode, +1.0, rightHeads, maxBranchDn, runTag, report, ref farthestPt);
+                    Pipe leftBr = BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, jNode, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt);
+
+                    if (TryBreakPipeAndConnectCross(doc, curSubPipe, rightBr, leftBr, jNode, out Pipe nextSub))
                     {
-                        Pipe bridge = CreatePipeSafe(doc, sysTypeId, pipeTypeId, lvl.Id,
-                            rNode - new XYZ(0, signY * staggerFt * 0.25, 0),
-                            rNode + new XYZ(0, signY * staggerFt * 0.25, 0),
-                            opts.SubMainDnMm > 20.0 ? opts.SubMainDnMm : 65.0, runTag, "Sub-Main Tee Bridge");
-                        if (bridge != null)
+                        report.CrossesCreated++;
+                        if (nextSub != null) curSubPipe = nextSub;
+                        continue;
+                    }
+                }
+
+                // الحالة المضمونة 100% في كل قوالب الريفت (حتى بدون Cross): ربط كل جهة بـ Tee مستقل نظيف عبر BreakCurve!
+                if (hasR)
+                {
+                    XYZ rNode = new XYZ(subXFt, rowYFt, netZFt);
+                    Pipe rightBr = BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, rNode, +1.0, rightHeads, maxBranchDn, runTag, report, ref farthestPt);
+                    if (rightBr != null)
+                    {
+                        bool endsHere = isLastRow && !hasL;
+                        if (endsHere)
                         {
-                            report.PipesCreated++;
-                            if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, sIn, bridge, firstRightBr, rNode)) report.TeesCreated++;
-                            if (sOut != null)
-                            {
-                                if (MepNetworkConnectivityHelper.TryConnectTeeAt(doc, bridge, sOut, firstLeftBr, rNode)) report.TeesCreated++;
-                            }
-                            else
-                            {
-                                if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, bridge, firstLeftBr, rNode)) report.ElbowsCreated++;
-                            }
+                            if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, curSubPipe, rightBr, rNode))
+                                report.ElbowsCreated++;
+                        }
+                        else if (OrthogonalRouterHelper.BreakPipeAndConnectTee(doc, curSubPipe, rightBr, rNode, out Pipe upperPart))
+                        {
+                            report.TeesCreated++;
+                            if (upperPart != null) curSubPipe = upperPart;
+                        }
+                        else if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, curSubPipe, rightBr, rNode))
+                        {
+                            report.ElbowsCreated++;
+                        }
+                    }
+                }
+
+                if (hasL)
+                {
+                    // إذا وُجدت جهة يمين في نفس الصف نُزيح الـ Tee اليسار بمقدار 260 مم على الـ Sub-Main حتى يركب مشترك Tee ثانٍ نظيف 100%
+                    double leftYFt = hasR ? (rowYFt + signY * staggerFt) : rowYFt;
+                    XYZ lNode = new XYZ(subXFt, leftYFt, netZFt);
+                    Pipe leftBr = BuildConnectedBranchSide(doc, lvl, sysTypeId, pipeTypeId, lNode, -1.0, leftHeads, maxBranchDn, runTag, report, ref farthestPt);
+                    if (leftBr != null)
+                    {
+                        if (isLastRow)
+                        {
+                            if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, curSubPipe, leftBr, lNode))
+                                report.ElbowsCreated++;
+                        }
+                        else if (OrthogonalRouterHelper.BreakPipeAndConnectTee(doc, curSubPipe, leftBr, lNode, out Pipe upperPart))
+                        {
+                            report.TeesCreated++;
+                            if (upperPart != null) curSubPipe = upperPart;
+                        }
+                        else if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, curSubPipe, leftBr, lNode))
+                        {
+                            report.ElbowsCreated++;
                         }
                     }
                 }
             }
 
-            return subSegs.FirstOrDefault(p0 => p0 != null);
+            return firstSubPipeForParent;
+        }
+
+        private static bool TryBreakPipeAndConnectCross(
+            Document doc, Pipe hostPipe, Pipe brA, Pipe brB, XYZ splitPt, out Pipe upperHalf)
+        {
+            upperHalf = null;
+            if (doc == null || hostPipe == null || brA == null || brB == null) return false;
+            try
+            {
+                LocationCurve lc = hostPipe.Location as LocationCurve;
+                if (lc == null || lc.Curve == null) return false;
+                XYZ proj = lc.Curve.Project(splitPt)?.XYZPoint ?? splitPt;
+                double minEdge = RevitUnitHelper.MmToFeet(80.0);
+                if (proj.DistanceTo(lc.Curve.GetEndPoint(0)) < minEdge || proj.DistanceTo(lc.Curve.GetEndPoint(1)) < minEdge)
+                    return false;
+
+                ElementId newId = PlumbingUtils.BreakCurve(doc, hostPipe.Id, proj);
+                Pipe second = doc.GetElement(newId) as Pipe;
+                if (second == null) return false;
+                upperHalf = second;
+                return MepNetworkConnectivityHelper.TryConnectCrossAt(doc, hostPipe, second, brA, brB, proj);
+            }
+            catch { return false; }
         }
 
         /// <summary>

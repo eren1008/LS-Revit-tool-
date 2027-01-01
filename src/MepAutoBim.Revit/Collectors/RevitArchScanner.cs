@@ -44,7 +44,8 @@ namespace MepAutoBim.Revit.Collectors
                 .ToList();
 
             var viewByLevel = new Dictionary<long, ViewPlan>();
-            foreach (var vp in floorViews)
+            // أولوية قصوى للمساقط المعمارية الأصلية (تجاهل المساقط المنسوخة MEP-FF / MEP-HV / MEP-SM / MEP-FA / MEP-LS)
+            foreach (var vp in floorViews.OrderBy(v0 => v0.Name.StartsWith("MEP-", StringComparison.OrdinalIgnoreCase) ? 1 : 0).ThenBy(v0 => v0.Name))
             {
                 long lid = RevitUnitHelper.GetIdValue(vp.GenLevel.Id);
                 if (!viewByLevel.ContainsKey(lid))

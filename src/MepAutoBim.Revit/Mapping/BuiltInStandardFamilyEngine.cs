@@ -312,6 +312,161 @@ namespace MepAutoBim.Revit.Mapping
             return placed;
         }
 
+        /// <summary>
+        /// يولّد مسبقاً ملفات VCD مطابقة تماماً لأبعاد الصاج القياسية (مثلاً 200x200، 250x200، 300x200...)
+        /// حتى يركب الدامبر بداخل الصاج بنفس مقاسه بالضبط بدون أي Transitions منتفخة قبله أو بعده!
+        /// </summary>
+        public static void PrebuildExactSizedVcdVariants(RevitAppServices app)
+        {
+            if (app == null) return;
+            Directory.CreateDirectory(FamiliesCacheFolder);
+            string baseRft = LocateBestFamilyTemplate(app);
+            if (string.IsNullOrEmpty(baseRft)) return;
+
+            int[,] commonSizes =
+            {
+                { 200, 200 }, { 250, 200 }, { 300, 200 }, { 350, 200 }, { 400, 200 }, { 450, 200 }, { 500, 200 },
+                { 250, 250 }, { 300, 250 }, { 350, 250 }, { 400, 250 }, { 450, 250 }, { 500, 250 },
+                { 300, 300 }, { 350, 300 }, { 400, 300 }, { 450, 300 }, { 500, 300 },
+                { 400, 350 }, { 400, 400 }, { 500, 350 }, { 500, 400 }
+            };
+
+            for (int i = 0; i < commonSizes.GetLength(0); i++)
+            {
+                int w = commonSizes[i, 0];
+                int h = commonSizes[i, 1];
+                string famName = $"MepAutoBim_VCD_{w}x{h}_v4";
+                string rfaPath = Path.Combine(FamiliesCacheFolder, famName + ".rfa");
+                if (File.Exists(rfaPath) && new FileInfo(rfaPath).Length > 10000) continue;
+
+                var spec = new StandardFamilySpec
+                {
+                    Kind = StandardMepFamilyKind.VolumeDamperVcd,
+                    FamilyFileName = famName,
+                    SymbolCode = "VCD",
+                    TargetCategory = BuiltInCategory.OST_DuctAccessory,
+                    WidthMm = 120.0,   // طول الدامبر على محور الصاج X
+                    DepthMm = w,       // عرض الصاج Y بالضبط
+                    HeightMm = h,      // ارتفاع الصاج Z بالضبط
+                    IsCylinder = false,
+                    CenterVertically = true,
+                    R = 40, G = 125, B = 205
+                };
+                TryBuildRealisticMepRfaFile(app, baseRft, spec, rfaPath);
+            }
+        }
+
+        /// <summary>
+        /// يضع Volume Control Damper (VCD) بمقاس مطابق تماماً لمقاس الصاج (bW × bH) بدون أي فرق مقاس أو مساليب زائدة!
+        /// </summary>
+        public static Element PlaceExactSizedInlineVcd(
+            Document doc,
+            string mappedVcdName,
+            XYZ locationFeet,
+            Level lvl,
+            double rotRad,
+            double ductWidthMm,
+            double ductHeightMm,
+            string mark,
+            string comments,
+            string runTag)
+        {
+            if (doc == null || lvl == null) return null;
+
+            int snapW = Math.Max(200, Math.Min(500, (int)(Math.Round(ductWidthMm / 50.0) * 50.0)));
+            int snapH = Math.Max(200, Math.Min(400, (int)(Math.Round(ductHeightMm / 50.0) * 50.0)));
+            if (snapW < snapH) { int tmp = snapW; snapW = snapH; snapH = tmp; }
+
+            FamilySymbol chosenSym = null;
+
+            // 1. إذا اختار المستخدم فاميلي VCD مخصصة (بارامترية) من المشروع
+            if (!IsBuiltInSelection(mappedVcdName))
+            {
+                chosenSym = new FilteredElementCollector(doc)
+                    .OfClass(typeof(FamilySymbol))
+                    .Cast<FamilySymbol>()
+                    .FirstOrDefault(fs => string.Equals($"{fs.FamilyName} : {fs.Name}", mappedVcdName, StringComparison.OrdinalIgnoreCase));
+            }
+
+            // 2. وإلا نحمّل نسخة الـ VCD المطابقة تماماً للمقاس (MepAutoBim_VCD_{W}x{H}_v4)
+            if (chosenSym == null)
+            {
+                string exactFamName = $"MepAutoBim_VCD_{snapW}x{snapH}_v4";
+                chosenSym = new FilteredElementCollector(doc)
+                    .OfClass(typeof(FamilySymbol))
+                    .Cast<FamilySymbol>()
+                    .FirstOrDefault(fs => string.Equals(fs.FamilyName, exactFamName, StringComparison.OrdinalIgnoreCase));
+
+                if (chosenSym == null)
+                {
+                    string rfaPath = Path.Combine(FamiliesCacheFolder, exactFamName + ".rfa");
+                    if (File.Exists(rfaPath))
+                    {
+                        try
+                        {
+                            if (doc.LoadFamily(rfaPath, out Family fam) && fam != null)
+                            {
+                                ElementId sid = fam.GetFamilySymbolIds().FirstOrDefault();
+                                if (sid != null) chosenSym = doc.GetElement(sid) as FamilySymbol;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            if (chosenSym != null)
+            {
+                try
+                {
+                    if (!chosenSym.IsActive) chosenSym.Activate();
+                    FamilyInstance fi = doc.Create.NewFamilyInstance(locationFeet, chosenSym, lvl, StructuralType.NonStructural);
+                    if (fi != null)
+                    {
+                        try
+                        {
+                            Parameter pOff = fi.get_Parameter(BuiltInParameter.INSTANCE_ELEVATION_PARAM)
+                                ?? fi.get_Parameter(BuiltInParameter.INSTANCE_FREE_HOST_OFFSET_PARAM);
+                            if (pOff != null && !pOff.IsReadOnly) pOff.Set(locationFeet.Z - lvl.Elevation);
+                        }
+                        catch { }
+
+                        if (Math.Abs(rotRad) > 1e-4)
+                        {
+                            Line axis = Line.CreateBound(locationFeet, locationFeet + XYZ.BasisZ);
+                            ElementTransformUtils.RotateElement(doc, fi.Id, axis, rotRad);
+                        }
+
+                        // ضبط البارامترات أيضاً لو كانت الفاميلي بارامترية من المشروع
+                        try
+                        {
+                            Parameter pw = fi.LookupParameter("Duct Width") ?? fi.LookupParameter("Width");
+                            Parameter ph = fi.LookupParameter("Duct Height") ?? fi.LookupParameter("Height");
+                            if (pw != null && !pw.IsReadOnly) pw.Set(RevitUnitHelper.MmToFeet(ductWidthMm));
+                            if (ph != null && !ph.IsReadOnly) ph.Set(RevitUnitHelper.MmToFeet(ductHeightMm));
+                        }
+                        catch { }
+
+                        try
+                        {
+                            Parameter pm = fi.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
+                            if (pm != null && !pm.IsReadOnly) pm.Set(mark ?? "VCD");
+                        }
+                        catch { }
+
+                        AutoSheetAndViewManager.StampElementRunTag(fi, runTag, comments);
+                        return fi;
+                    }
+                }
+                catch { }
+            }
+
+            return PlaceStandardMepElement(
+                doc, null, StandardMepFamilyKind.VolumeDamperVcd, mappedVcdName,
+                locationFeet, lvl, rotRad, mark, comments, runTag,
+                overrideWidthMm: ductWidthMm, overrideDepthMm: ductHeightMm, draw2DSymbol: false);
+        }
+
         // =====================================================================
         // بناء فاميليز .rfa قياسية ثلاثية الأبعاد واقعية + MEP Connectors حقيقية!
         // =====================================================================
@@ -416,7 +571,7 @@ namespace MepAutoBim.Revit.Mapping
             Extrusion body = CreateBoxExtrusion(famDoc, 0.0, 0.0, -halfH, lenXMm, wYMm, hZMm);
 
             // شفّة التثبيت الوسطى + ذراع التحكم الجانبي (Manual Quadrant Handle)
-            CreateBoxExtrusion(famDoc, 0.0, 0.0, -(halfH + 14.0), 22.0, wYMm + 28.0, hZMm + 28.0);
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, -(halfH + 10.0), 18.0, wYMm + 20.0, hZMm + 20.0);
             CreateBoxExtrusion(famDoc, 0.0, (wYMm * 0.5) + 32.0, -18.0, 90.0, 26.0, 36.0);
 
             // إضافة 2 Rectangular Duct Connectors حقيقيين على -X و +X وربطهما معاً (Linked) لتمرير التدفق و TAB!
