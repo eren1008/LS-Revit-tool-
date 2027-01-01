@@ -703,6 +703,7 @@ namespace MepAutoBim.Revit.UI
                     if (cmbSizingMode.SelectedIndex == 0)
                         rm.SuggestedTr = EngineeringCodeCore.ComputeSuggestedCoolingTr(rm.Activity, rm.AreaM2, 25.0);
                     rm.UseTrSizing = useTr;
+                    rm.SetSuggestedUnitCountAuto(10.0);
                     rm.RefreshCalculatedCfm();
                 }
             };
@@ -716,14 +717,31 @@ namespace MepAutoBim.Revit.UI
 
             sp.Children.Add(_dgHvacAch);
 
+            var cmbDiffKind = new WpfComboBox { Height = 26, Margin = new Thickness(0, 0, 0, 5) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbDiffKind);
+            cmbDiffKind.Items.Add("نوع الجريلات: مربعة 60×60 سم (Square Ceiling Diffuser)");
+            cmbDiffKind.Items.Add("نوع الجريلات: سلوت ديفيوزر + بلينام بوكس (Linear Slot + Side Plenum Flex)");
+            cmbDiffKind.SelectedIndex = 0;
+            sp.Children.Add(cmbDiffKind);
+
             var pg = MakeParamGrid();
             var txtSubSpace = MakeParamBox("14.0");
             var txtMainVel = MakeParamBox("6.5");
             var txtMaxH = MakeParamBox("400");
+            var txtMaxUnitTr = MakeParamBox("10.0");
+            var txtMaxFlexM = MakeParamBox("1.5");
             AddParamRow(pg, 0, "المسافة بين الصاج الفرعي Sub-Main (m):", txtSubSpace);
             AddParamRow(pg, 1, "أقصى سرعة للصاج الرئيسي (m/s):", txtMainVel);
             AddParamRow(pg, 2, "أقصى ارتفاع للصاج (mm):", txtMaxH);
+            AddParamRow(pg, 3, "أقصى طن لماكينة الدكتد (TR — تقسيم الغرف الكبيرة):", txtMaxUnitTr);
+            AddParamRow(pg, 4, "أقصى طول للفليكسيبل (m | القياسي 1.5م ماكس 1.8م):", txtMaxFlexM);
             sp.Children.Add(WrapDarkCard(pg));
+
+            txtMaxUnitTr.TextChanged += (s, e) =>
+            {
+                double cap = ParsePosDouble(txtMaxUnitTr.Text, 10.0);
+                foreach (var rm in _rooms) rm.SetSuggestedUnitCountAuto(cap);
+            };
 
             var cmbTermConn = new WpfComboBox { Height = 26, Margin = new Thickness(0, 2, 0, 6) };
             WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbTermConn);
@@ -759,6 +777,9 @@ namespace MepAutoBim.Revit.UI
                     LoadSizingMode = szMode,
                     CoolingSafetyPercent = 25.0,
                     CfmPerTon = 400.0,
+                    DiffuserKind = cmbDiffKind.SelectedIndex == 1 ? SupplyDiffuserKind.LinearSlotWithPlenum : SupplyDiffuserKind.Square60x60,
+                    MaxTrPerDuctedSplitUnit = ParsePosDouble(txtMaxUnitTr.Text, 10.0),
+                    MaxFlexLengthM = Math.Max(0.8, Math.Min(1.8, ParsePosDouble(txtMaxFlexM.Text, 1.5))),
                     UseThreeLevelTreeDistribution = true,
                     SubMainSpacingM = ParsePosDouble(txtSubSpace.Text, 14.0),
                     MaxMainVelocityMs = ParsePosDouble(txtMainVel.Text, 6.5),
@@ -788,7 +809,8 @@ namespace MepAutoBim.Revit.UI
                             StandardMepFamilyKind.SupplyDiffuser, StandardMepFamilyKind.ReturnGrille,
                             StandardMepFamilyKind.LowReturnGrille, StandardMepFamilyKind.DuctedSplitUnit,
                             StandardMepFamilyKind.VolumeDamperVcd, StandardMepFamilyKind.FireSmokeDamperFsd,
-                            StandardMepFamilyKind.WallSplitIndoorUnit, StandardMepFamilyKind.WallSplitOutdoorUnit);
+                            StandardMepFamilyKind.WallSplitIndoorUnit, StandardMepFamilyKind.WallSplitOutdoorUnit,
+                            StandardMepFamilyKind.LinearSlotDiffuserPlenum);
                         if (opts.PlaceVolumeControlDamper) BuiltInStandardFamilyEngine.PrebuildExactSizedVcdVariants(app.Application);
 
                         XYZ ahuPt = sysArch != HvacSystemArchitecture.CentralAhuDucted
@@ -1123,7 +1145,8 @@ namespace MepAutoBim.Revit.UI
                 SelectedItemBinding = new System.Windows.Data.Binding("Activity") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged },
                 Width = 68
             });
-            dg.Columns.Add(new DataGridTextColumn { Header = "TR", Binding = new System.Windows.Data.Binding("SuggestedTr") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 38, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "TR", Binding = new System.Windows.Data.Binding("SuggestedTr") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 36, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
+            dg.Columns.Add(new DataGridTextColumn { Header = "Units", Binding = new System.Windows.Data.Binding("DuctedSplitUnitCount") { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 38, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
             dg.Columns.Add(new DataGridTextColumn { Header = "ACH", Binding = new System.Windows.Data.Binding("SuggestedAch") { StringFormat = "0.0", UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged }, Width = 38, IsReadOnly = false, ElementStyle = txtStyle, EditingElementStyle = editStyle });
             dg.Columns.Add(new DataGridTextColumn { Header = "CFM", Binding = new System.Windows.Data.Binding("CalculatedCfm") { StringFormat = "0" }, Width = 48, IsReadOnly = true, ElementStyle = txtStyle });
             return dg;

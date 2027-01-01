@@ -639,6 +639,214 @@ namespace MepAutoBim.Core.Calculators
             return res;
         }
 
+        /// <summary>
+        /// يضمن بقاء نقطة وضع الماكينة أو الصاج داخل الحدود الحقيقية للغرفة (بما في ذلك الغرف المشطوفة/المائلة!)
+        /// مع خلوص آمن عن جميع الجدران (minWallClearanceMm) — يمنع تماماً خروج الماكينة خارج الشطفة!
+        /// </summary>
+        public static MepPt2D FindSafeInteriorPointInPolygon(
+            MepPolygon2D poly, MepPt2D preferredPt, double minWallClearanceMm = 650.0)
+        {
+            if (poly == null || !poly.IsValid) return preferredPt;
+
+            if (poly.ContainsPoint(preferredPt) && poly.DistanceToEdgesMm(preferredPt) >= minWallClearanceMm)
+                return preferredPt;
+
+            // 1) محاولة سحب النقطة تدريجياً نحو مركز الغرفة حتى تدخل بالكامل بالخلوص المطلوب
+            MepPt2D ctr = ComputeTrueInteriorCenter(poly);
+            for (int step = 1; step <= 12; step++)
+            {
+                double t = step / 12.0;
+                var cand = new MepPt2D(
+                    preferredPt.X + (ctr.X - preferredPt.X) * t,
+                    preferredPt.Y + (ctr.Y - preferredPt.Y) * t);
+                if (poly.ContainsPoint(cand) && poly.DistanceToEdgesMm(cand) >= minWallClearanceMm)
+                    return cand;
+            }
+
+            // 2) مسح شبكي سريع داخل حدود المضلع لإيجاد أقرب نقطة داخلية صالحة للهدف مع تخفيض تدريجي للخلوص إذا كانت الغرفة ضيقة
+            poly.GetBounds(out double minX, out double minY, out double maxX, out double maxY);
+            double[] clearances = { minWallClearanceMm, minWallClearanceMm * 0.65, 280.0, 120.0 };
+            int nx = 14, ny = 14;
+
+            foreach (double clr in clearances)
+            {
+                bool found = false;
+                MepPt2D best = ctr;
+                double bestDist = double.MaxValue;
+                for (int ix = 1; ix < nx; ix++)
+                {
+                    double x = minX + (maxX - minX) * (ix / (double)nx);
+                    for (int iy = 1; iy < ny; iy++)
+                    {
+                        double y = minY + (maxY - minY) * (iy / (double)ny);
+                        var c = new MepPt2D(x, y);
+                        if (!poly.ContainsPoint(c)) continue;
+                        if (poly.DistanceToEdgesMm(c) < clr) continue;
+                        double d = c.DistanceTo(preferredPt);
+                        if (d < bestDist)
+                        {
+                            bestDist = d;
+                            best = c;
+                            found = true;
+                        }
+                    }
+                }
+                if (found) return best;
+            }
+
+            return ctr;
+        }
+
+        public static MepPt2D ComputeTrueInteriorCenter(MepPolygon2D poly)
+        {
+            if (poly == null || !poly.IsValid) return new MepPt2D(0, 0);
+            MepPt2D avg = poly.GetCentroid();
+            if (poly.ContainsPoint(avg)) return avg;
+
+            poly.GetBounds(out double minX, out double minY, out double maxX, out double maxY);
+            MepPt2D best = avg;
+            double bestEdgeD = -1.0;
+            for (int ix = 1; ix < 12; ix++)
+            {
+                double x = minX + (maxX - minX) * (ix / 12.0);
+                for (int iy = 1; iy < 12; iy++)
+                {
+                    double y = minY + (maxY - minY) * (iy / 12.0);
+                    var c = new MepPt2D(x, y);
+                    if (!poly.ContainsPoint(c)) continue;
+                    double ed = poly.DistanceToEdgesMm(c);
+                    if (ed > bestEdgeD) { bestEdgeD = ed; best = c; }
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// يوزّع جريلات الطرقة في سنتر الطرقة بدقة (صف واحد متمركز بين جدارَي الطرقة عند كل نقطة، حتى لو كانت الطرقة بها شطفة!)
+        /// </summary>
+        public static UniformGridLayout ComputeCorridorCenterlinePoints(
+            MepPolygon2D corridorPoly,
+            int targetCount,
+            double maxSpacingM,
+            List<MepPolygon2D> obstacles = null,
+            double obstacleClearanceMm = 300.0)
+        {
+            var res = new UniformGridLayout();
+            if (corridorPoly == null || !corridorPoly.IsValid) return res;
+
+            corridorPoly.GetBounds(out double minX, out double minY, out double maxX, out double maxY);
+            double w = Math.Max(200.0, maxX - minX);
+            double h = Math.Max(200.0, maxY - minY);
+            bool horiz = w >= h;
+            res.DominantAngleRad = horiz ? 0.0 : (Math.PI * 0.5);
+
+            double mainLenMm = horiz ? w : h;
+            double maxSpMm = Math.Max(1500.0, maxSpacingM * 1000.0);
+            int n = Math.Max(Math.Max(1, targetCount), (int)Math.Ceiling(mainLenMm / maxSpMm));
+
+            res.Cols = horiz ? n : 1;
+            res.Rows = horiz ? 1 : n;
+            res.ActualSxM = (mainLenMm / n) / 1000.0;
+            res.ActualSyM = (horiz ? h : w) / 1000.0;
+
+            for (int i = 0; i < n; i++)
+            {
+                double frac = (i + 0.5) / n;
+                MepPt2D pt;
+
+                if (horiz)
+                {
+                    double x = minX + w * frac;
+                    if (TryFindPolygonSpanAtX(corridorPoly, x, out double yLow, out double yHigh))
+                        pt = new MepPt2D(x, (yLow + yHigh) * 0.5);
+                    else
+                        pt = new MepPt2D(x, (minY + maxY) * 0.5);
+                }
+                else
+                {
+                    double y = minY + h * frac;
+                    if (TryFindPolygonSpanAtY(corridorPoly, y, out double xLow, out double xHigh))
+                        pt = new MepPt2D((xLow + xHigh) * 0.5, y);
+                    else
+                        pt = new MepPt2D((minX + maxX) * 0.5, y);
+                }
+
+                if (!corridorPoly.ContainsPoint(pt))
+                    pt = FindSafeInteriorPointInPolygon(corridorPoly, pt, 250.0);
+
+                if (obstacles != null && IsBlocked(pt, obstacles, obstacleClearanceMm))
+                {
+                    if (TryNudge(pt, corridorPoly, obstacles, obstacleClearanceMm, out MepPt2D safe))
+                        pt = safe;
+                }
+                res.Points.Add(pt);
+            }
+
+            if (res.Points.Count == 0) res.Points.Add(ComputeTrueInteriorCenter(corridorPoly));
+            return res;
+        }
+
+        private static bool TryFindPolygonSpanAtX(MepPolygon2D poly, double x, out double yMin, out double yMax)
+        {
+            yMin = double.MaxValue;
+            yMax = double.MinValue;
+            var ys = new List<double>();
+            int n = poly.Points.Count;
+            for (int i = 0; i < n; i++)
+            {
+                var a = poly.Points[i];
+                var b = poly.Points[(i + 1) % n];
+                if ((a.X <= x && b.X >= x) || (b.X <= x && a.X >= x))
+                {
+                    double dx = b.X - a.X;
+                    if (Math.Abs(dx) < 1e-6) continue;
+                    double t = (x - a.X) / dx;
+                    if (t >= 0.0 && t <= 1.0)
+                        ys.Add(a.Y + t * (b.Y - a.Y));
+                }
+            }
+            if (ys.Count < 2) return false;
+            ys.Sort();
+            // أخذ أوسع مقطع متصل داخل الطرقة عند الإحداثي X
+            double bestSpan = -1.0;
+            for (int k = 0; k + 1 < ys.Count; k += 2)
+            {
+                double sp = ys[k + 1] - ys[k];
+                if (sp > bestSpan) { bestSpan = sp; yMin = ys[k]; yMax = ys[k + 1]; }
+            }
+            return bestSpan > 100.0;
+        }
+
+        private static bool TryFindPolygonSpanAtY(MepPolygon2D poly, double y, out double xMin, out double xMax)
+        {
+            xMin = double.MaxValue;
+            xMax = double.MinValue;
+            var xs = new List<double>();
+            int n = poly.Points.Count;
+            for (int i = 0; i < n; i++)
+            {
+                var a = poly.Points[i];
+                var b = poly.Points[(i + 1) % n];
+                if ((a.Y <= y && b.Y >= y) || (b.Y <= y && a.Y >= y))
+                {
+                    double dy = b.Y - a.Y;
+                    if (Math.Abs(dy) < 1e-6) continue;
+                    double t = (y - a.Y) / dy;
+                    if (t >= 0.0 && t <= 1.0)
+                        xs.Add(a.X + t * (b.X - a.X));
+                }
+            }
+            if (xs.Count < 2) return false;
+            xs.Sort();
+            double bestSpan = -1.0;
+            for (int k = 0; k + 1 < xs.Count; k += 2)
+            {
+                double sp = xs[k + 1] - xs[k];
+                if (sp > bestSpan) { bestSpan = sp; xMin = xs[k]; xMax = xs[k + 1]; }
+            }
+            return bestSpan > 100.0;
+        }
+
         private static bool IsBlocked(MepPt2D pt, List<MepPolygon2D> obstacles, double clrMm)
         {
             foreach (var obs in obstacles)

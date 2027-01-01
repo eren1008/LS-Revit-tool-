@@ -33,6 +33,7 @@ namespace MepAutoBim.Revit.Mapping
 
         // 3. HVAC & Smoke Extract 3D Families
         [DataMember] public string SupplyDiffuserFamily { get; set; } = "";
+        [DataMember] public string LinearSlotDiffuserFamily { get; set; } = "";
         [DataMember] public string ReturnGrilleFamily { get; set; } = "";
         [DataMember] public string LowReturnGrilleFamily { get; set; } = "";
         [DataMember] public string DuctedSplitUnitFamily { get; set; } = "";

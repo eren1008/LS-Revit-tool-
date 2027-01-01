@@ -263,6 +263,8 @@ namespace MepAutoBim.Core.Models
         private double _suggestedAch = 6.0;
         private double _suggestedTr = 2.0;
         private bool _useTrSizing = false;
+        private int _ductedSplitUnitCount = 1;
+        private bool _userEditedUnitCount = false;
         private SuppressionSystemKind _suppressionAgent = SuppressionSystemKind.WaterSprinklers;
         private double _customRoomHeightM = 3.0;
 
@@ -318,6 +320,41 @@ namespace MepAutoBim.Core.Models
                 _suggestedTr = Math.Max(0.0, value);
                 OnPropertyChanged(nameof(SuggestedTr));
                 OnPropertyChanged(nameof(CalculatedCfm));
+                if (!_userEditedUnitCount)
+                {
+                    _ductedSplitUnitCount = Math.Max(1, (int)Math.Ceiling(_suggestedTr / 10.0));
+                    OnPropertyChanged(nameof(DuctedSplitUnitCount));
+                }
+            }
+        }
+
+        /// <summary>
+        /// عدد الماكينات المقترح للغرفة (قابل للتعديل المباشر من المستخدم في جدول HVAC — مثلاً 35 TR يقترح 4 ماكينات ويسمح للمستخدم بتغييرها لـ 3 أو 2!)
+        /// </summary>
+        public int DuctedSplitUnitCount
+        {
+            get => Math.Max(1, _ductedSplitUnitCount);
+            set
+            {
+                int v = Math.Max(1, Math.Min(20, value));
+                _userEditedUnitCount = true;
+                if (_ductedSplitUnitCount == v) return;
+                _ductedSplitUnitCount = v;
+                OnPropertyChanged(nameof(DuctedSplitUnitCount));
+            }
+        }
+
+        public bool UserEditedUnitCount => _userEditedUnitCount;
+
+        public void SetSuggestedUnitCountAuto(double maxTrPerUnit)
+        {
+            if (_userEditedUnitCount) return;
+            double cap = Math.Max(2.0, maxTrPerUnit);
+            int autoCnt = Math.Max(1, (int)Math.Ceiling(Math.Max(0.5, _suggestedTr) / cap));
+            if (_ductedSplitUnitCount != autoCnt)
+            {
+                _ductedSplitUnitCount = autoCnt;
+                OnPropertyChanged(nameof(DuctedSplitUnitCount));
             }
         }
 

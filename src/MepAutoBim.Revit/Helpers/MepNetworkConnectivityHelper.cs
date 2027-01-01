@@ -334,8 +334,10 @@ namespace MepAutoBim.Revit.Helpers
         }
 
         /// <summary>
-        /// يربط مخرج التكييف (Diffuser / Grille) بـ Flex Duct ثلاثي الأبعاد حقيقي (6"/8"/10")
-        /// من الجنب (Side Take-Off — افتراضي SMACNA) أو من البطن (Bottom Take-Off) — لا يأخذ أبداً من الوش الأمامي للصاج!
+        /// يربط مخرج التكييف (Square 60×60 أو Linear Slot + Plenum Box) بـ Flex Duct قصير قياسي (40–60 سم افتراضياً وبحد أقصى صارم 1.5 م!):
+        /// • إذا كان الصاج معدي فوق الجريلة مباشرةً -> ينزل فليكسيبل قصير (40–55 سم) من بطن الصاج مباشرةً إلى الجريلة!
+        /// • إذا كان المخرج Linear Slot + Plenum Box (كونكتور أفقي جانبي) -> يخرج فليكسيبل قصير من بطن/جنب الصاج إلى جنب البلينام بوكس!
+        /// • حارس صارم: لو زادت المسافة الأفقية عن 1.05 م لا يمد فليكسيبل طويلاً أبداً، بل يمد فرع صاج صلب عمودي 90° فوق الجريلة ثم فليكسيبل قصير 45–55 سم!
         /// </summary>
         public static FlexDuct ConnectBranchToTerminalWithFlexDuct(
             Document doc,
@@ -347,7 +349,8 @@ namespace MepAutoBim.Revit.Helpers
             XYZ fallbackTerminalTopPt,
             double diaMm,
             string runTag,
-            bool takeOffFromBottom = false)
+            bool takeOffFromBottom = false,
+            double maxFlexLengthMm = 1500.0)
         {
             if (doc == null || flexDuctTypeId == null || flexDuctTypeId == ElementId.InvalidElementId || branchDuct == null)
                 return null;
@@ -357,6 +360,10 @@ namespace MepAutoBim.Revit.Helpers
                 Connector termConn = GetPrimaryConnector(terminalElement, Domain.DomainHvac);
                 XYZ termPt = termConn != null ? termConn.Origin : fallbackTerminalTopPt;
                 if (termPt == null) return null;
+
+                // هل المخرج هو Linear Slot + Plenum Box (كونكتور جانبي أفقي |BasisZ.Z| < 0.5) أم جريلة علوية عادية؟
+                XYZ termNormal = termConn != null ? termConn.CoordinateSystem.BasisZ.Normalize() : XYZ.BasisZ;
+                bool isSidePlenumCollar = Math.Abs(termNormal.Z) < 0.5;
 
                 LocationCurve lc = branchDuct.Location as LocationCurve;
                 if (lc == null || lc.Curve == null) return null;
@@ -368,51 +375,102 @@ namespace MepAutoBim.Revit.Helpers
                 double clampedDiaMm = Math.Max(150.0, Math.Min(250.0, diaMm));
                 double diaFt = RevitUnitHelper.MmToFeet(clampedDiaMm);
 
-                Parameter pW = branchDuct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
-                Parameter pH = branchDuct.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
-                double halfW = pW != null && pW.HasValue ? pW.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(125.0);
-                double halfH = pH != null && pH.HasValue ? pH.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(100.0);
-
-                // مسقط الجريلة على محور الصاج مع حفظ مسافة أمان 180 مم عن طرفَي الصاج حتى لا يركب أبداً على الوش الأمامي!
+                // مسقط الجريلة على محور الصاج مع مسافة أمان 160 مم عن طرفَي الصاج (لا يركب أبداً على الوش الأمامي!)
                 XYZ proj = lc.Curve.Project(termPt)?.XYZPoint ?? lc.Curve.Evaluate(0.5, true);
                 double ductLen = ductP0.DistanceTo(ductP1);
-                double safeMarginFt = Math.Min(ductLen * 0.25, RevitUnitHelper.MmToFeet(180.0));
+                double safeMarginFt = Math.Min(ductLen * 0.25, RevitUnitHelper.MmToFeet(160.0));
                 double tAlong = ductDir.DotProduct(proj - ductP0);
                 tAlong = Math.Max(safeMarginFt, Math.Min(ductLen - safeMarginFt, tAlong));
                 XYZ safeProj = ductP0 + ductDir * tAlong;
+
+                // حارس الطول الصارم (SMACNA Max Flex <= 1.5m): لو المسافة الأفقية > 950 مم نمد فرع صاج صلب 90° حتى فوق/بجانب الجريلة!
+                double horizFromDuctFt = Math.Sqrt(Math.Pow(termPt.X - safeProj.X, 2) + Math.Pow(termPt.Y - safeProj.Y, 2));
+                double maxAllowedHorizFt = RevitUnitHelper.MmToFeet(Math.Max(650.0, Math.Min(1150.0, maxFlexLengthMm - 450.0)));
+                Duct effectiveHostDuct = branchDuct;
+
+                if (horizFromDuctFt > maxAllowedHorizFt)
+                {
+                    Duct stubDuct = TryCreateRigidBranchStubToTerminal(
+                        doc, mechSysTypeId, branchDuct, levelId, safeProj, termPt, isSidePlenumCollar, termNormal, runTag);
+                    if (stubDuct != null)
+                    {
+                        effectiveHostDuct = stubDuct;
+                        LocationCurve slc = stubDuct.Location as LocationCurve;
+                        if (slc != null && slc.Curve != null)
+                        {
+                            ductP0 = slc.Curve.GetEndPoint(0);
+                            ductP1 = slc.Curve.GetEndPoint(1);
+                            ductDir = (ductP1 - ductP0).Normalize();
+                            proj = slc.Curve.Project(termPt)?.XYZPoint ?? slc.Curve.Evaluate(0.65, true);
+                            ductLen = ductP0.DistanceTo(ductP1);
+                            safeMarginFt = Math.Min(ductLen * 0.25, RevitUnitHelper.MmToFeet(140.0));
+                            tAlong = Math.Max(safeMarginFt, Math.Min(ductLen - safeMarginFt, ductDir.DotProduct(proj - ductP0)));
+                            safeProj = ductP0 + ductDir * tAlong;
+                        }
+                    }
+                }
+
+                Parameter pW = effectiveHostDuct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
+                Parameter pH = effectiveHostDuct.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
+                double halfW = pW != null && pW.HasValue ? pW.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(110.0);
+                double halfH = pH != null && pH.HasValue ? pH.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(90.0);
+
+                double horizNowFt = Math.Sqrt(Math.Pow(termPt.X - safeProj.X, 2) + Math.Pow(termPt.Y - safeProj.Y, 2));
+                bool ductIsRightAbove = !isSidePlenumCollar && (takeOffFromBottom || horizNowFt <= RevitUnitHelper.MmToFeet(260.0));
 
                 XYZ startPt;
                 XYZ startTan;
                 XYZ p1;
                 XYZ p2;
-                XYZ endTan = new XYZ(0, 0, -1);
+                XYZ endTan;
 
-                double dz = Math.Max(RevitUnitHelper.MmToFeet(260.0), safeProj.Z - termPt.Z);
-
-                if (takeOffFromBottom)
+                if (isSidePlenumCollar)
                 {
-                    // تفريعة من البطن (Bottom Take-Off): ينزل عمودياً من أسفل الصاج وينحني بنعومة نحو الجريلة
+                    // سلوت ديفيوزر + بلينام بوكس: الربط في جنب البلينام بوكس (-termNormal) من بطن أو جنب الصاج المعدّي فوقه/بجانبه!
+                    endTan = (-termNormal).Normalize();
+                    if (takeOffFromBottom || horizNowFt <= RevitUnitHelper.MmToFeet(320.0))
+                    {
+                        startPt = new XYZ(safeProj.X, safeProj.Y, safeProj.Z - halfH);
+                        startTan = new XYZ(0, 0, -1);
+                        double dzB = Math.Max(RevitUnitHelper.MmToFeet(160.0), startPt.Z - termPt.Z);
+                        p1 = new XYZ(startPt.X, startPt.Y, startPt.Z - dzB * 0.55);
+                        p2 = termPt + termNormal * RevitUnitHelper.MmToFeet(180.0);
+                    }
+                    else
+                    {
+                        XYZ sideVec = new XYZ(termPt.X - safeProj.X, termPt.Y - safeProj.Y, 0.0).Normalize();
+                        startPt = new XYZ(safeProj.X + sideVec.X * halfW, safeProj.Y + sideVec.Y * halfW, safeProj.Z);
+                        startTan = sideVec;
+                        double dzS = Math.Max(RevitUnitHelper.MmToFeet(140.0), startPt.Z - termPt.Z);
+                        p1 = startPt + sideVec * Math.Min(horizNowFt * 0.45, RevitUnitHelper.MmToFeet(220.0)) - new XYZ(0, 0, dzS * 0.25);
+                        p2 = termPt + termNormal * RevitUnitHelper.MmToFeet(200.0);
+                    }
+                }
+                else if (ductIsRightAbove)
+                {
+                    // الصاج معدي فوق الجريلة مباشرةً -> فليكسيبل قصير (40–55 سم) نازل من بطن الصاج مباشرةً إلى الجريلة!
                     startPt = new XYZ(safeProj.X, safeProj.Y, safeProj.Z - halfH);
                     startTan = new XYZ(0, 0, -1);
+                    endTan = new XYZ(0, 0, -1);
 
-                    double actualDz = Math.Max(RevitUnitHelper.MmToFeet(220.0), startPt.Z - termPt.Z);
-                    double horizB = Math.Sqrt(Math.Pow(termPt.X - startPt.X, 2) + Math.Pow(termPt.Y - startPt.Y, 2));
-                    XYZ bowB = XYZ.Zero;
-                    if (horizB < RevitUnitHelper.MmToFeet(160.0))
-                        bowB = new XYZ(-ductDir.Y, ductDir.X, 0.0) * RevitUnitHelper.MmToFeet(220.0);
+                    double actualDz = Math.Max(RevitUnitHelper.MmToFeet(180.0), startPt.Z - termPt.Z);
+                    // انحناء أفقي خفيف (100 مم) فقط عندما تكون النقطتان على خط رأسي بحت لضمان نجاح 3D Sweep للـ FlexDuct في الريفت
+                    XYZ microBow = horizNowFt < RevitUnitHelper.MmToFeet(80.0)
+                        ? new XYZ(-ductDir.Y, ductDir.X, 0.0) * RevitUnitHelper.MmToFeet(100.0)
+                        : XYZ.Zero;
 
                     p1 = new XYZ(
-                        startPt.X + (termPt.X - startPt.X) * 0.25,
-                        startPt.Y + (termPt.Y - startPt.Y) * 0.25,
-                        startPt.Z - actualDz * 0.38) + bowB;
+                        startPt.X + (termPt.X - startPt.X) * 0.30,
+                        startPt.Y + (termPt.Y - startPt.Y) * 0.30,
+                        startPt.Z - actualDz * 0.35) + microBow;
                     p2 = new XYZ(
-                        startPt.X + (termPt.X - startPt.X) * 0.78,
-                        startPt.Y + (termPt.Y - startPt.Y) * 0.78,
-                        termPt.Z + actualDz * 0.35) + bowB * 0.4;
+                        startPt.X + (termPt.X - startPt.X) * 0.72,
+                        startPt.Y + (termPt.Y - startPt.Y) * 0.72,
+                        termPt.Z + actualDz * 0.32) + microBow * 0.45;
                 }
                 else
                 {
-                    // تفريعة من الجنب (Side Take-Off — SMACNA القياسي): يخرج أفقياً من جدار الصاج الجانبي ناحية الجريلة!
+                    // تفريعة قصيرة من الجنب (Side Take-Off <= 1.2m) للجريلات المجاورة مباشرةً للصاج
                     XYZ sideVec = new XYZ(termPt.X - safeProj.X, termPt.Y - safeProj.Y, 0.0);
                     if (sideVec.GetLength() < RevitUnitHelper.MmToFeet(60.0))
                         sideVec = new XYZ(-ductDir.Y, ductDir.X, 0.0);
@@ -420,12 +478,12 @@ namespace MepAutoBim.Revit.Helpers
 
                     startPt = new XYZ(safeProj.X + sideVec.X * halfW, safeProj.Y + sideVec.Y * halfW, safeProj.Z);
                     startTan = sideVec;
+                    endTan = new XYZ(0, 0, -1);
 
-                    double horiz = Math.Sqrt(Math.Pow(termPt.X - startPt.X, 2) + Math.Pow(termPt.Y - startPt.Y, 2));
-                    double leadOutFt = Math.Max(RevitUnitHelper.MmToFeet(220.0), Math.Min(horiz * 0.55, RevitUnitHelper.MmToFeet(320.0)));
-
-                    p1 = new XYZ(startPt.X + sideVec.X * leadOutFt, startPt.Y + sideVec.Y * leadOutFt, startPt.Z - dz * 0.10);
-                    p2 = new XYZ(termPt.X, termPt.Y, termPt.Z + Math.Max(RevitUnitHelper.MmToFeet(220.0), dz * 0.52));
+                    double dz = Math.Max(RevitUnitHelper.MmToFeet(200.0), startPt.Z - termPt.Z);
+                    double leadOutFt = Math.Max(RevitUnitHelper.MmToFeet(160.0), Math.Min(horizNowFt * 0.48, RevitUnitHelper.MmToFeet(260.0)));
+                    p1 = new XYZ(startPt.X + sideVec.X * leadOutFt, startPt.Y + sideVec.Y * leadOutFt, startPt.Z - dz * 0.12);
+                    p2 = new XYZ(termPt.X, termPt.Y, termPt.Z + Math.Max(RevitUnitHelper.MmToFeet(180.0), dz * 0.50));
                 }
 
                 var pts = new List<XYZ> { startPt, p1, p2, termPt };
@@ -444,18 +502,17 @@ namespace MepAutoBim.Revit.Helpers
                 if (pDia != null && !pDia.IsReadOnly)
                     pDia.Set(diaFt);
 
-                string sideLbl = takeOffFromBottom ? "Bottom" : "Side";
-                AutoSheetAndViewManager.StampElementRunTag(fd, runTag, $"Flex Duct ({sideLbl} Take-Off) Ø{clampedDiaMm:0}mm → Diffuser");
+                string tagMode = isSidePlenumCollar ? "Side-Plenum" : (ductIsRightAbove ? "Short Bottom" : "Short Side");
+                AutoSheetAndViewManager.StampElementRunTag(fd, runTag, $"Flex Duct ({tagMode}) Ø{clampedDiaMm:0}mm → Diffuser");
 
                 doc.Regenerate();
 
                 Connector fdStart = GetUnusedConnectorNearest(fd, startPt);
                 Connector fdEnd = GetUnusedConnectorNearest(fd, termPt);
 
-                // ربط بداية الفليكسيبل بجدار الصاج الجانبي/السفلي بـ Round Collar Take-Off (وليس الوش الأمامي أبداً!)
                 if (fdStart != null)
                 {
-                    try { doc.Create.NewTakeoffFitting(fdStart, branchDuct); } catch { }
+                    try { doc.Create.NewTakeoffFitting(fdStart, effectiveHostDuct); } catch { }
                 }
 
                 if (termConn != null && fdEnd != null && !termConn.IsConnected)
@@ -473,6 +530,48 @@ namespace MepAutoBim.Revit.Helpers
             {
                 return null;
             }
+        }
+
+        private static Duct TryCreateRigidBranchStubToTerminal(
+            Document doc, ElementId mechSysTypeId, Duct parentDuct, ElementId levelId,
+            XYZ projOnParent, XYZ termPt, bool isSidePlenumCollar, XYZ termNormal, string runTag)
+        {
+            try
+            {
+                Parameter pw = parentDuct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
+                Parameter ph = parentDuct.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
+                double parentHalfW = pw != null && pw.HasValue ? pw.AsDouble() * 0.5 : RevitUnitHelper.MmToFeet(150.0);
+                double parentHMm = ph != null && ph.HasValue ? RevitUnitHelper.FeetToMm(ph.AsDouble()) : 200.0;
+
+                // اتجاه عمودي 90° من الصاج الرئيسي نحو الجريلة (منع أي خطوط مائلة!)
+                XYZ delta = new XYZ(termPt.X - projOnParent.X, termPt.Y - projOnParent.Y, 0.0);
+                double dist = delta.GetLength();
+                if (dist < RevitUnitHelper.MmToFeet(450.0)) return null;
+                XYZ dir = delta.Normalize();
+
+                XYZ stubStart = projOnParent + dir * (parentHalfW + RevitUnitHelper.MmToFeet(95.0));
+                // ينتهي الصاج الفرعي فوق الجريلة مباشرةً (مع تمديد 240 مم بعد مركزها حتى يخرج الفليكسيبل من البطن/الجنب وليس من الوش!)
+                double endOffset = isSidePlenumCollar ? (-RevitUnitHelper.MmToFeet(320.0)) : RevitUnitHelper.MmToFeet(240.0);
+                XYZ stubEnd = new XYZ(termPt.X, termPt.Y, projOnParent.Z) + dir * endOffset;
+
+                if (stubStart.DistanceTo(stubEnd) < RevitUnitHelper.MmToFeet(240.0)) return null;
+
+                double stubW = 200.0;
+                double stubH = Math.Min(200.0, Math.Max(150.0, parentHMm));
+                Duct stub = Duct.Create(doc, mechSysTypeId, parentDuct.GetTypeId(), levelId, stubStart, stubEnd);
+                if (stub == null) return null;
+
+                Parameter sw = stub.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
+                Parameter sh = stub.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
+                if (sw != null && !sw.IsReadOnly) sw.Set(RevitUnitHelper.MmToFeet(stubW));
+                if (sh != null && !sh.IsReadOnly) sh.Set(RevitUnitHelper.MmToFeet(stubH));
+                AutoSheetAndViewManager.StampElementRunTag(stub, runTag, $"Rigid Sub-Branch {stubW:0}x{stubH:0} (Short Flex Guard)");
+
+                doc.Regenerate();
+                TryConnectTakeoffAt(doc, parentDuct, stub, projOnParent);
+                return stub;
+            }
+            catch { return null; }
         }
 
         /// <summary>

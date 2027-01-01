@@ -21,7 +21,7 @@ namespace MepAutoBim.Revit.UI
         private readonly TextBlock _lblPipeRoutingStatus, _lblDuctRoutingStatus;
 
         private readonly WpfComboBox _cmbSpkPend, _cmbSpkUp, _cmbFhc, _cmbZcv, _cmbTdv, _cmbPrv, _cmbBreeching;
-        private readonly WpfComboBox _cmbDiffuser, _cmbRetGrille, _cmbLowRetGrille, _cmbDuctedSplit, _cmbSmokeGrille, _cmbVcd, _cmbFsd, _cmbSefFan;
+        private readonly WpfComboBox _cmbDiffuser, _cmbLinearSlot, _cmbRetGrille, _cmbLowRetGrille, _cmbDuctedSplit, _cmbSmokeGrille, _cmbVcd, _cmbFsd, _cmbSefFan;
         private readonly WpfComboBox _cmbSmokeDet, _cmbHeatDet, _cmbCoSensor, _cmbMcp, _cmbSiren, _cmbEmLight, _cmbExitSign, _cmbEscapeArrow;
         private readonly WpfComboBox _cmbPerson, _cmbExitRegion;
 
@@ -149,6 +149,7 @@ namespace MepAutoBim.Revit.UI
             var gHvac = MakeGrid();
             r = 0;
             _cmbDiffuser = MakeFamilyCombo(termList, _profile.SupplyDiffuserFamily, "supply", "diffuser");
+            _cmbLinearSlot = MakeFamilyCombo(termList, _profile.LinearSlotDiffuserFamily, "slot", "linear");
             _cmbRetGrille = MakeFamilyCombo(termList, _profile.ReturnGrilleFamily, "return diffuser", "return grille", "return");
             _cmbLowRetGrille = MakeFamilyCombo(termList, _profile.LowReturnGrilleFamily, "sidewall return", "low return", "return grille");
             _cmbDuctedSplit = MakeFamilyCombo(fanList, _profile.DuctedSplitUnitFamily, "fcu", "fan coil", "ducted split", "concealed");
@@ -156,7 +157,8 @@ namespace MepAutoBim.Revit.UI
             _cmbVcd = MakeFamilyCombo(ductAccList, _profile.VolumeDamperVcdFamily, "vcd", "volume", "balancing", "damper");
             _cmbFsd = MakeFamilyCombo(ductAccList, _profile.FireSmokeDamperFsdFamily, "fsd", "fire", "smoke");
             _cmbSefFan = MakeFamilyCombo(fanList, _profile.SmokeFanSefFamily, "sef", "smoke fan", "exhaust fan", "extract fan");
-            AddRow(gHvac, r++, "Supply Diffuser (ديفيوزر التكييف):", _cmbDiffuser);
+            AddRow(gHvac, r++, "Supply Diffuser 60×60 (ديفيوزر مربع):", _cmbDiffuser);
+            AddRow(gHvac, r++, "Linear Slot + Plenum (سلوت ديفيوزر + بلينام):", _cmbLinearSlot);
             AddRow(gHvac, r++, "Ceiling Return Grille (جريلة سيلينج ريتيرن):", _cmbRetGrille);
             AddRow(gHvac, r++, "Low-Level Return Grille (جريلة لو ريتيرن):", _cmbLowRetGrille);
             AddRow(gHvac, r++, "Ducted Split Unit (ماكينة اسبليت دكتد):", _cmbDuctedSplit);
@@ -238,6 +240,7 @@ namespace MepAutoBim.Revit.UI
             _profile.BreechingInletFamily = SelectedStr(_cmbBreeching);
 
             _profile.SupplyDiffuserFamily = SelectedStr(_cmbDiffuser);
+            _profile.LinearSlotDiffuserFamily = SelectedStr(_cmbLinearSlot);
             _profile.ReturnGrilleFamily = SelectedStr(_cmbRetGrille);
             _profile.LowReturnGrilleFamily = SelectedStr(_cmbLowRetGrille);
             _profile.DuctedSplitUnitFamily = SelectedStr(_cmbDuctedSplit);

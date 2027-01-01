@@ -43,7 +43,8 @@ namespace MepAutoBim.Revit.Mapping
         GasReleasingPanel = 27,
         ManualReleaseAbort = 28,
         WallSplitIndoorUnit = 29,
-        WallSplitOutdoorUnit = 30
+        WallSplitOutdoorUnit = 30,
+        LinearSlotDiffuserPlenum = 31
     }
 
     public class StandardFamilySpec
@@ -112,7 +113,8 @@ namespace MepAutoBim.Revit.Mapping
                 { StandardMepFamilyKind.GasReleasingPanel,    new StandardFamilySpec { Kind = StandardMepFamilyKind.GasReleasingPanel,    FamilyFileName = "MepAutoBim_Gas_Panel_v4",          SymbolCode = "GRCP", TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 450,  DepthMm = 140, HeightMm = 550,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 215, G = 35,  B = 45  } },
                 { StandardMepFamilyKind.ManualReleaseAbort,   new StandardFamilySpec { Kind = StandardMepFamilyKind.ManualReleaseAbort,   FamilyFileName = "MepAutoBim_Manual_Release_v4",     SymbolCode = "MRS",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 180,  DepthMm = 65,  HeightMm = 120,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 235, G = 165, B = 20  } },
                 { StandardMepFamilyKind.WallSplitIndoorUnit,  new StandardFamilySpec { Kind = StandardMepFamilyKind.WallSplitIndoorUnit,  FamilyFileName = "MepAutoBim_Wall_Split_IDU_v4",     SymbolCode = "IDU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 1050, DepthMm = 240, HeightMm = 310,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new string[0], R = 30,  G = 140, B = 225 } },
-                { StandardMepFamilyKind.WallSplitOutdoorUnit, new StandardFamilySpec { Kind = StandardMepFamilyKind.WallSplitOutdoorUnit, FamilyFileName = "MepAutoBim_Split_ODU_v4",          SymbolCode = "ODU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 850,  DepthMm = 340, HeightMm = 680,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 60,  G = 110, B = 165 } }
+                { StandardMepFamilyKind.WallSplitOutdoorUnit, new StandardFamilySpec { Kind = StandardMepFamilyKind.WallSplitOutdoorUnit, FamilyFileName = "MepAutoBim_Split_ODU_v4",          SymbolCode = "ODU",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 850,  DepthMm = 340, HeightMm = 680,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 60,  G = 110, B = 165 } },
+                { StandardMepFamilyKind.LinearSlotDiffuserPlenum, new StandardFamilySpec { Kind = StandardMepFamilyKind.LinearSlotDiffuserPlenum, FamilyFileName = "MepAutoBim_Linear_Slot_Plenum_v5", SymbolCode = "LSD",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 1200, DepthMm = 160, HeightMm = 250,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new string[0], R = 14,  G = 165, B = 233 } }
             };
 
         public static StandardFamilySpec GetSpec(StandardMepFamilyKind kind) => Specs[kind];
@@ -587,6 +589,10 @@ namespace MepAutoBim.Revit.Mapping
                     {
                         BuildWallSplitOduGeometry(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
                     }
+                    else if (spec.Kind == StandardMepFamilyKind.LinearSlotDiffuserPlenum)
+                    {
+                        BuildLinearSlotDiffuserWithSidePlenumBox(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+                    }
                     else
                     {
                         BuildSimpleExtrusion(famDoc, spec);
@@ -826,6 +832,55 @@ namespace MepAutoBim.Revit.Mapping
             CreateBoxExtrusion(famDoc, -wMm * 0.36, 0.0, 0.0, 120.0, dMm + 60.0, 40.0);
             CreateBoxExtrusion(famDoc, wMm * 0.36, 0.0, 0.0, 120.0, dMm + 60.0, 40.0);
             CreateBoxExtrusion(famDoc, -wMm * 0.14, (dMm * 0.5) + 15.0, 140.0, 420.0, 30.0, 420.0);
+        }
+
+        /// <summary>
+        /// يبني فاميلي سلوت ديفيوزر خطي (1200×120 مم) مع بلينام بوكس علوي (Plenum Box 1160×160×220 مم)
+        /// وعنق ربط دائري جانبي (Side Spigot Ø 200mm) على جنب البلينام بوكس للربط بالفليكسيبل من الجنب!
+        /// </summary>
+        private static void BuildLinearSlotDiffuserWithSidePlenumBox(Document famDoc, double lenXMm, double boxDepthYMm, double totalHMm)
+        {
+            // 1) إطار وجه السلوت ديفيوزر عند منسوب السقف (Z = 0..24mm)
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, 0.0, lenXMm, 120.0, 24.0);
+            // 2) البلينام بوكس المعزول فوق السلوت مباشرةً (Plenum Box: Z = 24..244mm)
+            double boxH = Math.Max(200.0, totalHMm - 24.0);
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, 24.0, lenXMm - 40.0, boxDepthYMm, boxH);
+
+            // 3) عنق التوصيل الجانبي الدائري (Side Collar Spigot Ø 200mm) بارز من جنب البلينام بوكس (+Y) للربط بالفليكسيبل!
+            double collarRadFt = RevitUnitHelper.MmToFeet(100.0); // 8" (Ø 200mm)
+            double collarCenterZFt = RevitUnitHelper.MmToFeet(24.0 + boxH * 0.5);
+            double boxSideYFt = RevitUnitHelper.MmToFeet(boxDepthYMm * 0.5);
+            double collarLenFt = RevitUnitHelper.MmToFeet(80.0);
+
+            try
+            {
+                Plane sidePlane = Plane.CreateByNormalAndOrigin(XYZ.BasisY, new XYZ(0.0, boxSideYFt, collarCenterZFt));
+                SketchPlane sp = SketchPlane.Create(famDoc, sidePlane);
+                var arr = new CurveArray();
+                XYZ p0 = new XYZ(collarRadFt, boxSideYFt, collarCenterZFt);
+                XYZ p1 = new XYZ(-collarRadFt, boxSideYFt, collarCenterZFt);
+                XYZ pTop = new XYZ(0.0, boxSideYFt, collarCenterZFt + collarRadFt);
+                XYZ pBot = new XYZ(0.0, boxSideYFt, collarCenterZFt - collarRadFt);
+                arr.Append(Arc.Create(p0, p1, pTop));
+                arr.Append(Arc.Create(p1, p0, pBot));
+                var loops = new CurveArrArray();
+                loops.Append(arr);
+
+                Extrusion sideCollar = famDoc.FamilyCreate.NewExtrusion(true, loops, sp, collarLenFt);
+                famDoc.Regenerate();
+
+                Reference sideFaceRef = FindPlanarFaceRef(sideCollar, XYZ.BasisY);
+                if (sideFaceRef != null)
+                {
+                    ConnectorElement c = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.SupplyAir, ConnectorProfileType.Round, sideFaceRef);
+                    if (c != null)
+                    {
+                        Parameter pRad = c.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                        if (pRad != null && !pRad.IsReadOnly) pRad.Set(collarRadFt);
+                    }
+                }
+            }
+            catch { }
         }
 
         private static void BuildSimpleExtrusion(Document famDoc, StandardFamilySpec spec)
