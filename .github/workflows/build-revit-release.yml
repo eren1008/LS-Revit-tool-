@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release Version (e.g. 2.0.0)'
+        description: 'Release Version (e.g. 2.1.0)'
         required: true
-        default: '2.0.0'
+        default: '2.1.0'
       release_notes:
         description: 'Release Notes (ما الجديد في الإصدار)'
         required: false
