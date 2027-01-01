@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
+using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.DB.Structure;
 using MepAutoBim.Revit.Helpers;
 using RevitAppServices = Autodesk.Revit.ApplicationServices.Application;
@@ -44,18 +46,19 @@ namespace MepAutoBim.Revit.Mapping
         public double DepthMm { get; set; }
         public double HeightMm { get; set; }
         public bool IsCylinder { get; set; }
+        public bool CenterVertically { get; set; }
+        public string[] OfficialLibraryGlobs { get; set; } = new string[0];
         public byte R { get; set; }
         public byte G { get; set; }
         public byte B { get; set; }
     }
 
     /// <summary>
-    /// محرك الفاميليز القياسية المدمج داخل البرنامج (v1.4.0):
-    /// 1) يولّد ملفات Revit Family (.rfa) قياسية حقيقية 3D+2D في %LOCALAPPDATA%\MepAutoBim\StandardFamilies\
-    ///    تلقائياً باستخدام قوالب Revit (.rft) إن وُجدت ويحمّلها مباشرةً إلى المشروع (doc.LoadFamily)
-    /// 2) وإذا لم تتوفر قوالب .rft على جهاز المستخدم: ينشئ مجسماً ثلاثي الأبعاد حقيقياً في نفس الكاتيجوري
-    ///    (DirectShape 3D Solid) + رمز المخطط القياسي (NFPA / ASHRAE / BS 5266) على الشيت المستقل بدون أي تعطل
-    ///    ودون اختيار فاميليز خاطئة مثل Duplex Receptacle أو Brick Standard!
+    /// محرك الفاميليز القياسية المدمج (v1.5.0):
+    /// 1) يبحث أولاً عن فاميليز Autodesk الأصلية المثبّتة على الجهاز (Sprinkler Pendent, Volume Damper, Diffuser...) ويحمّلها تلقائياً
+    /// 2) وإذا لم تتوفر مكتبة Autodesk: يولّد فاميليز .rfa قياسية حقيقية ثلاثية الأبعاد بمجسمات هندسية واقعية
+    ///    ومزودة بـ MEP Connectors حقيقية (PipeConnector للرشاش، و2 DuctConnector للـ VCD في منتصف الصاج، وDuctConnector للديفيوزر)
+    ///    حتى يرتبط كل شيء فعلياً بالشبكة وتعمل ميزة TAB على كامل الرسمة!
     /// </summary>
     public static class BuiltInStandardFamilyEngine
     {
@@ -64,32 +67,32 @@ namespace MepAutoBim.Revit.Mapping
         public static string FamiliesCacheFolder => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "MepAutoBim",
-            "StandardFamilies");
+            "StandardFamilies_v3");
 
         private static readonly Dictionary<StandardMepFamilyKind, StandardFamilySpec> Specs =
             new Dictionary<StandardMepFamilyKind, StandardFamilySpec>
             {
-                { StandardMepFamilyKind.PendentSprinkler,     new StandardFamilySpec { Kind = StandardMepFamilyKind.PendentSprinkler,     FamilyFileName = "MepAutoBim_Sprinkler_Pendent",  SymbolCode = "SPK",  TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 70,   DepthMm = 70,  HeightMm = 85,   IsCylinder = true,  R = 220, G = 38,  B = 38  } },
-                { StandardMepFamilyKind.UprightSprinkler,     new StandardFamilySpec { Kind = StandardMepFamilyKind.UprightSprinkler,     FamilyFileName = "MepAutoBim_Sprinkler_Upright",  SymbolCode = "SPKU", TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 70,   DepthMm = 70,  HeightMm = 85,   IsCylinder = true,  R = 200, G = 30,  B = 30  } },
-                { StandardMepFamilyKind.FireHoseCabinet,      new StandardFamilySpec { Kind = StandardMepFamilyKind.FireHoseCabinet,      FamilyFileName = "MepAutoBim_FHC_Cabinet",        SymbolCode = "FHC",  TargetCategory = BuiltInCategory.OST_SpecialityEquipment, WidthMm = 800,  DepthMm = 260, HeightMm = 800,  IsCylinder = false, R = 215, G = 25,  B = 25  } },
-                { StandardMepFamilyKind.ZoneControlValve,     new StandardFamilySpec { Kind = StandardMepFamilyKind.ZoneControlValve,     FamilyFileName = "MepAutoBim_ZCV_Assembly",       SymbolCode = "ZCV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 320,  DepthMm = 220, HeightMm = 260,  IsCylinder = false, R = 220, G = 55,  B = 20  } },
-                { StandardMepFamilyKind.TestDrainValve,       new StandardFamilySpec { Kind = StandardMepFamilyKind.TestDrainValve,       FamilyFileName = "MepAutoBim_TDV_Valve",          SymbolCode = "TDV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 180,  DepthMm = 140, HeightMm = 180,  IsCylinder = false, R = 200, G = 80,  B = 20  } },
-                { StandardMepFamilyKind.PressureReducingValve,new StandardFamilySpec { Kind = StandardMepFamilyKind.PressureReducingValve,FamilyFileName = "MepAutoBim_PRV_Valve",          SymbolCode = "PRV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 260,  DepthMm = 180, HeightMm = 220,  IsCylinder = false, R = 190, G = 45,  B = 90  } },
-                { StandardMepFamilyKind.BreechingInlet,       new StandardFamilySpec { Kind = StandardMepFamilyKind.BreechingInlet,       FamilyFileName = "MepAutoBim_Breeching_Inlet",    SymbolCode = "FDC",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 500,  DepthMm = 280, HeightMm = 450,  IsCylinder = false, R = 220, G = 20,  B = 20  } },
-                { StandardMepFamilyKind.SupplyDiffuser,       new StandardFamilySpec { Kind = StandardMepFamilyKind.SupplyDiffuser,       FamilyFileName = "MepAutoBim_Supply_Diffuser",    SymbolCode = "SCD",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 600,  DepthMm = 600, HeightMm = 140,  IsCylinder = false, R = 25,  G = 140, B = 220 } },
-                { StandardMepFamilyKind.SmokeGrille,          new StandardFamilySpec { Kind = StandardMepFamilyKind.SmokeGrille,          FamilyFileName = "MepAutoBim_Smoke_Grille",       SymbolCode = "SMG",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 600,  DepthMm = 300, HeightMm = 140,  IsCylinder = false, R = 35,  G = 165, B = 155 } },
-                { StandardMepFamilyKind.VolumeDamperVcd,      new StandardFamilySpec { Kind = StandardMepFamilyKind.VolumeDamperVcd,      FamilyFileName = "MepAutoBim_Damper_VCD",         SymbolCode = "VCD",  TargetCategory = BuiltInCategory.OST_DuctAccessory,       WidthMm = 400,  DepthMm = 180, HeightMm = 300,  IsCylinder = false, R = 40,  G = 125, B = 205 } },
-                { StandardMepFamilyKind.FireSmokeDamperFsd,   new StandardFamilySpec { Kind = StandardMepFamilyKind.FireSmokeDamperFsd,   FamilyFileName = "MepAutoBim_Damper_FSD",         SymbolCode = "FSD",  TargetCategory = BuiltInCategory.OST_DuctAccessory,       WidthMm = 450,  DepthMm = 220, HeightMm = 350,  IsCylinder = false, R = 225, G = 70,  B = 20  } },
-                { StandardMepFamilyKind.SmokeFanSef,          new StandardFamilySpec { Kind = StandardMepFamilyKind.SmokeFanSef,          FamilyFileName = "MepAutoBim_Smoke_Fan_SEF",      SymbolCode = "SEF",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 1100, DepthMm = 850, HeightMm = 750,  IsCylinder = false, R = 20,  G = 135, B = 135 } },
-                { StandardMepFamilyKind.SmokeDetector,        new StandardFamilySpec { Kind = StandardMepFamilyKind.SmokeDetector,        FamilyFileName = "MepAutoBim_Smoke_Detector_SD",  SymbolCode = "SD",   TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 120,  DepthMm = 120, HeightMm = 55,   IsCylinder = true,  R = 215, G = 45,  B = 45  } },
-                { StandardMepFamilyKind.HeatDetector,         new StandardFamilySpec { Kind = StandardMepFamilyKind.HeatDetector,         FamilyFileName = "MepAutoBim_Heat_Detector_HD",   SymbolCode = "HD",   TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 120,  DepthMm = 120, HeightMm = 55,   IsCylinder = true,  R = 235, G = 115, B = 20  } },
-                { StandardMepFamilyKind.CoSensor,             new StandardFamilySpec { Kind = StandardMepFamilyKind.CoSensor,             FamilyFileName = "MepAutoBim_CO_Sensor",          SymbolCode = "CO",   TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 140,  DepthMm = 90,  HeightMm = 55,   IsCylinder = false, R = 15,  G = 180, B = 195 } },
-                { StandardMepFamilyKind.ManualCallPoint,      new StandardFamilySpec { Kind = StandardMepFamilyKind.ManualCallPoint,      FamilyFileName = "MepAutoBim_MCP_BreakGlass",     SymbolCode = "MCP",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 110,  DepthMm = 60,  HeightMm = 110,  IsCylinder = false, R = 225, G = 25,  B = 25  } },
-                { StandardMepFamilyKind.HornStrobeSiren,      new StandardFamilySpec { Kind = StandardMepFamilyKind.HornStrobeSiren,      FamilyFileName = "MepAutoBim_Horn_Strobe_Siren",  SymbolCode = "H/S",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 130,  DepthMm = 70,  HeightMm = 130,  IsCylinder = false, R = 195, G = 45,  B = 165 } },
-                { StandardMepFamilyKind.EmergencyLight,       new StandardFamilySpec { Kind = StandardMepFamilyKind.EmergencyLight,       FamilyFileName = "MepAutoBim_Emergency_Light",    SymbolCode = "EM",   TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 320,  DepthMm = 110, HeightMm = 65,   IsCylinder = false, R = 230, G = 160, B = 15  } },
-                { StandardMepFamilyKind.ExitSign,             new StandardFamilySpec { Kind = StandardMepFamilyKind.ExitSign,             FamilyFileName = "MepAutoBim_EXIT_Sign",          SymbolCode = "EXIT", TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 360,  DepthMm = 55,  HeightMm = 180,  IsCylinder = false, R = 16,  G = 175, B = 85  } },
-                { StandardMepFamilyKind.EscapeDirectionSign,  new StandardFamilySpec { Kind = StandardMepFamilyKind.EscapeDirectionSign,  FamilyFileName = "MepAutoBim_Escape_Dir_Sign",    SymbolCode = "ESC",  TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 360,  DepthMm = 55,  HeightMm = 180,  IsCylinder = false, R = 16,  G = 175, B = 85  } },
-                { StandardMepFamilyKind.StandingPerson,       new StandardFamilySpec { Kind = StandardMepFamilyKind.StandingPerson,       FamilyFileName = "MepAutoBim_Standing_Person",    SymbolCode = "MAN",  TargetCategory = BuiltInCategory.OST_Entourage,           WidthMm = 440,  DepthMm = 280, HeightMm = 1720, IsCylinder = true,  R = 30,  G = 144, B = 255 } }
+                { StandardMepFamilyKind.PendentSprinkler,     new StandardFamilySpec { Kind = StandardMepFamilyKind.PendentSprinkler,     FamilyFileName = "MepAutoBim_Sprinkler_Pendent_v3",  SymbolCode = "SPK",  TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 64,   DepthMm = 64,  HeightMm = 95,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Sprinkler*Pendent*.rfa", "*Pendent*Sprinkler*.rfa", "*Sprinkler*.rfa" }, R = 220, G = 38,  B = 38  } },
+                { StandardMepFamilyKind.UprightSprinkler,     new StandardFamilySpec { Kind = StandardMepFamilyKind.UprightSprinkler,     FamilyFileName = "MepAutoBim_Sprinkler_Upright_v3",  SymbolCode = "SPKU", TargetCategory = BuiltInCategory.OST_Sprinklers,          WidthMm = 64,   DepthMm = 64,  HeightMm = 95,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Sprinkler*Upright*.rfa", "*Upright*Sprinkler*.rfa" }, R = 200, G = 30,  B = 30  } },
+                { StandardMepFamilyKind.FireHoseCabinet,      new StandardFamilySpec { Kind = StandardMepFamilyKind.FireHoseCabinet,      FamilyFileName = "MepAutoBim_FHC_Cabinet_v3",        SymbolCode = "FHC",  TargetCategory = BuiltInCategory.OST_SpecialityEquipment, WidthMm = 800,  DepthMm = 260, HeightMm = 800,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Fire*Hose*Cabinet*.rfa", "*Fire*Extinguisher*Cabinet*.rfa" }, R = 215, G = 25,  B = 25  } },
+                { StandardMepFamilyKind.ZoneControlValve,     new StandardFamilySpec { Kind = StandardMepFamilyKind.ZoneControlValve,     FamilyFileName = "MepAutoBim_ZCV_Assembly_v3",       SymbolCode = "ZCV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 260,  DepthMm = 180, HeightMm = 200,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Gate*Valve*.rfa", "*Butterfly*Valve*.rfa" }, R = 220, G = 55,  B = 20  } },
+                { StandardMepFamilyKind.TestDrainValve,       new StandardFamilySpec { Kind = StandardMepFamilyKind.TestDrainValve,       FamilyFileName = "MepAutoBim_TDV_Valve_v3",          SymbolCode = "TDV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 160,  DepthMm = 120, HeightMm = 140,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Ball*Valve*.rfa", "*Drain*Valve*.rfa" }, R = 200, G = 80,  B = 20  } },
+                { StandardMepFamilyKind.PressureReducingValve,new StandardFamilySpec { Kind = StandardMepFamilyKind.PressureReducingValve,FamilyFileName = "MepAutoBim_PRV_Valve_v3",          SymbolCode = "PRV",  TargetCategory = BuiltInCategory.OST_PipeAccessory,       WidthMm = 220,  DepthMm = 160, HeightMm = 180,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Pressure*Reducing*.rfa", "*PRV*.rfa" }, R = 190, G = 45,  B = 90  } },
+                { StandardMepFamilyKind.BreechingInlet,       new StandardFamilySpec { Kind = StandardMepFamilyKind.BreechingInlet,       FamilyFileName = "MepAutoBim_Breeching_Inlet_v3",    SymbolCode = "FDC",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 450,  DepthMm = 250, HeightMm = 400,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Siamese*.rfa", "*Fire*Department*Connection*.rfa" }, R = 220, G = 20,  B = 20  } },
+                { StandardMepFamilyKind.SupplyDiffuser,       new StandardFamilySpec { Kind = StandardMepFamilyKind.SupplyDiffuser,       FamilyFileName = "MepAutoBim_Supply_Diffuser_v3",    SymbolCode = "SCD",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 600,  DepthMm = 600, HeightMm = 140,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Supply*Diffuser*Round*.rfa", "*Supply*Diffuser*.rfa" }, R = 25,  G = 140, B = 220 } },
+                { StandardMepFamilyKind.SmokeGrille,          new StandardFamilySpec { Kind = StandardMepFamilyKind.SmokeGrille,          FamilyFileName = "MepAutoBim_Smoke_Grille_v3",       SymbolCode = "SMG",  TargetCategory = BuiltInCategory.OST_DuctTerminal,        WidthMm = 600,  DepthMm = 300, HeightMm = 140,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Exhaust*Grill*.rfa", "*Return*Diffuser*.rfa" }, R = 35,  G = 165, B = 155 } },
+                { StandardMepFamilyKind.VolumeDamperVcd,      new StandardFamilySpec { Kind = StandardMepFamilyKind.VolumeDamperVcd,      FamilyFileName = "MepAutoBim_Damper_VCD_v3",         SymbolCode = "VCD",  TargetCategory = BuiltInCategory.OST_DuctAccessory,       WidthMm = 140,  DepthMm = 300, HeightMm = 250,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Balancing*Damper*Rect*.rfa", "*Volume*Damper*Rect*.rfa", "*Damper*Rect*.rfa" }, R = 40,  G = 125, B = 205 } },
+                { StandardMepFamilyKind.FireSmokeDamperFsd,   new StandardFamilySpec { Kind = StandardMepFamilyKind.FireSmokeDamperFsd,   FamilyFileName = "MepAutoBim_Damper_FSD_v3",         SymbolCode = "FSD",  TargetCategory = BuiltInCategory.OST_DuctAccessory,       WidthMm = 180,  DepthMm = 350, HeightMm = 300,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Fire*Damper*Rect*.rfa", "*Fire*Smoke*Damper*.rfa" }, R = 225, G = 70,  B = 20  } },
+                { StandardMepFamilyKind.SmokeFanSef,          new StandardFamilySpec { Kind = StandardMepFamilyKind.SmokeFanSef,          FamilyFileName = "MepAutoBim_Smoke_Fan_SEF_v3",      SymbolCode = "SEF",  TargetCategory = BuiltInCategory.OST_MechanicalEquipment, WidthMm = 1000, DepthMm = 800, HeightMm = 700,  IsCylinder = false, CenterVertically = true,  OfficialLibraryGlobs = new[] { "*Inline*Fan*.rfa", "*Exhaust*Fan*.rfa" }, R = 20,  G = 135, B = 135 } },
+                { StandardMepFamilyKind.SmokeDetector,        new StandardFamilySpec { Kind = StandardMepFamilyKind.SmokeDetector,        FamilyFileName = "MepAutoBim_Smoke_Detector_SD_v3",  SymbolCode = "SD",   TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 110,  DepthMm = 110, HeightMm = 50,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Smoke*Detector*.rfa" }, R = 215, G = 45,  B = 45  } },
+                { StandardMepFamilyKind.HeatDetector,         new StandardFamilySpec { Kind = StandardMepFamilyKind.HeatDetector,         FamilyFileName = "MepAutoBim_Heat_Detector_HD_v3",   SymbolCode = "HD",   TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 110,  DepthMm = 110, HeightMm = 50,   IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*Heat*Detector*.rfa" }, R = 235, G = 115, B = 20  } },
+                { StandardMepFamilyKind.CoSensor,             new StandardFamilySpec { Kind = StandardMepFamilyKind.CoSensor,             FamilyFileName = "MepAutoBim_CO_Sensor_v3",          SymbolCode = "CO",   TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 130,  DepthMm = 85,  HeightMm = 50,   IsCylinder = false, CenterVertically = false, R = 15,  G = 180, B = 195 } },
+                { StandardMepFamilyKind.ManualCallPoint,      new StandardFamilySpec { Kind = StandardMepFamilyKind.ManualCallPoint,      FamilyFileName = "MepAutoBim_MCP_BreakGlass_v3",     SymbolCode = "MCP",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 100,  DepthMm = 55,  HeightMm = 100,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Pull*Station*.rfa", "*Manual*Call*.rfa" }, R = 225, G = 25,  B = 25  } },
+                { StandardMepFamilyKind.HornStrobeSiren,      new StandardFamilySpec { Kind = StandardMepFamilyKind.HornStrobeSiren,      FamilyFileName = "MepAutoBim_Horn_Strobe_Siren_v3",  SymbolCode = "H/S",  TargetCategory = BuiltInCategory.OST_FireAlarmDevices,    WidthMm = 125,  DepthMm = 65,  HeightMm = 125,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Horn*Strobe*.rfa", "*Strobe*.rfa" }, R = 195, G = 45,  B = 165 } },
+                { StandardMepFamilyKind.EmergencyLight,       new StandardFamilySpec { Kind = StandardMepFamilyKind.EmergencyLight,       FamilyFileName = "MepAutoBim_Emergency_Light_v3",    SymbolCode = "EM",   TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 320,  DepthMm = 110, HeightMm = 60,   IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Emergency*Light*.rfa" }, R = 230, G = 160, B = 15  } },
+                { StandardMepFamilyKind.ExitSign,             new StandardFamilySpec { Kind = StandardMepFamilyKind.ExitSign,             FamilyFileName = "MepAutoBim_EXIT_Sign_v3",          SymbolCode = "EXIT", TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 360,  DepthMm = 50,  HeightMm = 180,  IsCylinder = false, CenterVertically = false, OfficialLibraryGlobs = new[] { "*Exit*Sign*.rfa" }, R = 16,  G = 175, B = 85  } },
+                { StandardMepFamilyKind.EscapeDirectionSign,  new StandardFamilySpec { Kind = StandardMepFamilyKind.EscapeDirectionSign,  FamilyFileName = "MepAutoBim_Escape_Dir_Sign_v3",    SymbolCode = "ESC",  TargetCategory = BuiltInCategory.OST_LightingFixtures,    WidthMm = 360,  DepthMm = 50,  HeightMm = 180,  IsCylinder = false, CenterVertically = false, R = 16,  G = 175, B = 85  } },
+                { StandardMepFamilyKind.StandingPerson,       new StandardFamilySpec { Kind = StandardMepFamilyKind.StandingPerson,       FamilyFileName = "MepAutoBim_Standing_Person_v3",    SymbolCode = "MAN",  TargetCategory = BuiltInCategory.OST_Entourage,           WidthMm = 440,  DepthMm = 280, HeightMm = 1720, IsCylinder = true,  CenterVertically = false, OfficialLibraryGlobs = new[] { "*RPC*Male*.rfa", "*RPC*Female*.rfa", "*Person*.rfa" }, R = 30,  G = 144, B = 255 } }
             };
 
         public static StandardFamilySpec GetSpec(StandardMepFamilyKind kind) => Specs[kind];
@@ -102,7 +105,7 @@ namespace MepAutoBim.Revit.Mapping
         }
 
         /// <summary>
-        /// يبني ملفات الـ .rfa القياسية تلقائياً على القرص (مرة واحدة فقط خارج أي Transaction) باستخدام قوالب Revit (.rft)
+        /// يجهّز المكتبة القياسية .rfa خارج أي Transaction (ينسخ الفاميليز الرسمية من مكتبة Autodesk إن وُجدت، وإلا يبني فاميليز واقعية مع MEP Connectors!)
         /// </summary>
         public static int PrebuildStandardRfaLibrary(RevitAppServices app, params StandardMepFamilyKind[] kinds)
         {
@@ -110,32 +113,41 @@ namespace MepAutoBim.Revit.Mapping
             Directory.CreateDirectory(FamiliesCacheFolder);
 
             string baseRft = LocateBestFamilyTemplate(app);
-            if (string.IsNullOrEmpty(baseRft)) return 0;
-
             var targetList = (kinds != null && kinds.Length > 0)
                 ? kinds
                 : (StandardMepFamilyKind[])Enum.GetValues(typeof(StandardMepFamilyKind));
 
-            int builtOrCached = 0;
+            int ready = 0;
             foreach (var k in targetList)
             {
                 var spec = Specs[k];
                 string rfaPath = Path.Combine(FamiliesCacheFolder, spec.FamilyFileName + ".rfa");
                 if (File.Exists(rfaPath) && new FileInfo(rfaPath).Length > 10000)
                 {
-                    builtOrCached++;
+                    ready++;
                     continue;
                 }
 
-                if (TryBuildNativeRfaFile(app, baseRft, spec, rfaPath))
-                    builtOrCached++;
+                // 1) أولاً: البحث عن الفاميلي الرسمية من مكتبة Autodesk Revit المثبّتة على الجهاز
+                string officialHit = FindOfficialAutodeskLibraryRfa(app, spec.OfficialLibraryGlobs);
+                if (!string.IsNullOrEmpty(officialHit))
+                {
+                    try
+                    {
+                        File.Copy(officialHit, rfaPath, overwrite: true);
+                        ready++;
+                        continue;
+                    }
+                    catch { }
+                }
+
+                // 2) ثانياً: بناء فاميلي .rfa واقعية ثلاثية الأبعاد مع MEP Connectors حقيقية!
+                if (!string.IsNullOrEmpty(baseRft) && TryBuildRealisticMepRfaFile(app, baseRft, spec, rfaPath))
+                    ready++;
             }
-            return builtOrCached;
+            return ready;
         }
 
-        /// <summary>
-        /// يحمّل جميع الفاميليز القياسية المدمجة إلى المشروع النشط دفعة واحدة (يُستدعى داخل Transaction)
-        /// </summary>
         public static int LoadAllBuiltInFamiliesIntoDocument(Document doc, params StandardMepFamilyKind[] kinds)
         {
             if (doc == null) return 0;
@@ -152,15 +164,12 @@ namespace MepAutoBim.Revit.Mapping
             return loaded;
         }
 
-        /// <summary>
-        /// يبحث عن الفاميلي المختارة أو يحمّل الفاميلي القياسية المدمجة .rfa (ولا يعيد أبداً فاميلي غير متعلقة كـ GFCI أو Brick!)
-        /// </summary>
         public static FamilySymbol ResolveOrLoadStandardSymbol(Document doc, StandardMepFamilyKind kind, string mappedName)
         {
             if (doc == null) return null;
             var spec = Specs[kind];
 
-            // 1. إذا اختار المهندس فاميلي حقيقية من المشروع يدوياً
+            // 1. إذا اختار المهندس فاميلي محددة من المشروع يدوياً
             if (!IsBuiltInSelection(mappedName))
             {
                 var exact = new FilteredElementCollector(doc)
@@ -174,7 +183,7 @@ namespace MepAutoBim.Revit.Mapping
                 }
             }
 
-            // 2. هل الفاميلي القياسية المدمجة محمّلة بالفعل في المشروع؟
+            // 2. هل الفاميلي القياسية v2 محمّلة بالفعل في المشروع؟
             var existingStd = new FilteredElementCollector(doc)
                 .OfClass(typeof(FamilySymbol))
                 .Cast<FamilySymbol>()
@@ -185,7 +194,7 @@ namespace MepAutoBim.Revit.Mapping
                 return existingStd;
             }
 
-            // 3. تحميل ملف .rfa القياسي من الكاش مباشرةً إلى المشروع
+            // 3. تحميل ملف .rfa من الكاش (الذي يضم إما الفاميلي الرسمية من Autodesk أو الفاميلي الواقعية v2 بكونكتورات حقيقية)
             string rfaPath = Path.Combine(FamiliesCacheFolder, spec.FamilyFileName + ".rfa");
             if (File.Exists(rfaPath))
             {
@@ -207,11 +216,6 @@ namespace MepAutoBim.Revit.Mapping
             return null;
         }
 
-        /// <summary>
-        /// أداة الوضع الموحدة (Hybrid Native Family + DirectShape 3D Solid + 2D Plan Symbol):
-        /// تضع FamilyInstance حقيقياً إن توفرت الـ .rfa، وإلا تنشئ مجسم 3D DirectShape في نفس الكاتيجوري
-        /// مع الرمز الهندسي القياسي على المسقط المستقل — لا تفشل أبداً في أي مشروع Revit!
-        /// </summary>
         public static Element PlaceStandardMepElement(
             Document doc,
             ViewPlan targetPlanView,
@@ -225,7 +229,8 @@ namespace MepAutoBim.Revit.Mapping
             string runTag,
             double? flowCfm = null,
             double? overrideWidthMm = null,
-            double? overrideDepthMm = null)
+            double? overrideDepthMm = null,
+            bool draw2DSymbol = true)
         {
             if (doc == null || lvl == null) return null;
             var spec = Specs[kind];
@@ -241,6 +246,16 @@ namespace MepAutoBim.Revit.Mapping
                     FamilyInstance fi = doc.Create.NewFamilyInstance(locationFeet, sym, lvl, StructuralType.NonStructural);
                     if (fi != null)
                     {
+                        // ضبط المنسوب بدقة لأن بعض الفاميليز تستند إلى Level Elevation
+                        try
+                        {
+                            Parameter pOff = fi.get_Parameter(BuiltInParameter.INSTANCE_ELEVATION_PARAM)
+                                ?? fi.get_Parameter(BuiltInParameter.INSTANCE_FREE_HOST_OFFSET_PARAM);
+                            if (pOff != null && !pOff.IsReadOnly)
+                                pOff.Set(locationFeet.Z - lvl.Elevation);
+                        }
+                        catch { }
+
                         if (Math.Abs(rotRad) > 1e-4)
                         {
                             Line axis = Line.CreateBound(locationFeet, locationFeet + XYZ.BasisZ);
@@ -270,10 +285,9 @@ namespace MepAutoBim.Revit.Mapping
                 catch { }
             }
 
-            // البديل القياسي ثلاثي الأبعاد (DirectShape في نفس الكاتيجوري الهندسي) لو لم تتوفر قوالب .rft على الجهاز
             if (placed == null)
             {
-                placed = CreateStandard3DDirectShape(
+                placed = CreateRealistic3DDirectShape(
                     doc, spec, locationFeet, rotRad,
                     overrideWidthMm ?? spec.WidthMm,
                     overrideDepthMm ?? spec.DepthMm,
@@ -291,112 +305,17 @@ namespace MepAutoBim.Revit.Mapping
 
                 AutoSheetAndViewManager.StampElementRunTag(placed, runTag, comments);
 
-                // رسم الرمز القياسي الواضح (2D Standard Symbol) على الشيت المستقل باللون المعياري للنظام
-                if (targetPlanView != null)
+                if (draw2DSymbol && targetPlanView != null)
                     DrawStandard2DPlanSymbol(doc, targetPlanView, spec, locationFeet, rotRad, lvl.Elevation);
             }
 
             return placed;
         }
 
-        private static DirectShape CreateStandard3DDirectShape(
-            Document doc, StandardFamilySpec spec, XYZ origin, double rotRad,
-            double wMm, double dMm, double hMm)
-        {
-            try
-            {
-                double hw = RevitUnitHelper.MmToFeet(Math.Max(40.0, wMm) * 0.5);
-                double hd = RevitUnitHelper.MmToFeet(Math.Max(40.0, dMm) * 0.5);
-                double hh = RevitUnitHelper.MmToFeet(Math.Max(30.0, hMm));
-
-                var loop = new CurveLoop();
-                if (spec.IsCylinder)
-                {
-                    double r = Math.Max(hw, hd);
-                    XYZ pRight = origin + new XYZ(r, 0, 0);
-                    XYZ pLeft = origin + new XYZ(-r, 0, 0);
-                    XYZ pTop = origin + new XYZ(0, r, 0);
-                    XYZ pBot = origin + new XYZ(0, -r, 0);
-                    loop.Append(Arc.Create(pRight, pLeft, pTop));
-                    loop.Append(Arc.Create(pLeft, pRight, pBot));
-                }
-                else
-                {
-                    double c = Math.Cos(rotRad), s = Math.Sin(rotRad);
-                    XYZ Rot(double lx, double ly) => origin + new XYZ(lx * c - ly * s, lx * s + ly * c, 0);
-                    XYZ p1 = Rot(-hw, -hd);
-                    XYZ p2 = Rot(hw, -hd);
-                    XYZ p3 = Rot(hw, hd);
-                    XYZ p4 = Rot(-hw, hd);
-                    loop.Append(Line.CreateBound(p1, p2));
-                    loop.Append(Line.CreateBound(p2, p3));
-                    loop.Append(Line.CreateBound(p3, p4));
-                    loop.Append(Line.CreateBound(p4, p1));
-                }
-
-                Solid solid = GeometryCreationUtilities.CreateExtrusionGeometry(
-                    new List<CurveLoop> { loop }, XYZ.BasisZ, hh);
-
-                ElementId catId = new ElementId(spec.TargetCategory);
-                if (!DirectShape.IsValidCategoryId(catId, doc))
-                    catId = new ElementId(BuiltInCategory.OST_GenericModel);
-
-                DirectShape ds = DirectShape.CreateElement(doc, catId);
-                ds.ApplicationId = "MEP_AUTO_BIM";
-                ds.ApplicationDataId = $"{spec.FamilyFileName}_{Guid.NewGuid().ToString("N").Substring(0, 8)}";
-                ds.SetName($"{spec.FamilyFileName} ({spec.SymbolCode})");
-                ds.SetShape(new GeometryObject[] { solid });
-                return ds;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static void DrawStandard2DPlanSymbol(
-            Document doc, ViewPlan view, StandardFamilySpec spec, XYZ locFt, double rotRad, double lvlElevFt)
-        {
-            try
-            {
-                var ogs = new OverrideGraphicSettings();
-                ogs.SetProjectionLineColor(new Color(spec.R, spec.G, spec.B));
-                ogs.SetProjectionLineWeight(5);
-
-                XYZ p = new XYZ(locFt.X, locFt.Y, lvlElevFt);
-                double r = RevitUnitHelper.MmToFeet(Math.Max(140.0, Math.Min(320.0, spec.WidthMm * 0.45)));
-                var curves = new List<Curve>();
-
-                if (spec.IsCylinder)
-                {
-                    curves.Add(Arc.Create(p, r, 0.0, 2.0 * Math.PI, XYZ.BasisX, XYZ.BasisY));
-                    curves.Add(Line.CreateBound(p - new XYZ(r, 0, 0), p + new XYZ(r, 0, 0)));
-                    curves.Add(Line.CreateBound(p - new XYZ(0, r, 0), p + new XYZ(0, r, 0)));
-                }
-                else
-                {
-                    double c = Math.Cos(rotRad), s = Math.Sin(rotRad);
-                    double hx = RevitUnitHelper.MmToFeet(Math.Max(140.0, Math.Min(450.0, spec.WidthMm * 0.5)));
-                    double hy = RevitUnitHelper.MmToFeet(Math.Max(90.0, Math.Min(350.0, spec.DepthMm * 0.5)));
-                    XYZ R(double lx, double ly) => p + new XYZ(lx * c - ly * s, lx * s + ly * c, 0);
-                    XYZ a = R(-hx, -hy), b = R(hx, -hy), d = R(hx, hy), e = R(-hx, hy);
-                    curves.Add(Line.CreateBound(a, b));
-                    curves.Add(Line.CreateBound(b, d));
-                    curves.Add(Line.CreateBound(d, e));
-                    curves.Add(Line.CreateBound(e, a));
-                    curves.Add(Line.CreateBound(a, d)); // خط مائل قياسي يميز FHC / Diffuser / Damper / EXIT
-                }
-
-                foreach (Curve crv in curves)
-                {
-                    DetailCurve dc = doc.Create.NewDetailCurve(view, crv);
-                    if (dc != null) view.SetElementOverrides(dc.Id, ogs);
-                }
-            }
-            catch { }
-        }
-
-        private static bool TryBuildNativeRfaFile(RevitAppServices app, string rftPath, StandardFamilySpec spec, string outRfaPath)
+        // =====================================================================
+        // بناء فاميليز .rfa قياسية ثلاثية الأبعاد واقعية + MEP Connectors حقيقية!
+        // =====================================================================
+        private static bool TryBuildRealisticMepRfaFile(RevitAppServices app, string rftPath, StandardFamilySpec spec, string outRfaPath)
         {
             Document famDoc = null;
             try
@@ -408,7 +327,6 @@ namespace MepAutoBim.Revit.Mapping
                 {
                     tx.Start();
 
-                    // محاولة تعيين الفئة الهندسية القياسية للفاميلي
                     try
                     {
                         Category cat = famDoc.Settings.Categories.get_Item(spec.TargetCategory);
@@ -416,41 +334,22 @@ namespace MepAutoBim.Revit.Mapping
                     }
                     catch { }
 
-                    SketchPlane sp = new FilteredElementCollector(famDoc)
-                        .OfClass(typeof(SketchPlane))
-                        .Cast<SketchPlane>()
-                        .FirstOrDefault();
-
-                    if (sp == null)
+                    if (spec.Kind == StandardMepFamilyKind.PendentSprinkler || spec.Kind == StandardMepFamilyKind.UprightSprinkler)
                     {
-                        Plane pl = Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero);
-                        sp = SketchPlane.Create(famDoc, pl);
+                        BuildSprinklerGeometryAndPipeConnector(famDoc, isUpright: spec.Kind == StandardMepFamilyKind.UprightSprinkler);
                     }
-
-                    var arr = new CurveArray();
-                    double hw = RevitUnitHelper.MmToFeet(Math.Max(40.0, spec.WidthMm) * 0.5);
-                    double hd = RevitUnitHelper.MmToFeet(Math.Max(40.0, spec.DepthMm) * 0.5);
-                    double hh = RevitUnitHelper.MmToFeet(Math.Max(30.0, spec.HeightMm));
-
-                    if (spec.IsCylinder)
+                    else if (spec.Kind == StandardMepFamilyKind.VolumeDamperVcd || spec.Kind == StandardMepFamilyKind.FireSmokeDamperFsd)
                     {
-                        double r = Math.Max(hw, hd);
-                        arr.Append(Arc.Create(new XYZ(r, 0, 0), new XYZ(-r, 0, 0), new XYZ(0, r, 0)));
-                        arr.Append(Arc.Create(new XYZ(-r, 0, 0), new XYZ(r, 0, 0), new XYZ(0, -r, 0)));
+                        BuildInlineDamperGeometryAndDualConnectors(famDoc, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+                    }
+                    else if (spec.Kind == StandardMepFamilyKind.SupplyDiffuser || spec.Kind == StandardMepFamilyKind.SmokeGrille)
+                    {
+                        BuildDiffuserGeometryAndTopConnector(famDoc, spec.WidthMm, spec.DepthMm, isExhaust: spec.Kind == StandardMepFamilyKind.SmokeGrille);
                     }
                     else
                     {
-                        XYZ p1 = new XYZ(-hw, -hd, 0), p2 = new XYZ(hw, -hd, 0);
-                        XYZ p3 = new XYZ(hw, hd, 0), p4 = new XYZ(-hw, hd, 0);
-                        arr.Append(Line.CreateBound(p1, p2));
-                        arr.Append(Line.CreateBound(p2, p3));
-                        arr.Append(Line.CreateBound(p3, p4));
-                        arr.Append(Line.CreateBound(p4, p1));
+                        BuildSimpleExtrusion(famDoc, spec);
                     }
-
-                    var arrArr = new CurveArrArray();
-                    arrArr.Append(arr);
-                    famDoc.FamilyCreate.NewExtrusion(true, arrArr, sp, hh);
 
                     tx.Commit();
                 }
@@ -466,6 +365,327 @@ namespace MepAutoBim.Revit.Mapping
                 try { famDoc?.Close(false); } catch { }
                 return false;
             }
+        }
+
+        private static void BuildSprinklerGeometryAndPipeConnector(Document famDoc, bool isUpright)
+        {
+            double s = isUpright ? -1.0 : 1.0;
+
+            // 1. لوحة السقف النحيفة (Escutcheon Plate: Ø 68mm × 4mm)
+            CreateCylExtrusion(famDoc, 0.0, 0.0, 0.0, 34.0, 4.0 * s);
+
+            // 2. عنق التوصيل الملولب العلوي (Threaded Inlet Shank: Ø 24mm × 42mm)
+            Extrusion neck = CreateCylExtrusion(famDoc, 0.0, 0.0, 4.0 * s, 12.0, 42.0 * s);
+
+            // 3. صامولة الربط السداسية أسفل اللوحة (Wrench Boss: Ø 24mm × 10mm)
+            CreateCylExtrusion(famDoc, 0.0, 0.0, -10.0 * s, 12.0, 10.0 * s);
+
+            // 4. ذراعا إطار الرشاش اليمين واليسار + القاعدة السفلية (Frame Arms + Yoke)
+            CreateBoxExtrusion(famDoc, -13.0, 0.0, -52.0 * s, 4.5, 5.5, 42.0 * s);
+            CreateBoxExtrusion(famDoc, 13.0, 0.0, -52.0 * s, 4.5, 5.5, 42.0 * s);
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, -54.0 * s, 30.0, 6.0, 5.0 * s);
+
+            // 5. الأمبولة الزجاجية الحرارية بالمنتصف (Thermal Glass Bulb)
+            CreateCylExtrusion(famDoc, 0.0, 0.0, -44.0 * s, 3.5, 32.0 * s);
+
+            // 6. قرص التشتيت السفلي العريض (Deflector Splash Disc: Ø 34mm × 3.5mm)
+            CreateCylExtrusion(famDoc, 0.0, 0.0, -58.0 * s, 17.0, 3.5 * s);
+
+            // 7. Pipe Connector حقيقي على الوجه العلوي للعنق للربط الفعلي بالـ Drop وعمل TAB!
+            try
+            {
+                famDoc.Regenerate();
+                Reference topFaceRef = FindPlanarFaceRef(neck, isUpright ? -XYZ.BasisZ : XYZ.BasisZ);
+                if (topFaceRef != null)
+                {
+                    ConnectorElement conn = ConnectorElement.CreatePipeConnector(famDoc, PipeSystemType.FireProtectWet, topFaceRef);
+                    if (conn != null)
+                    {
+                        Parameter pRad = conn.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                        if (pRad != null && !pRad.IsReadOnly) pRad.Set(RevitUnitHelper.MmToFeet(12.5));
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void BuildInlineDamperGeometryAndDualConnectors(Document famDoc, double lenXMm, double wYMm, double hZMm)
+        {
+            // جسم الدامبر متمركز بالضبط حول محور الصاج (Z = -H/2 .. +H/2) حتى لا يبرز فوق الصاج!
+            double halfH = hZMm * 0.5;
+            Extrusion body = CreateBoxExtrusion(famDoc, 0.0, 0.0, -halfH, lenXMm, wYMm, hZMm);
+
+            // شفّة التثبيت الوسطى + ذراع التحكم الجانبي (Manual Quadrant Handle)
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, -(halfH + 14.0), 22.0, wYMm + 28.0, hZMm + 28.0);
+            CreateBoxExtrusion(famDoc, 0.0, (wYMm * 0.5) + 32.0, -18.0, 90.0, 26.0, 36.0);
+
+            // إضافة 2 Rectangular Duct Connectors حقيقيين على -X و +X وربطهما معاً (Linked) لتمرير التدفق و TAB!
+            try
+            {
+                famDoc.Regenerate();
+                Reference faceNegX = FindPlanarFaceRef(body, -XYZ.BasisX);
+                Reference facePosX = FindPlanarFaceRef(body, XYZ.BasisX);
+                if (faceNegX != null && facePosX != null)
+                {
+                    ConnectorElement c1 = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.Global, ConnectorProfileType.Rectangular, faceNegX);
+                    ConnectorElement c2 = ConnectorElement.CreateDuctConnector(famDoc, DuctSystemType.Global, ConnectorProfileType.Rectangular, facePosX);
+                    if (c1 != null && c2 != null)
+                    {
+                        SetRectConnectorSize(c1, wYMm, hZMm);
+                        SetRectConnectorSize(c2, wYMm, hZMm);
+                        try { c1.ConnectTo(c2); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void BuildDiffuserGeometryAndTopConnector(Document famDoc, double wMm, double dMm, bool isExhaust)
+        {
+            // 1. وجه الديفيوزر المدرّج (600×600 عند Z=0..35mm ثم 420×420 عند Z=35..75mm)
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, 0.0, wMm, dMm, 35.0);
+            CreateBoxExtrusion(famDoc, 0.0, 0.0, 35.0, wMm * 0.72, dMm * 0.72, 45.0);
+
+            // 2. عنق التوصيل الدائري العلوي (Top Neck Collar: Ø 250mm, Z=80..150mm)
+            Extrusion collar = CreateCylExtrusion(famDoc, 0.0, 0.0, 80.0, 125.0, 70.0);
+
+            // 3. إضافة Top Round Duct Connector حقيقي للربط الأوتوماتيكي بـ Flex Duct أو Rigid Drop!
+            try
+            {
+                famDoc.Regenerate();
+                Reference topFace = FindPlanarFaceRef(collar, XYZ.BasisZ);
+                if (topFace != null)
+                {
+                    DuctSystemType sys = isExhaust ? DuctSystemType.ExhaustAir : DuctSystemType.SupplyAir;
+                    ConnectorElement c = ConnectorElement.CreateDuctConnector(famDoc, sys, ConnectorProfileType.Round, topFace);
+                    if (c != null)
+                    {
+                        Parameter pRad = c.get_Parameter(BuiltInParameter.CONNECTOR_RADIUS);
+                        if (pRad != null && !pRad.IsReadOnly) pRad.Set(RevitUnitHelper.MmToFeet(125.0));
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void BuildSimpleExtrusion(Document famDoc, StandardFamilySpec spec)
+        {
+            double zStart = spec.CenterVertically ? (-spec.HeightMm * 0.5) : 0.0;
+            if (spec.IsCylinder)
+                CreateCylExtrusion(famDoc, 0.0, 0.0, zStart, Math.Max(spec.WidthMm, spec.DepthMm) * 0.5, spec.HeightMm);
+            else
+                CreateBoxExtrusion(famDoc, 0.0, 0.0, zStart, spec.WidthMm, spec.DepthMm, spec.HeightMm);
+        }
+
+        private static Extrusion CreateCylExtrusion(Document famDoc, double cxMm, double cyMm, double zStartMm, double radMm, double heightMm)
+        {
+            double z0 = RevitUnitHelper.MmToFeet(zStartMm);
+            double h = RevitUnitHelper.MmToFeet(heightMm);
+            if (h < 0.0) { z0 += h; h = -h; }
+            double cx = RevitUnitHelper.MmToFeet(cxMm);
+            double cy = RevitUnitHelper.MmToFeet(cyMm);
+            double r = RevitUnitHelper.MmToFeet(Math.Max(2.0, radMm));
+
+            SketchPlane sp = SketchPlane.Create(famDoc, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, new XYZ(0, 0, z0)));
+            var arr = new CurveArray();
+            arr.Append(Arc.Create(new XYZ(cx + r, cy, z0), new XYZ(cx - r, cy, z0), new XYZ(cx, cy + r, z0)));
+            arr.Append(Arc.Create(new XYZ(cx - r, cy, z0), new XYZ(cx + r, cy, z0), new XYZ(cx, cy - r, z0)));
+            var loops = new CurveArrArray();
+            loops.Append(arr);
+            return famDoc.FamilyCreate.NewExtrusion(true, loops, sp, Math.Max(0.005, h));
+        }
+
+        private static Extrusion CreateBoxExtrusion(Document famDoc, double cxMm, double cyMm, double zStartMm, double sxMm, double syMm, double heightMm)
+        {
+            double z0 = RevitUnitHelper.MmToFeet(zStartMm);
+            double h = RevitUnitHelper.MmToFeet(heightMm);
+            if (h < 0.0) { z0 += h; h = -h; }
+            double cx = RevitUnitHelper.MmToFeet(cxMm);
+            double cy = RevitUnitHelper.MmToFeet(cyMm);
+            double hx = RevitUnitHelper.MmToFeet(Math.Max(2.0, sxMm) * 0.5);
+            double hy = RevitUnitHelper.MmToFeet(Math.Max(2.0, syMm) * 0.5);
+
+            SketchPlane sp = SketchPlane.Create(famDoc, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, new XYZ(0, 0, z0)));
+            var arr = new CurveArray();
+            XYZ p1 = new XYZ(cx - hx, cy - hy, z0), p2 = new XYZ(cx + hx, cy - hy, z0);
+            XYZ p3 = new XYZ(cx + hx, cy + hy, z0), p4 = new XYZ(cx - hx, cy + hy, z0);
+            arr.Append(Line.CreateBound(p1, p2));
+            arr.Append(Line.CreateBound(p2, p3));
+            arr.Append(Line.CreateBound(p3, p4));
+            arr.Append(Line.CreateBound(p4, p1));
+            var loops = new CurveArrArray();
+            loops.Append(arr);
+            return famDoc.FamilyCreate.NewExtrusion(true, loops, sp, Math.Max(0.005, h));
+        }
+
+        private static Reference FindPlanarFaceRef(Extrusion ext, XYZ desiredNormal)
+        {
+            if (ext == null) return null;
+            GeometryElement geom = ext.get_Geometry(new Options { ComputeReferences = true, IncludeNonVisibleObjects = true });
+            if (geom == null) return null;
+            foreach (GeometryObject obj in geom)
+            {
+                if (obj is Solid solid && solid.Faces.Size > 0)
+                {
+                    foreach (Face f in solid.Faces)
+                    {
+                        if (f is PlanarFace pf && pf.FaceNormal.Normalize().IsAlmostEqualTo(desiredNormal.Normalize(), 0.05))
+                            return pf.Reference;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static void SetRectConnectorSize(ConnectorElement conn, double wMm, double hMm)
+        {
+            try
+            {
+                Parameter pw = conn.get_Parameter(BuiltInParameter.CONNECTOR_WIDTH);
+                Parameter ph = conn.get_Parameter(BuiltInParameter.CONNECTOR_HEIGHT);
+                if (pw != null && !pw.IsReadOnly) pw.Set(RevitUnitHelper.MmToFeet(wMm));
+                if (ph != null && !ph.IsReadOnly) ph.Set(RevitUnitHelper.MmToFeet(hMm));
+            }
+            catch { }
+        }
+
+        private static DirectShape CreateRealistic3DDirectShape(
+            Document doc, StandardFamilySpec spec, XYZ origin, double rotRad,
+            double wMm, double dMm, double hMm)
+        {
+            try
+            {
+                var solids = new List<GeometryObject>();
+                if (spec.Kind == StandardMepFamilyKind.PendentSprinkler || spec.Kind == StandardMepFamilyKind.UprightSprinkler)
+                {
+                    // مجسم رشاش واقعي كامل الأجزاء (لوحة سقف + عنق + ذراعي الإطار + أمبولة + قرص التشتيت)
+                    solids.Add(MakeCylSolid(origin, 34.0, 4.0));
+                    solids.Add(MakeCylSolid(origin + new XYZ(0, 0, RevitUnitHelper.MmToFeet(4.0)), 12.0, 42.0));
+                    solids.Add(MakeCylSolid(origin - new XYZ(0, 0, RevitUnitHelper.MmToFeet(10.0)), 12.0, 10.0));
+                    solids.Add(MakeBoxSolid(origin + new XYZ(RevitUnitHelper.MmToFeet(-13.0), 0, RevitUnitHelper.MmToFeet(-52.0)), 0.0, 4.5, 5.5, 42.0));
+                    solids.Add(MakeBoxSolid(origin + new XYZ(RevitUnitHelper.MmToFeet(13.0), 0, RevitUnitHelper.MmToFeet(-52.0)), 0.0, 4.5, 5.5, 42.0));
+                    solids.Add(MakeCylSolid(origin - new XYZ(0, 0, RevitUnitHelper.MmToFeet(44.0)), 3.5, 32.0));
+                    solids.Add(MakeCylSolid(origin - new XYZ(0, 0, RevitUnitHelper.MmToFeet(58.0)), 17.0, 3.5));
+                }
+                else
+                {
+                    XYZ baseOrigin = spec.CenterVertically
+                        ? origin - new XYZ(0, 0, RevitUnitHelper.MmToFeet(hMm * 0.5))
+                        : origin;
+                    solids.Add(spec.IsCylinder
+                        ? MakeCylSolid(baseOrigin, Math.Max(wMm, dMm) * 0.5, hMm)
+                        : MakeBoxSolid(baseOrigin, rotRad, wMm, dMm, hMm));
+                }
+
+                ElementId catId = new ElementId(spec.TargetCategory);
+                if (!DirectShape.IsValidCategoryId(catId, doc))
+                    catId = new ElementId(BuiltInCategory.OST_GenericModel);
+
+                DirectShape ds = DirectShape.CreateElement(doc, catId);
+                ds.ApplicationId = "MEP_AUTO_BIM";
+                ds.ApplicationDataId = $"{spec.FamilyFileName}_{Guid.NewGuid().ToString("N").Substring(0, 8)}";
+                ds.SetName($"{spec.FamilyFileName} ({spec.SymbolCode})");
+                ds.SetShape(solids);
+                return ds;
+            }
+            catch { return null; }
+        }
+
+        private static Solid MakeCylSolid(XYZ baseCenter, double radMm, double hMm)
+        {
+            double r = RevitUnitHelper.MmToFeet(Math.Max(2.0, radMm));
+            double h = RevitUnitHelper.MmToFeet(Math.Max(2.0, hMm));
+            var loop = new CurveLoop();
+            loop.Append(Arc.Create(baseCenter + new XYZ(r, 0, 0), baseCenter + new XYZ(-r, 0, 0), baseCenter + new XYZ(0, r, 0)));
+            loop.Append(Arc.Create(baseCenter + new XYZ(-r, 0, 0), baseCenter + new XYZ(r, 0, 0), baseCenter + new XYZ(0, -r, 0)));
+            return GeometryCreationUtilities.CreateExtrusionGeometry(new List<CurveLoop> { loop }, XYZ.BasisZ, h);
+        }
+
+        private static Solid MakeBoxSolid(XYZ baseCenter, double rotRad, double wMm, double dMm, double hMm)
+        {
+            double hw = RevitUnitHelper.MmToFeet(Math.Max(10.0, wMm) * 0.5);
+            double hd = RevitUnitHelper.MmToFeet(Math.Max(10.0, dMm) * 0.5);
+            double hh = RevitUnitHelper.MmToFeet(Math.Max(10.0, hMm));
+            double c = Math.Cos(rotRad), s = Math.Sin(rotRad);
+            XYZ Rot(double lx, double ly) => baseCenter + new XYZ(lx * c - ly * s, lx * s + ly * c, 0);
+            XYZ p1 = Rot(-hw, -hd), p2 = Rot(hw, -hd), p3 = Rot(hw, hd), p4 = Rot(-hw, hd);
+            var loop = new CurveLoop();
+            loop.Append(Line.CreateBound(p1, p2));
+            loop.Append(Line.CreateBound(p2, p3));
+            loop.Append(Line.CreateBound(p3, p4));
+            loop.Append(Line.CreateBound(p4, p1));
+            return GeometryCreationUtilities.CreateExtrusionGeometry(new List<CurveLoop> { loop }, XYZ.BasisZ, hh);
+        }
+
+        private static void DrawStandard2DPlanSymbol(
+            Document doc, ViewPlan view, StandardFamilySpec spec, XYZ locFt, double rotRad, double lvlElevFt)
+        {
+            try
+            {
+                var ogs = new OverrideGraphicSettings();
+                ogs.SetProjectionLineColor(new Color(spec.R, spec.G, spec.B));
+                ogs.SetProjectionLineWeight(4);
+
+                XYZ p = new XYZ(locFt.X, locFt.Y, lvlElevFt);
+                double r = RevitUnitHelper.MmToFeet(Math.Max(110.0, Math.Min(250.0, spec.WidthMm * 0.45)));
+                var curves = new List<Curve>();
+
+                if (spec.IsCylinder)
+                {
+                    curves.Add(Arc.Create(p, r, 0.0, 2.0 * Math.PI, XYZ.BasisX, XYZ.BasisY));
+                    curves.Add(Line.CreateBound(p - new XYZ(r, 0, 0), p + new XYZ(r, 0, 0)));
+                    curves.Add(Line.CreateBound(p - new XYZ(0, r, 0), p + new XYZ(0, r, 0)));
+                }
+                else
+                {
+                    double c = Math.Cos(rotRad), s = Math.Sin(rotRad);
+                    double hx = RevitUnitHelper.MmToFeet(Math.Max(120.0, Math.Min(350.0, spec.WidthMm * 0.5)));
+                    double hy = RevitUnitHelper.MmToFeet(Math.Max(80.0, Math.Min(300.0, spec.DepthMm * 0.5)));
+                    XYZ R(double lx, double ly) => p + new XYZ(lx * c - ly * s, lx * s + ly * c, 0);
+                    XYZ a = R(-hx, -hy), b = R(hx, -hy), d = R(hx, hy), e = R(-hx, hy);
+                    curves.Add(Line.CreateBound(a, b));
+                    curves.Add(Line.CreateBound(b, d));
+                    curves.Add(Line.CreateBound(d, e));
+                    curves.Add(Line.CreateBound(e, a));
+                    curves.Add(Line.CreateBound(a, d));
+                }
+
+                foreach (Curve crv in curves)
+                {
+                    DetailCurve dc = doc.Create.NewDetailCurve(view, crv);
+                    if (dc != null) view.SetElementOverrides(dc.Id, ogs);
+                }
+            }
+            catch { }
+        }
+
+        private static string FindOfficialAutodeskLibraryRfa(RevitAppServices app, string[] globs)
+        {
+            if (globs == null || globs.Length == 0) return "";
+            string ver = app.VersionNumber ?? "";
+            string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            string[] roots =
+            {
+                Path.Combine(progData, "Autodesk", $"RVT {ver}", "Libraries"),
+                Path.Combine(progData, "Autodesk", "RVT " + ver, "Libraries", "English"),
+                Path.Combine(progData, "Autodesk", "RVT " + ver, "Libraries", "US Imperial"),
+                Path.Combine(progData, "Autodesk", "RVT " + ver, "Libraries", "US Metric")
+            };
+
+            foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!Directory.Exists(root)) continue;
+                foreach (string pattern in globs)
+                {
+                    try
+                    {
+                        var hits = Directory.GetFiles(root, pattern, SearchOption.AllDirectories);
+                        if (hits.Length > 0) return hits[0];
+                    }
+                    catch { }
+                }
+            }
+            return "";
         }
 
         private static string LocateBestFamilyTemplate(RevitAppServices app)
@@ -484,12 +704,7 @@ namespace MepAutoBim.Revit.Mapping
             roots.Add(Path.Combine(progData, "Autodesk", "RVT " + ver, "Family Templates", "English"));
             roots.Add(Path.Combine(progData, "Autodesk", "RVT " + ver, "Family Templates", "English-Imperial"));
 
-            string[] preferredNames =
-            {
-                "Metric Generic Model.rft",
-                "Generic Model.rft",
-                "Metric Furniture.rft"
-            };
+            string[] preferredNames = { "Metric Generic Model.rft", "Generic Model.rft", "Metric Furniture.rft" };
 
             foreach (string r in roots.Distinct(StringComparer.OrdinalIgnoreCase))
             {

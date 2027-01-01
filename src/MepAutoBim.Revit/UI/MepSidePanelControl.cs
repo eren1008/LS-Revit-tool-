@@ -377,9 +377,18 @@ namespace MepAutoBim.Revit.UI
             AddParamRow(pg, 2, "أقصى ارتفاع للصاج (mm):", txtMaxH);
             sp.Children.Add(WrapDarkCard(pg));
 
+            var cmbTermConn = new WpfComboBox { Height = 26, Margin = new Thickness(0, 2, 0, 6) };
+            WpfDarkThemeHelper.ApplyReadableComboBoxStyle(cmbTermConn);
+            cmbTermConn.Items.Add("ربط الجريلات: فليكسيبل تلقائي (Auto Flex Duct — افتراضي)");
+            cmbTermConn.Items.Add("ربط الجريلات: صاج صلب مباشر (Rigid Duct Drop)");
+            cmbTermConn.SelectedIndex = 0;
+            sp.Children.Add(cmbTermConn);
+
+            var chkVcd = MakeCheck("إضافة Volume Control Damper (VCD) مدمج مع الفاميلي على التفريعات", true);
             var chkFsd = MakeCheck("تركيب Fire/Smoke Damper (FSD) تلقائياً عند اختراق جدران الحريق", true);
             var chkSheet = MakeCheck("إنشاء مسقط وشيت مستقل تلقائياً وفتحه (Dedicated Sheet)", true);
             var chkReplace = MakeCheck("حذف المحاولة السابقة للنظام قبل إعادة الرسم", false);
+            sp.Children.Add(chkVcd);
             sp.Children.Add(chkFsd);
             sp.Children.Add(chkSheet);
             sp.Children.Add(chkReplace);
@@ -397,7 +406,8 @@ namespace MepAutoBim.Revit.UI
                     MaxMainVelocityMs = ParsePosDouble(txtMainVel.Text, 6.5),
                     MaxDuctHeightMm = ParsePosDouble(txtMaxH.Text, 400.0),
                     AutoInsertFsdAtFireWalls = chkFsd.IsChecked == true,
-                    PlaceTakeOffAndVcd = true
+                    PlaceVolumeControlDamper = chkVcd.IsChecked == true,
+                    TerminalConnection = cmbTermConn.SelectedIndex == 1 ? TerminalConnectionMode.RigidDuct : TerminalConnectionMode.FlexDuct
                 };
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;
@@ -461,7 +471,8 @@ namespace MepAutoBim.Revit.UI
                     SubMainSpacingM = Math.Max(14.0, ParsePosDouble(txtSubSpace.Text, 16.0)),
                     MaxDuctHeightMm = ParsePosDouble(txtMaxH.Text, 400.0),
                     AutoInsertFsdAtFireWalls = chkFsd.IsChecked == true,
-                    PlaceTakeOffAndVcd = true
+                    PlaceVolumeControlDamper = chkVcd.IsChecked == true,
+                    TerminalConnection = cmbTermConn.SelectedIndex == 1 ? TerminalConnectionMode.RigidDuct : TerminalConnectionMode.FlexDuct
                 };
                 bool createSheet = chkSheet.IsChecked == true;
                 bool replaceOld = chkReplace.IsChecked == true;

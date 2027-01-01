@@ -11,20 +11,29 @@ using MepAutoBim.Revit.Mapping;
 
 namespace MepAutoBim.Revit.Engines
 {
+    public enum TerminalConnectionMode
+    {
+        FlexDuct = 0,   // فليكسيبل تلقائي يربط الجريلة بالبرانش (الوضع الافتراضي)
+        RigidDuct = 1   // صاج صلب مباشر (Rigid Drop + Elbow/Tee)
+    }
+
     public class Hvac3DOptions
     {
-        public bool UseThreeLevelTreeDistribution { get; set; } = true; // Main Trunk -> Sub-Mains every X m -> Left & Right Branches
-        public double SubMainSpacingM { get; set; } = 14.0;             // كل 14 متر يأخذ صاج فرعي Sub-Main ويوزّع منه يمين وشمال
+        public bool UseThreeLevelTreeDistribution { get; set; } = true;
+        public double SubMainSpacingM { get; set; } = 14.0;
         public double MaxMainVelocityMs { get; set; } = 6.5;
         public double MaxSmokeVelocityMs { get; set; } = 10.0;
         public double MaxDuctWidthMm { get; set; } = 1400.0;
         public double MaxDuctHeightMm { get; set; } = 400.0;
         public double MaxAspectRatio { get; set; } = 4.0;
-        public double DuctClearanceAboveCeilingMm { get; set; } = 420.0;
+        public double DuctClearanceAboveCeilingMm { get; set; } = 520.0; // مسافة مريحة فوق السقف للفليكسيبل والـ Drops
         public double TargetCfmPerDiffuser { get; set; } = 450.0;
         public double TargetCfmPerSmokeGrille { get; set; } = 1000.0;
         public bool AutoInsertFsdAtFireWalls { get; set; } = true;
-        public bool PlaceTakeOffAndVcd { get; set; } = true;
+
+        // خيارات المستخدم الصريحة (v1.5.0):
+        public TerminalConnectionMode TerminalConnection { get; set; } = TerminalConnectionMode.FlexDuct; // فليكسيبل افتراضياً
+        public bool PlaceVolumeControlDamper { get; set; } = true;  // VCD مفعّل افتراضياً ويمكن إزالته بشكل مستقل
         public double EspSafetyPercent { get; set; } = 15.0;
     }
 
@@ -36,11 +45,13 @@ namespace MepAutoBim.Revit.Engines
         public int SubMainsCreated { get; set; }
         public int RoomsServed { get; set; }
         public int TerminalsPlaced { get; set; }
+        public int TerminalsConnected { get; set; }
+        public int FlexDuctsCreated { get; set; }
         public double TotalCfm { get; set; }
         public int DuctsCreated { get; set; }
         public int ElbowsCreated { get; set; }
         public int TransitionsCreated { get; set; }
-        public int TakeoffsCreated { get; set; }
+        public int TeesOrTakeoffsCreated { get; set; }
         public int VcdPlaced { get; set; }
         public int FsdPlaced { get; set; }
         public int FansPlaced { get; set; }
@@ -54,9 +65,9 @@ namespace MepAutoBim.Revit.Engines
             string msg =
                 $"النظام: {ModeLabel}  |  التشغيل: {RunTag}\n" +
                 $"• الأدوار: {LevelsProcessed}  |  الغرف: {RoomsServed}  |  الخطوط الفرعية (Sub-Mains): {SubMainsCreated}\n" +
-                $"• المخارج (Diffusers / Grilles): {TerminalsPlaced}  |  إجمالي التدفق: {TotalCfm:0} CFM\n" +
-                $"• مقاطع الصاج (Duct.Create): {DuctsCreated}\n" +
-                $"• القطع الأصلية: كيعان={ElbowsCreated} | مساليب={TransitionsCreated} | 45° Take-Off={TakeoffsCreated}\n" +
+                $"• المخارج (Diffusers / Grilles): {TerminalsPlaced} (مربوطة فعلياً: {TerminalsConnected} | فليكسيبل: {FlexDuctsCreated})\n" +
+                $"• إجمالي التدفق: {TotalCfm:0} CFM  |  مقاطع الصاج (Duct.Create): {DuctsCreated}\n" +
+                $"• القطع الأصلية: كيعان={ElbowsCreated} | مساليب/Reducers={TransitionsCreated} | Tee/Take-Off={TeesOrTakeoffsCreated}\n" +
                 $"• الدامبرات والمعدات: VCD={VcdPlaced} | FSD (جدران الحريق)={FsdPlaced} | مراوح SEF={FansPlaced}\n" +
                 $"• الضغط الاستاتيكي المحسوب (ESP): {EstimatedEspPa:0} Pa ({EstimatedEspInWg:0.00} in.wg)";
             if (CreatedSheets.Count > 0)
@@ -67,10 +78,23 @@ namespace MepAutoBim.Revit.Engines
         }
     }
 
+    internal class PlacedAirTerminalNode
+    {
+        public MepPt2D PtMm { get; set; }
+        public double CeilZMm { get; set; }
+        public double Cfm { get; set; }
+        public string RoomTag { get; set; }
+        public Element Element { get; set; }
+        public Connector DuctConnector { get; set; }
+        public XYZ TopConnectXyz { get; set; }
+    }
+
     /// <summary>
-    /// محرك التكييف والتهوية وسحب الدخان ثلاثي الأبعاد (v1.4.0):
-    /// • توزيع هرمي هندسي (رئيسي Main Trunk → فرعي Sub-Main كل X متر → تفريعات يمين وشمال للمخارج)
-    /// • استخدام الفاميليز القياسية المدمجة + عزل كل تشغيل في شيت مستقل!
+    /// محرك التكييف والتهوية وسحب الدخان ثلاثي الأبعاد (v1.5.0 — مترابط 100%):
+    /// • ربط الجريلات تلقائياً عبر فليكسيبل (FlexDuct.Create — افتراضي) أو صاج صلب (Rigid Drop) حسب اختيار المستخدم
+    /// • Tee / Take-Off نظيفة خارج جدار الصاج الرئيسي (بدون تداخل على المحور!)
+    /// • Reducers (Transitions) صحيحة بفجوة 180 مم بعد كل تفريعة
+    /// • Volume Control Damper (VCD) مدمج داخل مسار الصاج (Inline) بنفس منسوب المحور وبخيار مستقل (مفعّل افتراضياً)!
     /// </summary>
     public static class AutoHvacAndSmoke3DEngine
     {
@@ -83,9 +107,10 @@ namespace MepAutoBim.Revit.Engines
             Hvac3DOptions opts,
             DedicatedRunSession runSession = null)
         {
+            string connLbl = opts.TerminalConnection == TerminalConnectionMode.FlexDuct ? "Flex Duct" : "Rigid Duct";
             var report = new Hvac3DReport
             {
-                ModeLabel = "HVAC Supply & Ventilation 3D (Main → Sub-Main → L/R Branches)",
+                ModeLabel = $"HVAC 3D ({connLbl} | VCD={(opts.PlaceVolumeControlDamper ? "ON" : "OFF")})",
                 RunTag = runSession != null ? runSession.RunTag : "HV-DIRECT"
             };
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
@@ -100,16 +125,13 @@ namespace MepAutoBim.Revit.Engines
             var profile = FamilyMappingProfile.LoadOrDefault();
             DuctType ductType = ResolveDuctType(doc, profile.HvacDuctTypeName);
             MechanicalSystemType sysType = ResolveMechSystemType(doc, profile.HvacSupplySystemName, MEPSystemClassification.SupplyAir, "supply", "fresh");
+            FlexDuctType flexType = MepNetworkConnectivityHelper.ResolveRoundFlexDuctType(doc);
 
             if (ductType == null || sysType == null)
             {
                 report.Notes.Add("لم يتم العثور على Rectangular DuctType أو Supply MechanicalSystemType في المشروع.");
                 return report;
             }
-
-            var rtCheck = RevitFamilyCatalogHelper.CheckDuctRoutingPreferences(doc, ductType.Name);
-            if (!rtCheck.IsComplete)
-                report.Notes.Add($"تنبيه Routing Preferences ({ductType.Name}): {rtCheck.SummaryText}");
 
             var achOverrides = new Dictionary<long, double>();
             if (editedRoomsWithAch != null)
@@ -128,6 +150,7 @@ namespace MepAutoBim.Revit.Engines
                 report.LevelsProcessed++;
 
                 ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
+                OrthogonalRouterHelper.EnsureFineDetailOnProjectViews(doc, floorView);
                 var levelRooms = scan.Rooms.Where(r0 => r0.LevelElementId == fp.LevelElementId).ToList();
                 var levelCols = scan.Columns.Select(c0 => c0.Footprint).ToList();
                 var fireWalls = scan.Walls.Where(w0 => w0.LevelElementId == fp.LevelElementId && w0.IsFireRated).ToList();
@@ -138,7 +161,7 @@ namespace MepAutoBim.Revit.Engines
                 double ductZMm = floorZMm + avgCeilH + opts.DuctClearanceAboveCeilingMm;
                 double ductZFt = RevitUnitHelper.MmToFeet(ductZMm);
 
-                var floorTerminals = new List<(MepPt2D PtMm, double CeilZMm, double Cfm, string RoomTag)>();
+                var floorTerminals = new List<PlacedAirTerminalNode>();
                 foreach (var rm in levelRooms)
                 {
                     if (achOverrides.TryGetValue(rm.SourceElementId, out double customAch))
@@ -161,21 +184,34 @@ namespace MepAutoBim.Revit.Engines
 
                     foreach (var pt in grid.Points)
                     {
-                        floorTerminals.Add((pt, ceilZMm, cfmEach, rm.RoomName));
                         XYZ tPt = new XYZ(RevitUnitHelper.MmToFeet(pt.X), RevitUnitHelper.MmToFeet(pt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
-                        if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                        Element termEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
                             doc, floorView, StandardMepFamilyKind.SupplyDiffuser, profile.SupplyDiffuserFamily,
                             tPt, lvl, 0.0, $"SCD-{fp.LevelName}-{report.TerminalsPlaced + 1:000}",
                             $"{rm.RoomName} | ACH={rm.SuggestedAch:0.0} | {cfmEach:0} CFM",
-                            report.RunTag, flowCfm: cfmEach) != null)
+                            report.RunTag, flowCfm: cfmEach);
+                        if (termEl != null)
+                        {
                             report.TerminalsPlaced++;
+                            Connector dConn = MepNetworkConnectivityHelper.GetPrimaryConnector(termEl, Domain.DomainHvac);
+                            floorTerminals.Add(new PlacedAirTerminalNode
+                            {
+                                PtMm = pt,
+                                CeilZMm = ceilZMm,
+                                Cfm = cfmEach,
+                                RoomTag = rm.RoomName,
+                                Element = termEl,
+                                DuctConnector = dConn,
+                                TopConnectXyz = dConn != null ? dConn.Origin : (tPt + new XYZ(0, 0, RevitUnitHelper.MmToFeet(150.0)))
+                            });
+                        }
                     }
                 }
 
                 if (floorTerminals.Count > 0)
                 {
-                    double floorEsp = BuildThreeLevelDuctTreeForLevel(
-                        doc, floorView, lvl, ductType.Id, sysType.Id,
+                    double floorEsp = BuildConnectedThreeLevelDuctTree(
+                        doc, floorView, lvl, ductType, sysType.Id, flexType,
                         ahuOrRiserPtFeet, ductZFt, floorTerminals, fireWalls, placedFsdPtsMm,
                         profile, opts, isSmoke: false, fp.LevelName, report);
                     if (floorEsp > worstFloorEspPa) worstFloorEspPa = floorEsp;
@@ -199,7 +235,7 @@ namespace MepAutoBim.Revit.Engines
         {
             var report = new Hvac3DReport
             {
-                ModeLabel = "Smoke Extract 3D (SEF → Sub-Mains → L/R Branches + VCD + FSD)",
+                ModeLabel = $"Smoke Extract 3D (VCD={(opts.PlaceVolumeControlDamper ? "ON" : "OFF")})",
                 RunTag = runSession != null ? runSession.RunTag : "SM-DIRECT"
             };
             if (doc == null || selectedFloors == null || selectedFloors.Count == 0)
@@ -214,6 +250,7 @@ namespace MepAutoBim.Revit.Engines
             var profile = FamilyMappingProfile.LoadOrDefault();
             DuctType ductType = ResolveDuctType(doc, profile.HvacDuctTypeName);
             MechanicalSystemType sysType = ResolveMechSystemType(doc, profile.SmokeExtractSystemName, MEPSystemClassification.ExhaustAir, "smoke", "exhaust");
+            FlexDuctType flexType = MepNetworkConnectivityHelper.ResolveRoundFlexDuctType(doc);
 
             if (ductType == null || sysType == null)
             {
@@ -231,6 +268,7 @@ namespace MepAutoBim.Revit.Engines
                 report.LevelsProcessed++;
 
                 ViewPlan floorView = runSession != null ? runSession.GetViewForLevel(fp.LevelElementId, doc.ActiveView as ViewPlan) : (doc.ActiveView as ViewPlan);
+                OrthogonalRouterHelper.EnsureFineDetailOnProjectViews(doc, floorView);
                 var levelRooms = scan.Rooms.Where(r0 => r0.LevelElementId == fp.LevelElementId).ToList();
                 var smokeZones = levelRooms.Where(r0 =>
                     r0.Activity == RoomActivityKind.Parking ||
@@ -249,7 +287,7 @@ namespace MepAutoBim.Revit.Engines
                 double ductZMm = floorZMm + avgCeilH + opts.DuctClearanceAboveCeilingMm;
                 double ductZFt = RevitUnitHelper.MmToFeet(ductZMm);
 
-                var smokeGrilles = new List<(MepPt2D PtMm, double CeilZMm, double Cfm, string RoomTag)>();
+                var smokeGrilles = new List<PlacedAirTerminalNode>();
                 foreach (var rm in smokeZones)
                 {
                     double smokeAch = rm.Activity == RoomActivityKind.Parking ? 10.0 : Math.Max(6.0, rm.SuggestedAch);
@@ -267,14 +305,27 @@ namespace MepAutoBim.Revit.Engines
 
                     foreach (var pt in grid.Points)
                     {
-                        smokeGrilles.Add((pt, ceilZMm, cfmEach, rm.RoomName));
                         XYZ gPt = new XYZ(RevitUnitHelper.MmToFeet(pt.X), RevitUnitHelper.MmToFeet(pt.Y), RevitUnitHelper.MmToFeet(ceilZMm));
-                        if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                        Element gEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
                             doc, floorView, StandardMepFamilyKind.SmokeGrille, profile.SmokeGrilleFamily,
                             gPt, lvl, 0.0, $"SMG-{fp.LevelName}-{report.TerminalsPlaced + 1:000}",
                             $"Smoke Extract | {rm.RoomName} | {smokeAch:0} ACH | {cfmEach:0} CFM",
-                            report.RunTag, flowCfm: cfmEach) != null)
+                            report.RunTag, flowCfm: cfmEach);
+                        if (gEl != null)
+                        {
                             report.TerminalsPlaced++;
+                            Connector dConn = MepNetworkConnectivityHelper.GetPrimaryConnector(gEl, Domain.DomainHvac);
+                            smokeGrilles.Add(new PlacedAirTerminalNode
+                            {
+                                PtMm = pt,
+                                CeilZMm = ceilZMm,
+                                Cfm = cfmEach,
+                                RoomTag = rm.RoomName,
+                                Element = gEl,
+                                DuctConnector = dConn,
+                                TopConnectXyz = dConn != null ? dConn.Origin : (gPt + new XYZ(0, 0, RevitUnitHelper.MmToFeet(150.0)))
+                            });
+                        }
                     }
                 }
 
@@ -288,8 +339,9 @@ namespace MepAutoBim.Revit.Engines
                         $"Smoke Extract Fan | {floorCfm:0} CFM", report.RunTag) != null)
                         report.FansPlaced++;
 
-                    double floorEsp = BuildThreeLevelDuctTreeForLevel(
-                        doc, floorView, lvl, ductType.Id, sysType.Id,
+                    // سحب الدخان يستخدم صاج صلب افتراضياً (أو حسب خيار المستخدم)
+                    double floorEsp = BuildConnectedThreeLevelDuctTree(
+                        doc, floorView, lvl, ductType, sysType.Id, flexType,
                         fanLocationFeet, ductZFt, smokeGrilles, fireWalls, placedFsdPtsMm,
                         profile, opts, isSmoke: true, fp.LevelName, report);
                     if (floorEsp > worstFloorEspPa) worstFloorEspPa = floorEsp;
@@ -303,19 +355,16 @@ namespace MepAutoBim.Revit.Engines
             return report;
         }
 
-        /// <summary>
-        /// التوزيع الهرمي ثلاثي المستويات للصاج:
-        /// Level 1 (Main Trunk) -> Level 2 (Sub-Mains كل SubMainSpacingM) -> Level 3 (Left & Right Terminal Branches + VCD + FSD)
-        /// </summary>
-        private static double BuildThreeLevelDuctTreeForLevel(
+        private static double BuildConnectedThreeLevelDuctTree(
             Document doc,
             ViewPlan floorView,
             Level lvl,
-            ElementId ductTypeId,
+            DuctType ductType,
             ElementId mechSysTypeId,
+            FlexDuctType flexType,
             XYZ anchorPtFt,
             double ductZFt,
-            List<(MepPt2D PtMm, double CeilZMm, double Cfm, string RoomTag)> terminals,
+            List<PlacedAirTerminalNode> terminals,
             List<MepWallModel> fireWalls,
             List<MepPt2D> placedFsdPtsMm,
             FamilyMappingProfile profile,
@@ -324,6 +373,8 @@ namespace MepAutoBim.Revit.Engines
             string levelName,
             Hvac3DReport report)
         {
+            ElementId ductTypeId = ductType.Id;
+            bool preferTap = MepNetworkConnectivityHelper.IsTapPreferred(ductType);
             double maxVel = isSmoke ? opts.MaxSmokeVelocityMs : opts.MaxMainVelocityMs;
             double maxW = isSmoke ? Math.Max(1600.0, opts.MaxDuctWidthMm) : opts.MaxDuctWidthMm;
             double maxH = opts.MaxDuctHeightMm;
@@ -342,7 +393,7 @@ namespace MepAutoBim.Revit.Engines
             double anchorXMm = RevitUnitHelper.FeetToMm(anchorPtFt.X);
             double anchorYMm = RevitUnitHelper.FeetToMm(anchorPtFt.Y);
 
-            var bayGroups = new List<(double SubXMm, List<(MepPt2D PtMm, double CeilZMm, double Cfm, string RoomTag)> Terms)>();
+            var bayGroups = new List<(double SubXMm, List<PlacedAirTerminalNode> Terms)>();
             for (int b = 0; b < bayCount; b++)
             {
                 double bx0 = minXMm + b * bayWMm;
@@ -352,208 +403,463 @@ namespace MepAutoBim.Revit.Engines
                 double sx = bayCount == 1 ? anchorXMm : (bx0 + bx1) * 0.5;
                 bayGroups.Add((sx, inBay));
             }
-            bayGroups = bayGroups.OrderBy(g0 => Math.Abs(g0.SubXMm - anchorXMm)).ToList();
 
-            double remTotalCfm = terminals.Sum(t0 => t0.Cfm);
-            XYZ trunkCursor = new XYZ(anchorPtFt.X, anchorPtFt.Y, ductZFt);
-            Duct prevTrunk = null;
-            double prevTrunkW = 0.0, prevTrunkH = 0.0;
+            var rightBays = bayGroups.Where(g0 => g0.SubXMm >= anchorXMm - 50.0).OrderBy(g0 => g0.SubXMm).ToList();
+            var leftBays = bayGroups.Where(g0 => g0.SubXMm < anchorXMm - 50.0).OrderByDescending(g0 => g0.SubXMm).ToList();
 
             double straightFrictionPa = 0.0;
             double sumVel = 0.0;
             int velSamples = 0;
-            int localElbows = 0, localTrans = 0, localTakeoffs = 0;
+            double gapTransFt = RevitUnitHelper.MmToFeet(190.0);
 
-            foreach (var bay in bayGroups)
+            foreach (var dirPair in new[] { (SignX: 1.0, Bays: rightBays), (SignX: -1.0, Bays: leftBays) })
             {
-                double subXFt = RevitUnitHelper.MmToFeet(bay.SubXMm);
-                XYZ trunkNode = new XYZ(subXFt, anchorPtFt.Y, ductZFt);
+                var bays = dirPair.Bays;
+                if (bays.Count == 0) continue;
+                double signX = dirPair.SignX;
 
-                EngineeringCodeCore.SizeRectangularDuct(
-                    Math.Max(100.0, remTotalCfm), maxVel, maxW, maxH, opts.MaxAspectRatio,
-                    out double tW, out double tH, out double tVel, out double tDp);
+                double remTotalCfm = bays.Sum(b0 => b0.Terms.Sum(t0 => t0.Cfm));
+                Duct prevTrunk = null;
+                double prevTrunkW = 0.0, prevTrunkH = 0.0;
+                double prevXFt = anchorPtFt.X;
 
-                if (trunkCursor.DistanceTo(trunkNode) > RevitUnitHelper.MmToFeet(180.0))
+                for (int bIdx = 0; bIdx < bays.Count; bIdx++)
                 {
-                    Duct td = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, trunkCursor, trunkNode, tW, tH, runTag, $"Main Trunk {tW:0}x{tH:0}");
-                    if (td != null)
+                    var bay = bays[bIdx];
+                    double subXFt = RevitUnitHelper.MmToFeet(bay.SubXMm);
+                    bool isLastBay = (bIdx == bays.Count - 1);
+
+                    EngineeringCodeCore.SizeRectangularDuct(
+                        Math.Max(100.0, remTotalCfm), maxVel, maxW, maxH, opts.MaxAspectRatio,
+                        out double tW, out double tH, out double tVel, out double tDp);
+
+                    // مسلوب نظيف (Reducer) بفجوة 190 مم عند تغيّر مقاس الـ Main Trunk
+                    double startXFt = prevXFt;
+                    bool needsTrans = prevTrunk != null && (Math.Abs(tW - prevTrunkW) > 10.0 || Math.Abs(tH - prevTrunkH) > 10.0);
+                    if (needsTrans && Math.Abs(subXFt - prevXFt) > gapTransFt * 2.2)
+                        startXFt = prevXFt + signX * gapTransFt;
+
+                    // نمدّ الصاج 200 مم بعد نقطة الـ Sub-Main لو كنا نستخدم Tap حتى يجد Take-Off جداراً سليماً
+                    double endXFt = subXFt + (isLastBay ? 0.0 : signX * RevitUnitHelper.MmToFeet(200.0));
+                    if (Math.Abs(endXFt - startXFt) < RevitUnitHelper.MmToFeet(220.0)) endXFt = subXFt;
+
+                    XYZ pTrunk1 = new XYZ(startXFt, anchorPtFt.Y, ductZFt);
+                    XYZ pTrunk2 = new XYZ(endXFt, anchorPtFt.Y, ductZFt);
+
+                    Duct curTrunk = prevTrunk;
+                    if (pTrunk1.DistanceTo(pTrunk2) > RevitUnitHelper.MmToFeet(180.0))
                     {
-                        report.DuctsCreated++;
-                        straightFrictionPa += RevitUnitHelper.FeetToMeters(trunkCursor.DistanceTo(trunkNode)) * tDp;
-                        sumVel += tVel; velSamples++;
-
-                        if (prevTrunk != null)
+                        Duct td = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, pTrunk1, pTrunk2, tW, tH, runTag, $"Main Trunk {tW:0}x{tH:0}");
+                        if (td != null)
                         {
-                            if (Math.Abs(tW - prevTrunkW) > 10.0 || Math.Abs(tH - prevTrunkH) > 10.0)
+                            report.DuctsCreated++;
+                            straightFrictionPa += RevitUnitHelper.FeetToMeters(pTrunk1.DistanceTo(pTrunk2)) * tDp;
+                            sumVel += tVel; velSamples++;
+
+                            if (prevTrunk != null)
                             {
-                                if (TryConnectDuctTransition(doc, prevTrunk, td)) { report.TransitionsCreated++; localTrans++; }
+                                XYZ transMid = new XYZ((prevXFt + startXFt) * 0.5, anchorPtFt.Y, ductZFt);
+                                if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevTrunk, td, transMid))
+                                    report.TransitionsCreated++;
                             }
-                            else if (TryConnectDuctElbow(doc, prevTrunk, td))
-                            {
-                                report.ElbowsCreated++; localElbows++;
-                            }
+
+                            if (opts.AutoInsertFsdAtFireWalls)
+                                DetectAndInsertFsdOnCrossing(doc, floorView, lvl, pTrunk1, pTrunk2, tW, tH, fireWalls, placedFsdPtsMm, profile, levelName, report);
+
+                            curTrunk = td;
+                            prevTrunk = td;
+                            prevTrunkW = tW;
+                            prevTrunkH = tH;
+                            prevXFt = endXFt;
                         }
-
-                        if (opts.AutoInsertFsdAtFireWalls)
-                            DetectAndInsertFsdOnCrossing(doc, floorView, lvl, trunkCursor, trunkNode, tW, tH, fireWalls, placedFsdPtsMm, profile, levelName, report);
-
-                        prevTrunk = td;
-                        prevTrunkW = tW;
-                        prevTrunkH = tH;
-                        trunkCursor = trunkNode;
                     }
-                }
 
-                // Level 2: Sub-Main عمودي (اتجاه Y) يتفرع من الـ Main Trunk ويغذي المخارج يمين وشمال
-                report.SubMainsCreated++;
-                var sortedY = bay.Terms.OrderBy(t0 => t0.PtMm.Y).ToList();
-                var rows = new List<List<(MepPt2D PtMm, double CeilZMm, double Cfm, string RoomTag)>>();
-                foreach (var it in sortedY)
-                {
-                    if (rows.Count == 0 || Math.Abs(it.PtMm.Y - rows[rows.Count - 1][0].PtMm.Y) > 1400.0)
-                        rows.Add(new List<(MepPt2D PtMm, double CeilZMm, double Cfm, string RoomTag)> { it });
-                    else
-                        rows[rows.Count - 1].Add(it);
-                }
-
-                var rowsUp = rows.Where(r0 => r0.Average(p0 => p0.PtMm.Y) >= anchorYMm).OrderBy(r0 => r0.Average(p0 => p0.PtMm.Y)).ToList();
-                var rowsDown = rows.Where(r0 => r0.Average(p0 => p0.PtMm.Y) < anchorYMm).OrderByDescending(r0 => r0.Average(p0 => p0.PtMm.Y)).ToList();
-
-                foreach (var dirRows in new[] { rowsUp, rowsDown })
-                {
-                    if (dirRows.Count == 0) continue;
-                    double remSubCfm = dirRows.Sum(r0 => r0.Sum(x0 => x0.Cfm));
-                    XYZ subCursor = trunkNode;
-                    Duct prevSubDuct = null;
-                    double prevSubW = 0.0, prevSubH = 0.0;
-
-                    foreach (var row in dirRows)
+                    // Level 2: Sub-Main عمودي (محور Y) أعلى وأسفل الـ Main Trunk
+                    report.SubMainsCreated++;
+                    var sortedY = bay.Terms.OrderBy(t0 => t0.PtMm.Y).ToList();
+                    var rows = new List<List<PlacedAirTerminalNode>>();
+                    foreach (var it in sortedY)
                     {
-                        double rowYMm = row.Average(r0 => r0.PtMm.Y);
-                        double rowYFt = RevitUnitHelper.MmToFeet(rowYMm);
-                        XYZ subNode = new XYZ(subXFt, rowYFt, ductZFt);
-
-                        EngineeringCodeCore.SizeRectangularDuct(
-                            Math.Max(100.0, remSubCfm), maxVel * 0.90, maxW, maxH, opts.MaxAspectRatio,
-                            out double sW, out double sH, out double sVel, out double sDp);
-
-                        Duct curSubDuct = prevSubDuct;
-                        if (subCursor.DistanceTo(subNode) > RevitUnitHelper.MmToFeet(180.0))
-                        {
-                            Duct sd = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, subCursor, subNode, sW, sH, runTag, $"Sub-Main {sW:0}x{sH:0}");
-                            if (sd != null)
-                            {
-                                report.DuctsCreated++;
-                                straightFrictionPa += RevitUnitHelper.FeetToMeters(subCursor.DistanceTo(subNode)) * sDp;
-                                sumVel += sVel; velSamples++;
-
-                                if (prevSubDuct != null)
-                                {
-                                    if (Math.Abs(sW - prevSubW) > 10.0 || Math.Abs(sH - prevSubH) > 10.0)
-                                    {
-                                        if (TryConnectDuctTransition(doc, prevSubDuct, sd)) { report.TransitionsCreated++; localTrans++; }
-                                    }
-                                    else if (TryConnectDuctElbow(doc, prevSubDuct, sd))
-                                    {
-                                        report.ElbowsCreated++; localElbows++;
-                                    }
-                                }
-                                else if (prevTrunk != null && TryConnectDuctTakeoff(doc, prevTrunk, sd))
-                                {
-                                    report.TakeoffsCreated++; localTakeoffs++;
-                                }
-
-                                if (opts.AutoInsertFsdAtFireWalls)
-                                    DetectAndInsertFsdOnCrossing(doc, floorView, lvl, subCursor, subNode, sW, sH, fireWalls, placedFsdPtsMm, profile, levelName, report);
-
-                                curSubDuct = sd;
-                                prevSubDuct = sd;
-                                prevSubW = sW;
-                                prevSubH = sH;
-                                subCursor = subNode;
-                            }
-                        }
-
-                        // Level 3: تفريعات يمين وشمال من الـ Sub-Main إلى المخارج + 45° Take-Off + VCD
-                        var rightSide = row.Where(x0 => x0.PtMm.X >= bay.SubXMm).OrderBy(x0 => x0.PtMm.X).ToList();
-                        var leftSide = row.Where(x0 => x0.PtMm.X < bay.SubXMm).OrderByDescending(x0 => x0.PtMm.X).ToList();
-
-                        foreach (var side in new[] { rightSide, leftSide })
-                        {
-                            if (side.Count == 0) continue;
-                            double remBrCfm = side.Sum(x0 => x0.Cfm);
-                            XYZ brCursor = subNode;
-                            Duct prevBr = null;
-                            double prevBrW = 0.0, prevBrH = 0.0;
-
-                            for (int i = 0; i < side.Count; i++)
-                            {
-                                var term = side[i];
-                                XYZ termAbove = new XYZ(RevitUnitHelper.MmToFeet(term.PtMm.X), rowYFt, ductZFt);
-
-                                EngineeringCodeCore.SizeRectangularDuct(
-                                    Math.Max(100.0, remBrCfm), maxVel * 0.78, maxW, maxH, opts.MaxAspectRatio,
-                                    out double bW, out double bH, out double bVel, out double bDp);
-
-                                if (brCursor.DistanceTo(termAbove) > RevitUnitHelper.MmToFeet(180.0))
-                                {
-                                    Duct bd = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, brCursor, termAbove, bW, bH, runTag, $"Branch {bW:0}x{bH:0}");
-                                    if (bd != null)
-                                    {
-                                        report.DuctsCreated++;
-                                        straightFrictionPa += RevitUnitHelper.FeetToMeters(brCursor.DistanceTo(termAbove)) * bDp;
-                                        sumVel += bVel; velSamples++;
-
-                                        if (i == 0 && curSubDuct != null && opts.PlaceTakeOffAndVcd)
-                                        {
-                                            if (TryConnectDuctTakeoff(doc, curSubDuct, bd)) { report.TakeoffsCreated++; localTakeoffs++; }
-                                            XYZ vcdPt = brCursor + (termAbove - brCursor).Normalize() * RevitUnitHelper.MmToFeet(Math.Min(350.0, RevitUnitHelper.FeetToMm(brCursor.DistanceTo(termAbove)) * 0.4));
-                                            double ang = Math.Atan2(termAbove.Y - brCursor.Y, termAbove.X - brCursor.X);
-                                            if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
-                                                doc, floorView, StandardMepFamilyKind.VolumeDamperVcd, profile.VolumeDamperVcdFamily,
-                                                vcdPt, lvl, ang, $"VCD-{levelName}-{report.VcdPlaced + 1:00}",
-                                                $"Branch Volume Damper | {bW:0}x{bH:0}", runTag,
-                                                overrideWidthMm: bW, overrideDepthMm: bH) != null)
-                                                report.VcdPlaced++;
-                                        }
-                                        else if (prevBr != null)
-                                        {
-                                            if (Math.Abs(bW - prevBrW) > 10.0 || Math.Abs(bH - prevBrH) > 10.0)
-                                            {
-                                                if (TryConnectDuctTransition(doc, prevBr, bd)) { report.TransitionsCreated++; localTrans++; }
-                                            }
-                                            else if (TryConnectDuctElbow(doc, prevBr, bd))
-                                            {
-                                                report.ElbowsCreated++; localElbows++;
-                                            }
-                                        }
-
-                                        if (opts.AutoInsertFsdAtFireWalls)
-                                            DetectAndInsertFsdOnCrossing(doc, floorView, lvl, brCursor, termAbove, bW, bH, fireWalls, placedFsdPtsMm, profile, levelName, report);
-
-                                        prevBr = bd;
-                                        prevBrW = bW;
-                                        prevBrH = bH;
-                                        brCursor = termAbove;
-                                    }
-                                }
-
-                                remBrCfm = Math.Max(50.0, remBrCfm - term.Cfm);
-                            }
-                        }
-
-                        remSubCfm = Math.Max(50.0, remSubCfm - row.Sum(r0 => r0.Cfm));
+                        if (rows.Count == 0 || Math.Abs(it.PtMm.Y - rows[rows.Count - 1][0].PtMm.Y) > 1400.0)
+                            rows.Add(new List<PlacedAirTerminalNode> { it });
+                        else
+                            rows[rows.Count - 1].Add(it);
                     }
-                }
 
-                remTotalCfm = Math.Max(50.0, remTotalCfm - bay.Terms.Sum(t0 => t0.Cfm));
+                    var rowsUp = rows.Where(r0 => r0.Average(p0 => p0.PtMm.Y) >= anchorYMm - 50.0).OrderBy(r0 => r0.Average(p0 => p0.PtMm.Y)).ToList();
+                    var rowsDown = rows.Where(r0 => r0.Average(p0 => p0.PtMm.Y) < anchorYMm - 50.0).OrderByDescending(r0 => r0.Average(p0 => p0.PtMm.Y)).ToList();
+
+                    XYZ trunkAnchorNode = new XYZ(subXFt, anchorPtFt.Y, ductZFt);
+                    double halfTrunkWFt = RevitUnitHelper.MmToFeet(Math.Max(200.0, tW) * 0.5);
+
+                    foreach (var subDir in new[] { (SignY: 1.0, Rows: rowsUp), (SignY: -1.0, Rows: rowsDown) })
+                    {
+                        if (subDir.Rows.Count == 0) continue;
+                        double signY = subDir.SignY;
+
+                        BuildConnectedSubMainDuctHalf(
+                            doc, floorView, lvl, ductTypeId, mechSysTypeId, flexType, preferTap,
+                            curTrunk, trunkAnchorNode, halfTrunkWFt, signY, bay.SubXMm, subDir.Rows,
+                            fireWalls, placedFsdPtsMm, profile, opts, isSmoke, maxVel, maxW, maxH,
+                            levelName, runTag, report, ref straightFrictionPa, ref sumVel, ref velSamples);
+                    }
+
+                    remTotalCfm = Math.Max(50.0, remTotalCfm - bay.Terms.Sum(t0 => t0.Cfm));
+                }
             }
 
             double avgVel = velSamples > 0 ? (sumVel / velSamples) : maxVel * 0.75;
             double dynP = 0.5 * 1.2 * avgVel * avgVel;
-            double fittingsPa = (localElbows * 0.25 + localTrans * 0.15 + localTakeoffs * 0.35) * dynP;
+            double fittingsPa = (report.ElbowsCreated * 0.22 + report.TransitionsCreated * 0.14 + report.TeesOrTakeoffsCreated * 0.30) * dynP;
             double accPa = isSmoke ? 130.0 : 115.0;
             return (straightFrictionPa + fittingsPa + accPa) * (1.0 + Math.Max(0.0, opts.EspSafetyPercent) / 100.0);
+        }
+
+        private static void BuildConnectedSubMainDuctHalf(
+            Document doc,
+            ViewPlan floorView,
+            Level lvl,
+            ElementId ductTypeId,
+            ElementId mechSysTypeId,
+            FlexDuctType flexType,
+            bool preferTap,
+            Duct parentTrunk,
+            XYZ trunkNode,
+            double halfTrunkWFt,
+            double signY,
+            double subXMm,
+            List<List<PlacedAirTerminalNode>> dirRows,
+            List<MepWallModel> fireWalls,
+            List<MepPt2D> placedFsdPtsMm,
+            FamilyMappingProfile profile,
+            Hvac3DOptions opts,
+            bool isSmoke,
+            double maxVel,
+            double maxW,
+            double maxH,
+            string levelName,
+            string runTag,
+            Hvac3DReport report,
+            ref double straightFrictionPa,
+            ref double sumVel,
+            ref int velSamples)
+        {
+            double subXFt = trunkNode.X;
+            double ductZFt = trunkNode.Z;
+            double remSubCfm = dirRows.Sum(r0 => r0.Sum(x0 => x0.Cfm));
+
+            // نقطة بداية الـ Sub-Main تكون خارج جدار الـ Main Trunk بـ 110 مم لتركيب Take-Off سليم بدون أي تداخل!
+            double curYFt = trunkNode.Y + signY * (parentTrunk != null ? (halfTrunkWFt + RevitUnitHelper.MmToFeet(110.0)) : 0.0);
+            double gapTransFt = RevitUnitHelper.MmToFeet(190.0);
+            double pastBranchPadFt = RevitUnitHelper.MmToFeet(360.0);
+
+            Duct prevSubDuct = null;
+            double prevSubW = 0.0, prevSubH = 0.0;
+
+            for (int r = 0; r < dirRows.Count; r++)
+            {
+                var row = dirRows[r];
+                bool isLastRow = (r == dirRows.Count - 1);
+                double rowYFt = RevitUnitHelper.MmToFeet(row.Average(p0 => p0.PtMm.Y));
+
+                EngineeringCodeCore.SizeRectangularDuct(
+                    Math.Max(100.0, remSubCfm), maxVel * 0.90, maxW, maxH, opts.MaxAspectRatio,
+                    out double sW, out double sH, out double sVel, out double sDp);
+
+                // مسلوب نظيف (Reducer) بفجوة 190 مم بعد الصف السابق عند تغيّر المقاس
+                double segStartYFt = curYFt;
+                bool needsTrans = prevSubDuct != null && (Math.Abs(sW - prevSubW) > 10.0 || Math.Abs(sH - prevSubH) > 10.0);
+                if (needsTrans && Math.Abs(rowYFt - curYFt) > gapTransFt * 2.0)
+                    segStartYFt = curYFt + signY * gapTransFt;
+
+                // يمتد المقطع 220 مم بعد محور الصف لكي يجد Take-Off اليمين والشمال جدار صاج نظيفاً ومستقيماً
+                double segEndYFt = rowYFt + signY * pastBranchPadFt;
+                if (isLastRow && Math.Abs(rowYFt - segStartYFt) > RevitUnitHelper.MmToFeet(250.0))
+                    segEndYFt = rowYFt + signY * RevitUnitHelper.MmToFeet(180.0);
+
+                // حماية اتجاه المقطع حتى لا ينعكس لو كان الصف قريباً جداً
+                if (signY * (segEndYFt - segStartYFt) < RevitUnitHelper.MmToFeet(220.0))
+                    segEndYFt = segStartYFt + signY * RevitUnitHelper.MmToFeet(300.0);
+
+                XYZ pSub1 = new XYZ(subXFt, segStartYFt, ductZFt);
+                XYZ pSub2 = new XYZ(subXFt, segEndYFt, ductZFt);
+
+                Duct curSubDuct = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, pSub1, pSub2, sW, sH, runTag, $"Sub-Main {sW:0}x{sH:0}");
+                if (curSubDuct != null)
+                {
+                    report.DuctsCreated++;
+                    straightFrictionPa += RevitUnitHelper.FeetToMeters(pSub1.DistanceTo(pSub2)) * sDp;
+                    sumVel += sVel; velSamples++;
+
+                    if (prevSubDuct != null)
+                    {
+                        XYZ midTrans = new XYZ(subXFt, (curYFt + segStartYFt) * 0.5, ductZFt);
+                        if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevSubDuct, curSubDuct, midTrans))
+                            report.TransitionsCreated++;
+                    }
+                    else if (parentTrunk != null)
+                    {
+                        // ربط أول مقطع Sub-Main بـ Main Trunk بـ Take-Off نظيف (أو Elbow إن كان في النهاية)
+                        if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentTrunk, curSubDuct, trunkNode))
+                            report.TeesOrTakeoffsCreated++;
+                        else if (OrthogonalRouterHelper.BreakDuctAndConnectTee(doc, parentTrunk, curSubDuct, trunkNode, out _))
+                            report.TeesOrTakeoffsCreated++;
+                        else if (MepNetworkConnectivityHelper.TryConnectElbowAt(doc, parentTrunk, curSubDuct, trunkNode))
+                            report.ElbowsCreated++;
+                    }
+
+                    if (opts.AutoInsertFsdAtFireWalls)
+                        DetectAndInsertFsdOnCrossing(doc, floorView, lvl, pSub1, pSub2, sW, sH, fireWalls, placedFsdPtsMm, profile, levelName, report);
+
+                    prevSubDuct = curSubDuct;
+                    prevSubW = sW;
+                    prevSubH = sH;
+                    curYFt = segEndYFt;
+                }
+
+                // Level 3: بناء التفريعات يمين وشمال خارج جدار الـ Sub-Main + VCD Inline اختياري + ربط الجريلات (فليكسيبل أو صاج صلب)!
+                double halfSubWFt = RevitUnitHelper.MmToFeet(Math.Max(200.0, sW) * 0.5);
+                var rightTerms = row.Where(x0 => x0.PtMm.X >= subXMm - 30.0).OrderBy(x0 => x0.PtMm.X).ToList();
+                var leftTerms = row.Where(x0 => x0.PtMm.X < subXMm - 30.0).OrderByDescending(x0 => x0.PtMm.X).ToList();
+
+                foreach (var sidePair in new[] { (SignX: 1.0, Terms: rightTerms), (SignX: -1.0, Terms: leftTerms) })
+                {
+                    if (sidePair.Terms.Count == 0 || curSubDuct == null) continue;
+
+                    BuildConnectedBranchSideDuct(
+                        doc, floorView, lvl, ductTypeId, mechSysTypeId, flexType, preferTap,
+                        curSubDuct, subXFt, rowYFt, ductZFt, halfSubWFt, sidePair.SignX, sidePair.Terms,
+                        fireWalls, placedFsdPtsMm, profile, opts, isSmoke, maxVel, maxW, maxH,
+                        levelName, runTag, report, ref straightFrictionPa, ref sumVel, ref velSamples);
+                }
+
+                remSubCfm = Math.Max(50.0, remSubCfm - row.Sum(x0 => x0.Cfm));
+            }
+        }
+
+        private static void BuildConnectedBranchSideDuct(
+            Document doc,
+            ViewPlan floorView,
+            Level lvl,
+            ElementId ductTypeId,
+            ElementId mechSysTypeId,
+            FlexDuctType flexType,
+            bool preferTap,
+            Duct parentSubMain,
+            double subXFt,
+            double rowYFt,
+            double ductZFt,
+            double halfSubWFt,
+            double signX,
+            List<PlacedAirTerminalNode> sideTerms,
+            List<MepWallModel> fireWalls,
+            List<MepPt2D> placedFsdPtsMm,
+            FamilyMappingProfile profile,
+            Hvac3DOptions opts,
+            bool isSmoke,
+            double maxVel,
+            double maxW,
+            double maxH,
+            string levelName,
+            string runTag,
+            Hvac3DReport report,
+            ref double straightFrictionPa,
+            ref double sumVel,
+            ref int velSamples)
+        {
+            // ارتفاع الصاج الفرعي يجب ألا يتجاوز ارتفاع الصاج الرئيسي (شرط أساسي لنجاح NewTakeoffFitting في Revit!)
+            double parentHMm = maxH;
+            try
+            {
+                Parameter ph = parentSubMain?.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
+                if (ph != null && ph.HasValue) parentHMm = Math.Min(maxH, RevitUnitHelper.FeetToMm(ph.AsDouble()));
+            }
+            catch { }
+
+            double remBrCfm = sideTerms.Sum(t0 => t0.Cfm);
+            double gapTransFt = RevitUnitHelper.MmToFeet(190.0);
+            double tapClearFt = halfSubWFt + RevitUnitHelper.MmToFeet(100.0);
+            double vcdHalfLenFt = RevitUnitHelper.MmToFeet(72.0);
+            double flexOffsetBeforeLastFt = RevitUnitHelper.MmToFeet(420.0);
+
+            XYZ junctionOnSub = new XYZ(subXFt, rowYFt, ductZFt);
+            double curXFt = subXFt + signX * tapClearFt;
+            Duct prevBr = null;
+            double prevBrW = 0.0, prevBrH = 0.0;
+
+            // حفظ كل مقطع برانش مع الجريلة الخاصة به للربط في المرحلة الثانية (بعد إتمام جميع الـ Reducers!)
+            var branchAttachments = new List<(Duct BranchDuct, PlacedAirTerminalNode Term, double BW, double BH, bool IsLast)>();
+
+            // =====================================================================
+            // المرحلة 1: بناء مقاطع الصاج + Take-Off + VCD Inline + جميع الـ Reducers أولاً!
+            // =====================================================================
+            for (int i = 0; i < sideTerms.Count; i++)
+            {
+                var term = sideTerms[i];
+                bool isLast = (i == sideTerms.Count - 1);
+                double termXFt = term.TopConnectXyz.X;
+
+                EngineeringCodeCore.SizeRectangularDuct(
+                    Math.Max(100.0, remBrCfm), maxVel * 0.78, maxW, parentHMm, opts.MaxAspectRatio,
+                    out double bW, out double bH, out double bVel, out double bDp);
+                bH = Math.Min(bH, parentHMm);
+
+                double targetEndXFt = termXFt;
+                if (isLast && opts.TerminalConnection == TerminalConnectionMode.FlexDuct && flexType != null)
+                {
+                    if (signX * (termXFt - curXFt) > flexOffsetBeforeLastFt + RevitUnitHelper.MmToFeet(350.0))
+                        targetEndXFt = termXFt - signX * flexOffsetBeforeLastFt;
+                }
+
+                // مسلوب نظيف (Reducer / Transition) بفجوة 190 مم عند تغيّر مقاس البرانش
+                double segStartXFt = curXFt;
+                bool needsTrans = prevBr != null && (Math.Abs(bW - prevBrW) > 10.0 || Math.Abs(bH - prevBrH) > 10.0);
+                if (needsTrans && signX * (targetEndXFt - curXFt) > gapTransFt * 2.0)
+                    segStartXFt = curXFt + signX * gapTransFt;
+
+                Duct curBr = null;
+
+                if (i == 0 && opts.PlaceVolumeControlDamper && signX * (targetEndXFt - segStartXFt) > RevitUnitHelper.MmToFeet(620.0))
+                {
+                    double stubLenFt = RevitUnitHelper.MmToFeet(240.0);
+                    double vcdCenterXFt = segStartXFt + signX * (stubLenFt + vcdHalfLenFt);
+
+                    XYZ stubP1 = new XYZ(segStartXFt, rowYFt, ductZFt);
+                    XYZ stubP2 = new XYZ(vcdCenterXFt - signX * vcdHalfLenFt, rowYFt, ductZFt);
+                    XYZ bodyP1 = new XYZ(vcdCenterXFt + signX * vcdHalfLenFt, rowYFt, ductZFt);
+                    XYZ bodyP2 = new XYZ(targetEndXFt, rowYFt, ductZFt);
+
+                    Duct stubDuct = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, stubP1, stubP2, bW, bH, runTag, $"Takeoff Stub {bW:0}x{bH:0}");
+                    Duct bodyDuct = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, bodyP1, bodyP2, bW, bH, runTag, $"Branch {bW:0}x{bH:0}");
+
+                    if (stubDuct != null)
+                    {
+                        report.DuctsCreated++;
+                        if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentSubMain, stubDuct, junctionOnSub))
+                            report.TeesOrTakeoffsCreated++;
+                        else if (OrthogonalRouterHelper.BreakDuctAndConnectTee(doc, parentSubMain, stubDuct, junctionOnSub, out _))
+                            report.TeesOrTakeoffsCreated++;
+                    }
+
+                    XYZ vcdPt = new XYZ(vcdCenterXFt, rowYFt, ductZFt);
+                    double vcdRot = signX > 0 ? 0.0 : Math.PI;
+                    Element vcdEl = BuiltInStandardFamilyEngine.PlaceStandardMepElement(
+                        doc, floorView, StandardMepFamilyKind.VolumeDamperVcd, profile.VolumeDamperVcdFamily,
+                        vcdPt, lvl, vcdRot, $"VCD-{levelName}-{report.VcdPlaced + 1:00}",
+                        $"Inline Volume Control Damper | {bW:0}x{bH:0}", runTag,
+                        overrideWidthMm: bW, overrideDepthMm: bH, draw2DSymbol: false);
+                    if (vcdEl != null) report.VcdPlaced++;
+
+                    if (bodyDuct != null)
+                    {
+                        report.DuctsCreated++;
+                        straightFrictionPa += RevitUnitHelper.FeetToMeters(stubP1.DistanceTo(bodyP2)) * bDp;
+                        sumVel += bVel; velSamples++;
+
+                        if (stubDuct != null)
+                        {
+                            if (!MepNetworkConnectivityHelper.ConnectInlineAccessoryBetweenDucts(doc, vcdEl, stubDuct, bodyDuct))
+                                MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, stubDuct, bodyDuct, vcdPt);
+                        }
+
+                        if (opts.AutoInsertFsdAtFireWalls)
+                            DetectAndInsertFsdOnCrossing(doc, floorView, lvl, bodyP1, bodyP2, bW, bH, fireWalls, placedFsdPtsMm, profile, levelName, report);
+
+                        curBr = bodyDuct;
+                    }
+                    else
+                    {
+                        curBr = stubDuct;
+                    }
+                }
+                else
+                {
+                    if (signX * (targetEndXFt - segStartXFt) < RevitUnitHelper.MmToFeet(180.0))
+                        targetEndXFt = segStartXFt + signX * RevitUnitHelper.MmToFeet(240.0);
+
+                    XYZ p1 = new XYZ(segStartXFt, rowYFt, ductZFt);
+                    XYZ p2 = new XYZ(targetEndXFt, rowYFt, ductZFt);
+                    curBr = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, p1, p2, bW, bH, runTag, $"Branch {bW:0}x{bH:0}");
+                    if (curBr != null)
+                    {
+                        report.DuctsCreated++;
+                        straightFrictionPa += RevitUnitHelper.FeetToMeters(p1.DistanceTo(p2)) * bDp;
+                        sumVel += bVel; velSamples++;
+
+                        if (i == 0)
+                        {
+                            if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, parentSubMain, curBr, junctionOnSub))
+                                report.TeesOrTakeoffsCreated++;
+                            else if (OrthogonalRouterHelper.BreakDuctAndConnectTee(doc, parentSubMain, curBr, junctionOnSub, out _))
+                                report.TeesOrTakeoffsCreated++;
+                        }
+                        else if (prevBr != null)
+                        {
+                            XYZ transMid = new XYZ((curXFt + segStartXFt) * 0.5, rowYFt, ductZFt);
+                            if (MepNetworkConnectivityHelper.TryConnectTransitionAt(doc, prevBr, curBr, transMid))
+                                report.TransitionsCreated++;
+                        }
+
+                        if (opts.AutoInsertFsdAtFireWalls)
+                            DetectAndInsertFsdOnCrossing(doc, floorView, lvl, p1, p2, bW, bH, fireWalls, placedFsdPtsMm, profile, levelName, report);
+                    }
+                }
+
+                if (curBr != null)
+                {
+                    branchAttachments.Add((curBr, term, bW, bH, isLast));
+                    prevBr = curBr;
+                    prevBrW = bW;
+                    prevBrH = bH;
+                    curXFt = targetEndXFt;
+                }
+
+                remBrCfm = Math.Max(50.0, remBrCfm - term.Cfm);
+            }
+
+            // =====================================================================
+            // المرحلة 2: ربط كل جريلة بالصاج (FlexDuct افتراضي أو Rigid Drop) بعد إتمام جميع الـ Reducers!
+            // =====================================================================
+            foreach (var att in branchAttachments)
+            {
+                bool useFlex = (opts.TerminalConnection == TerminalConnectionMode.FlexDuct) && (flexType != null);
+                if (useFlex)
+                {
+                    double flexDiaMm = Math.Max(150.0, Math.Min(300.0, Math.Min(att.BW, att.BH)));
+                    FlexDuct fd = MepNetworkConnectivityHelper.ConnectBranchToTerminalWithFlexDuct(
+                        doc, mechSysTypeId, flexType.Id, lvl.Id,
+                        att.BranchDuct, att.Term.Element, att.Term.TopConnectXyz, flexDiaMm, runTag,
+                        allowEndConnector: att.IsLast);
+                    if (fd != null)
+                    {
+                        report.FlexDuctsCreated++;
+                        report.TerminalsConnected++;
+                    }
+                }
+                else
+                {
+                    XYZ dropTop = new XYZ(att.Term.TopConnectXyz.X, rowYFt, ductZFt - RevitUnitHelper.MmToFeet(att.BH * 0.5 + 40.0));
+                    XYZ dropBot = new XYZ(att.Term.TopConnectXyz.X, rowYFt, att.Term.TopConnectXyz.Z);
+                    if (dropTop.Z > dropBot.Z + RevitUnitHelper.MmToFeet(80.0))
+                    {
+                        double dropW = Math.Min(att.BW, 300.0);
+                        double dropH = Math.Min(att.BH, 300.0);
+                        Duct dropDuct = CreateRectDuctSafe(doc, mechSysTypeId, ductTypeId, lvl.Id, dropTop, dropBot, dropW, dropH, runTag, $"Rigid Drop {dropW:0}x{dropH:0}");
+                        if (dropDuct != null)
+                        {
+                            report.DuctsCreated++;
+                            XYZ topJunc = new XYZ(att.Term.TopConnectXyz.X, rowYFt, ductZFt);
+                            if (att.IsLast && MepNetworkConnectivityHelper.TryConnectElbowAt(doc, att.BranchDuct, dropDuct, topJunc))
+                                report.ElbowsCreated++;
+                            else if (MepNetworkConnectivityHelper.TryConnectTakeoffAt(doc, att.BranchDuct, dropDuct, topJunc))
+                                report.TeesOrTakeoffsCreated++;
+
+                            if (att.Term.DuctConnector != null && MepNetworkConnectivityHelper.ConnectCurveToElementConnector(doc, dropDuct, att.Term.DuctConnector))
+                                report.TerminalsConnected++;
+                        }
+                    }
+                }
+            }
         }
 
         private static void DetectAndInsertFsdOnCrossing(
@@ -590,7 +896,7 @@ namespace MepAutoBim.Revit.Engines
                 if (BuiltInStandardFamilyEngine.PlaceStandardMepElement(
                     doc, floorView, StandardMepFamilyKind.FireSmokeDamperFsd, profile.FireSmokeDamperFsdFamily,
                     hitXyz, lvl, ductAng, $"FSD-{levelName}-{report.FsdPlaced + 1:00}", comment,
-                    report.RunTag, overrideWidthMm: ductWMm, overrideDepthMm: ductHMm) != null)
+                    report.RunTag, overrideWidthMm: ductWMm, overrideDepthMm: ductHMm, draw2DSymbol: false) != null)
                     report.FsdPlaced++;
             }
         }
@@ -611,56 +917,6 @@ namespace MepAutoBim.Revit.Engines
                 return d;
             }
             catch { return null; }
-        }
-
-        private static bool TryConnectDuctElbow(Document doc, Duct d1, Duct d2)
-        {
-            try
-            {
-                GetClosestConnectors(d1, d2, out Connector c1, out Connector c2);
-                if (c1 == null || c2 == null || c1.IsConnected || c2.IsConnected) return false;
-                doc.Create.NewElbowFitting(c1, c2);
-                return true;
-            }
-            catch { return false; }
-        }
-
-        private static bool TryConnectDuctTransition(Document doc, Duct d1, Duct d2)
-        {
-            try
-            {
-                GetClosestConnectors(d1, d2, out Connector c1, out Connector c2);
-                if (c1 == null || c2 == null || c1.IsConnected || c2.IsConnected) return false;
-                doc.Create.NewTransitionFitting(c1, c2);
-                return true;
-            }
-            catch { return false; }
-        }
-
-        private static bool TryConnectDuctTakeoff(Document doc, Duct mainDuct, Duct branchDuct)
-        {
-            try
-            {
-                GetClosestConnectors(mainDuct, branchDuct, out _, out Connector brConn);
-                if (brConn == null || brConn.IsConnected) return false;
-                doc.Create.NewTakeoffFitting(brConn, mainDuct);
-                return true;
-            }
-            catch { return false; }
-        }
-
-        private static void GetClosestConnectors(MEPCurve m1, MEPCurve m2, out Connector best1, out Connector best2)
-        {
-            best1 = null; best2 = null;
-            double minD = double.MaxValue;
-            foreach (Connector c1 in m1.ConnectorManager.Connectors)
-            {
-                foreach (Connector c2 in m2.ConnectorManager.Connectors)
-                {
-                    double d = c1.Origin.DistanceTo(c2.Origin);
-                    if (d < minD) { minD = d; best1 = c1; best2 = c2; }
-                }
-            }
         }
 
         private static DuctType ResolveDuctType(Document doc, string preferredName)

@@ -360,14 +360,15 @@ namespace MepAutoBim.Revit.Engines
                 ogs.SetProjectionLineColor(rgb);
                 ogs.SetProjectionLineWeight(3);
 
+                // مسار متعامد 90° صارم (Manhattan Orthogonal Routing) — يمنع تماماً أي خط مائل في إنذار الحريق!
+                var orthoSegs = OrthogonalRouterHelper.BuildOrthogonalAlarmWireSegments(ptsMm, corridorSpineYMm: null);
                 double zFt = RevitUnitHelper.MmToFeet(zMm);
-                for (int i = 0; i < ptsMm.Count - 1; i++)
+                foreach (var seg in orthoSegs)
                 {
-                    var a = ptsMm[i]; var b = ptsMm[i + 1];
-                    if (a.DistanceTo(b) < 80.0) continue;
+                    if (seg.A.DistanceTo(seg.B) < 40.0) continue;
                     DetailCurve dc = doc.Create.NewDetailCurve(view, Line.CreateBound(
-                        new XYZ(RevitUnitHelper.MmToFeet(a.X), RevitUnitHelper.MmToFeet(a.Y), zFt),
-                        new XYZ(RevitUnitHelper.MmToFeet(b.X), RevitUnitHelper.MmToFeet(b.Y), zFt)));
+                        new XYZ(RevitUnitHelper.MmToFeet(seg.A.X), RevitUnitHelper.MmToFeet(seg.A.Y), zFt),
+                        new XYZ(RevitUnitHelper.MmToFeet(seg.B.X), RevitUnitHelper.MmToFeet(seg.B.Y), zFt)));
                     if (dc != null) view.SetElementOverrides(dc.Id, ogs);
                 }
             }
